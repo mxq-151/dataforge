@@ -10,6 +10,8 @@
  */
 import { resultRequest } from './envelope';
 import type { ApiResult, SemspecMeta } from './envelope';
+import { ApiError } from './index';
+import { semspecApi } from './semspec';
 
 export type SqlSemspecSeverity = 'error' | 'warning';
 
@@ -47,6 +49,8 @@ export interface SqlSemspecValidation {
   publishVersion: number | null;
   /** 后端灰度开关显式回传；字段缺省时按 enforce（保守，不推断）。 */
   mode: SqlSemspecGuardMode;
+  /** 后端新版 verdict（PASS / PASS_WITH_WARNINGS / REVISE / CLARIFY / UNVERIFIABLE）。 */
+  verdict?: string;
   datasource?: string;
   storageEngine?: string;
   statements: SqlSemspecStatement[];
@@ -58,12 +62,10 @@ export interface SqlSemspecValidateRequest {
   sql: string;
   /** 必填，数据源名称（与 /execute 的 datasources[] 同源同解析）。 */
   datasource: string;
-  /** 可选，仅用于与名称一致性校验；不一致后端返回 400。 */
-  datasourceId?: number;
-  /** 可选，缺省取最近成功发布。 */
+  /** 可选，缺省自动取当前最新发布版（/releases/current）。 */
   publishVersion?: number;
-  /** 可选，缺省由语句类型推断；只允许收紧。 */
-  scene?: 'explore' | 'batch';
+  /** 可选，请求上下文会话标识；缺省自动生成。 */
+  sessionId?: string;
 }
 
 /** 拒绝通道载荷：与 validate 的 issues 同构。 */
@@ -214,13 +216,21 @@ function asNumber(value: unknown): number | undefined {
 
 function normalizeSeverity(value: unknown): SqlSemspecSeverity {
   const raw = String(value ?? '').toLowerCase();
-  return raw === 'warning' || raw === 'warn' || raw === 'info' ? 'warning' : 'error';
+  return raw === 'warning' || raw === 'warn' || raw === 'info' || raw === 'unverifiable' ? 'warning' : 'error';
 }
 
 function normalizeStringArray(value: unknown): string[] | undefined {
   if (!Array.isArray(value)) return undefined;
   const items = value.map(item => String(item ?? '')).filter(Boolean);
   return items.length > 0 ? items : undefined;
+}
+
+function normalizeSuggestionText(value: unknown): string | undefined {
+  const direct = asString(value);
+  if (direct) return direct;
+  const record = asRecord(value);
+  if (!record) return undefined;
+  return asString(record.explanation) ?? asString(record.action);
 }
 
 /** 单条 issue 归一化；缺少规则码/消息的脏数据直接丢弃。 */
@@ -230,16 +240,20 @@ export function normalizeSqlSemspecIssue(raw: unknown): SqlSemspecIssue | null {
   const code = asString(record.code) ?? asString(record.ruleCode);
   const message = asString(record.message) ?? asString(record.detail);
   if (!code || !message) return null;
-  const statementIndex = asNumber(record.statementIndex);
+  const targetRef = asRecord(record.targetRef);
+  const location = asRecord(record.location);
+  const statementIndex = asNumber(record.statementIndex) ?? asNumber(targetRef?.statementIndex);
   const assetIds = normalizeStringArray(record.assetIds);
+  const suggestion = normalizeSuggestionText(record.suggestion);
+  const sqlSnippet = asString(record.sqlSnippet) ?? asString(location?.sqlFragment);
   return {
     code,
     severity: normalizeSeverity(record.severity ?? record.level),
     ...(asString(record.rule) ? { rule: asString(record.rule) } : {}),
     ...(statementIndex !== undefined ? { statementIndex } : {}),
     message,
-    ...(asString(record.suggestion) ? { suggestion: asString(record.suggestion) } : {}),
-    ...(asString(record.sqlSnippet) ? { sqlSnippet: asString(record.sqlSnippet) } : {}),
+    ...(suggestion ? { suggestion } : {}),
+    ...(sqlSnippet ? { sqlSnippet } : {}),
     ...(assetIds ? { assetIds } : {}),
     ...(asString(record.impact) ? { impact: asString(record.impact) } : {})
   };
@@ -273,6 +287,23 @@ export function normalizeSqlSemspecValidation(raw: unknown): SqlSemspecValidatio
     .map((item, index) => normalizeStatement(item, index))
     .filter((item): item is SqlSemspecStatement => !!item);
   const publishVersion = asNumber(record.publishVersion);
+  const verdict = asString(record.verdict)?.toUpperCase();
+  if (verdict) {
+    // 新版 /sql/validate：verdict + summary + issues（severity: error/warn/unverifiable/info）。
+    const ok = verdict === 'PASS' || verdict === 'PASS_WITH_WARNINGS';
+    const parseable = !issues.some(issue => issue.code === 'SQL_PARSE_ERROR');
+    return {
+      ok,
+      parseable,
+      publishVersion: publishVersion ?? null,
+      mode: normalizeGuardMode(record.mode),
+      verdict,
+      ...(asString(record.datasource) ? { datasource: asString(record.datasource) } : {}),
+      ...(asString(record.storageEngine) ? { storageEngine: asString(record.storageEngine) } : {}),
+      statements,
+      issues
+    };
+  }
   return {
     ok: record.ok === true,
     parseable: record.parseable === true,
@@ -327,7 +358,7 @@ export function displaySeverity(issue: SqlSemspecIssue, mode: SqlSemspecGuardMod
 }
 
 export function issueLayer(issue: SqlSemspecIssue): SqlSemspecLayer {
-  if (issue.code === PARSE_FAILED || issue.code === GUARD_UNAVAILABLE) return 'syntax';
+  if (issue.code === PARSE_FAILED || issue.code === 'SQL_PARSE_ERROR' || issue.code === GUARD_UNAVAILABLE) return 'syntax';
   return 'semspec';
 }
 
@@ -407,15 +438,47 @@ export function staleVersionNotice(meta?: SemspecMeta | null): string | null {
   return '语义规约已发布新版本，本次校验基于旧版本';
 }
 
+let validateSessionSeq = 0;
+
+function defaultValidateSessionId(): string {
+  validateSessionSeq += 1;
+  return `semspec-sql-validation-${Date.now().toString(36)}-${validateSessionSeq}`;
+}
+
+function isPositiveInteger(value: unknown): value is number {
+  return typeof value === 'number' && Number.isInteger(value) && value > 0;
+}
+
+/** publishVersion 缺省时取当前最新发布版；无发布版时返回 404 口径错误。 */
+async function resolveValidatePublishVersion(requested?: number): Promise<number> {
+  if (isPositiveInteger(requested)) return requested;
+  const res = await semspecApi.getPublishCurrent();
+  const version = res.data?.publishVersion;
+  if (isPositiveInteger(version)) return version;
+  throw new ApiError('尚未发布语义规约基线，无法执行 SQL 校验', 404);
+}
+
 export const sqlSemspecApi = {
-  /** POST /api/semspec/sql/validate：执行前语义规约校验（规则只在后端实现）。 */
+  /**
+   * POST /api/semspec/sql/validate：执行前语义规约校验（规则只在后端实现）。
+   *
+   * 后端要求 publishVersion 必填且 context.sessionId / context.datasource 非空；
+   * 调用方未指定发布版时默认取当前最新发布版。
+   */
   async validateSql(
     request: SqlSemspecValidateRequest,
     options: { signal?: AbortSignal } = {}
   ): Promise<ApiResult<SqlSemspecValidation> & { meta?: SemspecMeta }> {
-    const res = await resultRequest<SqlSemspecValidation>('/api/semspec/sql/validate', {
+    const publishVersion = await resolveValidatePublishVersion(request.publishVersion);
+    const sessionId = request.sessionId?.trim() || defaultValidateSessionId();
+    const res = await resultRequest<unknown>('/api/semspec/sql/validate', {
       method: 'POST',
-      body: JSON.stringify(request),
+      body: JSON.stringify({
+        publishVersion,
+        sql: request.sql,
+        context: { sessionId, datasource: request.datasource },
+        options: { strict: true, returnPatches: true }
+      }),
       ...(options.signal ? { signal: options.signal } : {})
     });
     return { ...res, data: normalizeSqlSemspecValidation(res.data) };

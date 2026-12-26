@@ -601,15 +601,14 @@ const DataExploreEditor: React.FC<DataExploreEditorProps> = ({
   // ─── 语义规约校验（后端唯一规则实现，前端只消费结果）──────────────
 
   /**
-   * 调后端 /sql/validate。数据源一律取数据源选择框当前值（datasourceName + id），
+   * 调后端 /sql/validate。数据源一律取数据源选择框当前值（datasourceName），
    * 与执行、agent 会话上下文同源。只读探索场景按 §5.4 fail-open：
    * 校验服务不可用时视为「未做语义规约校验」，放行并给黄色提示。
    */
   const runSemspecGuard = useCallback(
     async (
       sql: string,
-      datasourceName: string,
-      datasourceId?: number
+      datasourceName: string
     ): Promise<{ validation: SqlSemspecValidation; meta?: SemspecMeta } | null> => {
       setGuardValidating(true);
       setGuardUnavailable(null);
@@ -617,7 +616,6 @@ const DataExploreEditor: React.FC<DataExploreEditorProps> = ({
         const res = await sqlSemspecApi.validateSql({
           sql,
           datasource: datasourceName,
-          ...(typeof datasourceId === 'number' ? { datasourceId } : {}),
           ...(pinnedPublishVersionRef.current !== null
             ? { publishVersion: pinnedPublishVersionRef.current }
             : {})
@@ -668,7 +666,7 @@ const DataExploreEditor: React.FC<DataExploreEditorProps> = ({
     const sql = getEditorSql();
     const datasource = dataSources.find(ds => ds.id === selectedDataSourceId);
     if (!sql || !datasource) return;
-    await runSemspecGuard(sql, datasource.datasourceName, datasource.id);
+    await runSemspecGuard(sql, datasource.datasourceName);
   }, [getEditorSql, dataSources, selectedDataSourceId, runSemspecGuard]);
 
   /** 关闭标签页 = 仅关闭该会话目录的文件标签（不删会话/目录，与任务下拉勾选取消等价） */
@@ -741,7 +739,7 @@ const DataExploreEditor: React.FC<DataExploreEditorProps> = ({
       setGuardUnavailable(null);
     } else {
       // 只读：后端语义规约校验，issues 面板按规则码分组；error 级 issue 阻止执行
-      const guard = await runSemspecGuard(sqlToExecute, selectedDataSource.datasourceName, selectedDataSource.id);
+      const guard = await runSemspecGuard(sqlToExecute, selectedDataSource.datasourceName);
       if (guard && !guard.validation.ok) {
         const mode = resolveGuardMode(guard.validation);
         // observe 观察期只提示不阻断；未知模式按 enforce 处理（不静默放行）。

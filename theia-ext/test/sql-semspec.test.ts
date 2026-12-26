@@ -55,27 +55,34 @@ describe('sql semspec contracts', () => {
   const last = () => apiCalls()[apiCalls().length - 1];
   const body = () => JSON.parse(String(last().init.body)) as Record<string, unknown>;
 
-  test('validate 走 /sql/validate，携带 datasource 与钉定版本，issues/meta 原样解析', async () => {
+  test('validate 走 /sql/validate，新契约携带 publishVersion 与 context，verdict/issues 正确归一化', async () => {
     responder = () => ({
       code: 200,
       message: '操作成功',
       data: {
-        ok: false,
-        parseable: true,
+        analysisId: 'chk_1',
         publishVersion: 42,
-        datasource: 'dw_hive_prod',
-        storageEngine: 'hive',
-        statements: [{ index: 0, kind: 'SELECT', parseable: true, ok: false }],
+        sqlHash: 'sha256:abc',
+        validationMode: 'adhoc',
+        metricCompliant: false,
+        validationScope: ['structure', 'cleaning_rule'],
+        verdict: 'REVISE',
+        summary: { errors: 1, warnings: 0, unverifiable: 0, deterministicFixable: 0 },
         issues: [{
-          code: 'R1_NO_RELATION_PATH',
+          issueId: 'I-1',
+          code: 'CL_FILTER_MISSING',
           severity: 'error',
-          rule: 'R1',
-          statementIndex: 0,
-          message: 'orders 与 sellers 在语义规约中没有关系路径',
-          suggestion: '改走 orders.customer_id → customers.id',
-          sqlSnippet: 'join sellers s on s.seller_id = o.seller_id',
-          assetIds: ['bentity:orders', 'bentity:sellers'],
-          impact: '结果行数与金额指标均不可信'
+          blocking: true,
+          category: 'cleaning_rule',
+          targetRef: { statementIndex: 0, outputAlias: 'valid_order_cnt' },
+          location: { line: 1, column: 1, start: 0, end: 8, sqlFragment: 'SELECT 1' },
+          message: '缺少过滤谓词',
+          suggestion: {
+            type: 'PATCH',
+            action: 'patch',
+            confidence: 'deterministic',
+            explanation: '补充状态过滤'
+          }
         }]
       },
       meta: {
@@ -90,23 +97,82 @@ describe('sql semspec contracts', () => {
     const result = await sqlSemspec.sqlSemspecApi.validateSql({
       sql: 'select * from orders o join sellers s on s.seller_id = o.seller_id',
       datasource: 'dw_hive_prod',
-      datasourceId: 7,
-      publishVersion: 42
+      publishVersion: 42,
+      sessionId: 'sess-sql-test'
     });
 
     assert.equal(last().url, `${HOST}/api/semspec/sql/validate`);
     assert.equal(last().init.method, 'POST');
     assert.deepEqual(body(), {
+      publishVersion: 42,
       sql: 'select * from orders o join sellers s on s.seller_id = o.seller_id',
-      datasource: 'dw_hive_prod',
-      datasourceId: 7,
-      publishVersion: 42
+      context: { sessionId: 'sess-sql-test', datasource: 'dw_hive_prod' },
+      options: { strict: true, returnPatches: true }
     });
     assert.equal(result.data.ok, false);
+    assert.equal(result.data.parseable, true);
     assert.equal(result.data.publishVersion, 42);
+    assert.equal(result.data.verdict, 'REVISE');
     assert.equal(result.data.issues[0]?.severity, 'error');
-    assert.deepEqual(result.data.issues[0]?.assetIds, ['bentity:orders', 'bentity:sellers']);
+    assert.equal(result.data.issues[0]?.statementIndex, 0);
+    assert.equal(result.data.issues[0]?.sqlSnippet, 'SELECT 1');
+    assert.equal(result.data.issues[0]?.suggestion, '补充状态过滤');
     assert.equal(result.meta?.stale, true);
+  });
+
+  test('新版 verdict 归一化：PASS/PASS_WITH_WARNINGS 通过，SQL_PARSE_ERROR 标记不可解析', () => {
+    const pass = sqlSemspec.normalizeSqlSemspecValidation({ verdict: 'PASS', publishVersion: 42, issues: [] });
+    assert.equal(pass.ok, true);
+    assert.equal(pass.parseable, true);
+    assert.equal(pass.mode, 'enforce');
+    const warning = sqlSemspec.normalizeSqlSemspecValidation({
+      verdict: 'PASS_WITH_WARNINGS',
+      publishVersion: 42,
+      issues: [{ code: 'QL_GUARD_MISSING', severity: 'warn', message: '缺质检守卫' }]
+    });
+    assert.equal(warning.ok, true);
+    assert.equal(warning.issues[0]?.severity, 'warning');
+    const parseError = sqlSemspec.normalizeSqlSemspecValidation({
+      verdict: 'UNVERIFIABLE',
+      publishVersion: 42,
+      issues: [{ code: 'SQL_PARSE_ERROR', severity: 'error', message: '语法错误' }]
+    });
+    assert.equal(parseError.ok, false);
+    assert.equal(parseError.parseable, false);
+    const clarify = sqlSemspec.normalizeSqlSemspecValidation({
+      verdict: 'CLARIFY',
+      publishVersion: 42,
+      issues: [{ code: 'CL_UNVERIFIABLE', severity: 'unverifiable', message: '无法机判' }]
+    });
+    assert.equal(clarify.ok, false);
+    assert.equal(clarify.parseable, true);
+    assert.equal(clarify.issues[0]?.severity, 'warning');
+  });
+
+  test('未指定 publishVersion 时自动取 /releases/current 最新发布版', async () => {
+    responder = (url: string) => {
+      if (url.endsWith('/api/semspec/releases/current')) {
+        return { code: 200, message: 'ok', data: { publishVersion: 57, assetCount: 3 } };
+      }
+      return { code: 200, message: 'ok', data: { verdict: 'PASS', publishVersion: 57, issues: [] } };
+    };
+    const result = await sqlSemspec.sqlSemspecApi.validateSql({
+      sql: 'select 1',
+      datasource: 'kyuubi_datasource'
+    });
+    const callsNow = apiCalls();
+    assert.ok(callsNow.some(call => call.url.endsWith('/api/semspec/releases/current')));
+    const validateCall = callsNow.find(call => call.url.endsWith('/api/semspec/sql/validate'));
+    assert.ok(validateCall);
+    const sent = JSON.parse(String(validateCall!.init.body)) as {
+      publishVersion: number;
+      context: { sessionId: string; datasource: string };
+    };
+    assert.equal(sent.publishVersion, 57);
+    assert.equal(sent.context.datasource, 'kyuubi_datasource');
+    assert.ok(sent.context.sessionId.length > 0);
+    assert.equal(result.data.ok, true);
+    assert.equal(result.data.publishVersion, 57);
   });
 
   test('缺少字段的 data 按“未通过/未解析”兜底，不把缺失当通过', async () => {
@@ -245,6 +311,7 @@ describe('sql semspec display', () => {
 
   test('语法问题与语义规约问题分层标注', () => {
     assert.equal(sqlSemspec.issueLayer({ code: 'W_PARSE_FAILED', severity: 'warning', message: '' }), 'syntax');
+    assert.equal(sqlSemspec.issueLayer({ code: 'SQL_PARSE_ERROR', severity: 'error', message: '' }), 'syntax');
     assert.equal(sqlSemspec.issueLayer({ code: 'R0_GUARD_UNAVAILABLE', severity: 'error', message: '' }), 'syntax');
     assert.equal(sqlSemspec.issueLayer({ code: 'R3_OPTIONAL_FK_INNER_JOIN', severity: 'warning', message: '' }), 'semspec');
     assert.equal(sqlSemspec.layerLabel('syntax'), '语法解析');

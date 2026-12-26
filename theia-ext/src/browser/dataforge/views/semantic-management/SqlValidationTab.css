@@ -48,6 +48,13 @@
   flex: 1;
 }
 
+.sql-validation-tab__bar-version {
+  font-size: 11.5px;
+  color: #4ec9b0;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
 .sql-validation-tab__icon-btn {
   display: inline-flex;
   align-items: center;

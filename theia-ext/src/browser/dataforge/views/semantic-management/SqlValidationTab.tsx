@@ -12,6 +12,7 @@ import { ApiError } from '../../api';
 import { fetchAllDataSources } from '../../api/datasource';
 import type { DataSource } from '../../api/datasource';
 import type { SemspecMeta } from '../../api/envelope';
+import { semspecApi } from '../../api/semspec';
 import { extractSqlSemspecBlocked, summarizeSqlSemspec, sqlSemspecApi } from '../../api/sqlSemspec';
 import type { SqlSemspecBlockedPayload, SqlSemspecValidation } from '../../api/sqlSemspec';
 import SqlSemspecIssuesPanel from '../data-explore/SqlSemspecIssuesPanel';
@@ -56,6 +57,14 @@ function resolveOutcome(
   if (summary.noBaseline) {
     return { tone: 'neutral', label: '未校验：尚未发布语义规约基线（不代表通过）' };
   }
+  if (validation?.verdict === 'CLARIFY') {
+    const total = summary.errorCount + summary.warningCount;
+    return { tone: 'warn', label: total > 0 ? `需要澄清：${total} 个待确认问题` : '需要澄清：SQL 口径存在歧义' };
+  }
+  if (validation?.verdict === 'UNVERIFIABLE') {
+    const total = summary.errorCount + summary.warningCount;
+    return { tone: 'warn', label: total > 0 ? `无法判定：${total} 个待确认问题` : '无法判定：当前信息不足（不代表通过）' };
+  }
   if (summary.blocked) {
     return {
       tone: 'fail',
@@ -93,6 +102,14 @@ const SqlValidationTab: React.FC = () => {
   const [meta, setMeta] = useState<SemspecMeta | undefined>(undefined);
   const [blocked, setBlocked] = useState<SqlSemspecBlockedPayload | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [latestPublishVersion, setLatestPublishVersion] = useState<number | null>(null);
+  const [versionLoading, setVersionLoading] = useState(false);
+  // 请求上下文会话标识：同一页签内复用，避免每次校验生成不同会话。
+  const [sessionId] = useState(() =>
+    typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+      ? `semspec-sql-validation-${crypto.randomUUID()}`
+      : `semspec-sql-validation-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`
+  );
 
   /** 数据源列表与数据探索同源（/api/devops/datasource/all），默认选中第一个。 */
   const loadDataSources = useCallback(async () => {
@@ -115,9 +132,38 @@ const SqlValidationTab: React.FC = () => {
     }
   }, []);
 
-  useEffect(() => {
+  /** 读取当前最新发布版本号；尚未发布时应视为“无发布版”而不是页面错误。 */
+  const fetchLatestPublishVersion = useCallback(async (): Promise<number | null> => {
+    setVersionLoading(true);
+    try {
+      const res = await semspecApi.getPublishCurrent();
+      const version =
+        res.code === 200 && typeof res.data?.publishVersion === 'number' && res.data.publishVersion > 0
+          ? res.data.publishVersion
+          : null;
+      setLatestPublishVersion(version);
+      return version;
+    } catch (error) {
+      if (error instanceof ApiError && error.code === 404) {
+        setLatestPublishVersion(null);
+        return null;
+      }
+      throw error;
+    } finally {
+      setVersionLoading(false);
+    }
+  }, []);
+
+  const refreshAll = useCallback(() => {
     void loadDataSources();
-  }, [loadDataSources]);
+    void fetchLatestPublishVersion().catch(error => {
+      console.warn('[SqlValidationTab] 获取最新发布版本失败', error);
+    });
+  }, [loadDataSources, fetchLatestPublishVersion]);
+
+  useEffect(() => {
+    refreshAll();
+  }, [refreshAll]);
 
   const handleValidate = useCallback(async () => {
     const trimmedSql = sql.trim();
@@ -136,10 +182,23 @@ const SqlValidationTab: React.FC = () => {
     setMeta(undefined);
     setBlocked(null);
     try {
+      let publishVersion: number | null;
+      try {
+        // 每次校验都重新取最新发布版，避免发布新版本后仍用旧版校验。
+        publishVersion = await fetchLatestPublishVersion();
+      } catch (error) {
+        setErrorMessage(`获取最新发布版本失败：${error instanceof Error ? error.message : String(error)}`);
+        return;
+      }
+      if (publishVersion === null) {
+        setErrorMessage('尚未发布语义规约基线，无法执行 SQL 校验');
+        return;
+      }
       const res = await sqlSemspecApi.validateSql({
         sql: trimmedSql,
         datasource: datasource.datasourceName,
-        ...(typeof datasource.id === 'number' ? { datasourceId: datasource.id } : {})
+        publishVersion,
+        sessionId
       });
       setValidation(res.data);
       setMeta(res.meta);
@@ -157,7 +216,7 @@ const SqlValidationTab: React.FC = () => {
     } finally {
       setValidating(false);
     }
-  }, [sql, dataSources, selectedDataSourceId]);
+  }, [sql, dataSources, selectedDataSourceId, fetchLatestPublishVersion, sessionId]);
 
   const outcome = useMemo(() => resolveOutcome(validation, meta, blocked), [validation, meta, blocked]);
   const version = meta?.publishVersion ?? validation?.publishVersion ?? blocked?.publishVersion ?? null;
@@ -179,14 +238,20 @@ const SqlValidationTab: React.FC = () => {
           调用 semspec 校验接口（POST /api/semspec/sql/validate），校验 SQL 是否通过
         </span>
         <span className="sql-validation-tab__bar-spacer" />
+        <span
+          className="sql-validation-tab__bar-version"
+          title={latestPublishVersion !== null ? `校验默认使用最新发布版 v${latestPublishVersion}` : '暂无可用发布版'}
+        >
+          {versionLoading ? '发布版获取中...' : latestPublishVersion !== null ? `发布版 v${latestPublishVersion}` : '暂无发布版'}
+        </span>
         <button
           type="button"
           className="sql-validation-tab__icon-btn"
-          onClick={() => void loadDataSources()}
-          disabled={dsLoading}
-          title="刷新数据源列表"
+          onClick={refreshAll}
+          disabled={dsLoading || versionLoading}
+          title="刷新数据源列表与最新发布版"
         >
-          <RefreshCw size={13} className={dsLoading ? 'sql-validation-tab__spin' : ''} />
+          <RefreshCw size={13} className={dsLoading || versionLoading ? 'sql-validation-tab__spin' : ''} />
         </button>
       </div>
 
