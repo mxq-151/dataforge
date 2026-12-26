@@ -133,7 +133,7 @@
   color: #4ec9b0;
 }
 
-/* ── 全局发布前检查：完整违规列表，不截断为 message ── */
+/* ── 当前全局发布版 / 发布失败原因（完整违规列表） ── */
 .publish-precheck {
   flex-shrink: 0;
   max-height: 210px;
@@ -156,7 +156,6 @@
 .publish-precheck__head b { color: #fff; }
 .publish-precheck__ok { color: #4ec9b0; }
 .publish-precheck__bad { color: #f48771; }
-.publish-precheck__error { margin-top: 6px; color: #dca046; font-size: 11px; }
 
 .publish-precheck__projection {
   padding: 3px 7px;

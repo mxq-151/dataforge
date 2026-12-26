@@ -1,10 +1,9 @@
 /**
- * 发布中心（语义管理 → 发布历史）：全局 precheck、发布、投影重试与版本资源浏览
+ * 发布中心（语义管理 → 发布历史）：全局发布、投影重试与版本资源浏览
  *
  * ── 数据来源 ────────────────────────────────────────────────
  * - 两个页签：「待发布」与「已发布」，资源明细都用普通表格内联展示，不再使用模态框；
  * - 待发布：GET /api/semspec/releases/pending，只包含已审批但尚未进入发布版的新增/修改；
- * - 预检：GET /api/semspec/releases/precheck，完整展示 violations，不通过禁止直接发布；
  * - 已发布：GET /api/semspec/releases（倒序，取最近 N 个发布版）供版本下拉，
  *   所选版本的资源经 GET /api/semspec/releases/assets 装载（多类型逗号合并一次请求，
  *   offset 分页累加）；两种查看模式——
@@ -12,7 +11,7 @@
  *   增量：所选版本相对上一发布版的变更（assetId 新出现=新增，contentHash 变化=修改，
  *   前端 diffPublishedAssets 纯函数计算，首个发布版全部视为新增）；
  * - 点右上角「全局发布」把已审批工作区固化为不可变发布版（POST /api/semspec/releases），
- *   发布后自动刷新待发布增量与版本历史；门禁拒绝（业务码 409）时原样展示违规原因；
+ *   发布后自动刷新待发布增量与版本历史；发布接口失败（含门禁拒绝 409）时提示错误原因；
  * - 除发布动作外，本页签对资产只读。
  */
 
@@ -22,7 +21,6 @@ import { semspecApi } from '../../api/semspec';
 import type {
   PublishedAssetVO,
   PublishPendingVO,
-  PublishPrecheckVO,
   PublishVersionVO,
   PublishViolation
 } from '../../api/semspec';
@@ -101,9 +99,6 @@ const PublishHistoryTab: React.FC = () => {
   /** 发布结果提示（成功/失败独立，失败不清空时间线的 errorMessage）。 */
   const [publishNotice, setPublishNotice] = useState<{ kind: 'ok' | 'error'; text: string } | null>(null);
   const [publishing, setPublishing] = useState(false);
-  const [precheck, setPrecheck] = useState<PublishPrecheckVO | null>(null);
-  const [precheckLoading, setPrecheckLoading] = useState(false);
-  const [precheckError, setPrecheckError] = useState<string | null>(null);
   const [gateViolations, setGateViolations] = useState<PublishViolation[]>([]);
   const [projectionBusy, setProjectionBusy] = useState(false);
   const [currentVersion, setCurrentVersion] = useState<PublishVersionVO | null>(null);
@@ -168,20 +163,6 @@ const PublishHistoryTab: React.FC = () => {
     }
   }, []);
 
-  const loadPrecheck = useCallback(async () => {
-    setPrecheckLoading(true);
-    setPrecheckError(null);
-    try {
-      const res = await semspecApi.getPublishPrecheck();
-      setPrecheck(res.data);
-    } catch (error) {
-      setPrecheck(null);
-      setPrecheckError(error instanceof Error ? error.message : String(error));
-    } finally {
-      setPrecheckLoading(false);
-    }
-  }, []);
-
   const loadCurrent = useCallback(async () => {
     try {
       const res = await semspecApi.getPublishCurrent();
@@ -195,8 +176,8 @@ const PublishHistoryTab: React.FC = () => {
   }, []);
 
   const load = useCallback(async () => {
-    await Promise.all([loadVersions(), loadPending(), loadPrecheck(), loadCurrent()]);
-  }, [loadVersions, loadPending, loadPrecheck, loadCurrent]);
+    await Promise.all([loadVersions(), loadPending(), loadCurrent()]);
+  }, [loadVersions, loadPending, loadCurrent]);
 
   useEffect(() => {
     load();
@@ -291,10 +272,6 @@ const PublishHistoryTab: React.FC = () => {
    * 门禁拒绝时后端返回业务码 409，违规列表在 ApiError.data，原样展示，不做成功兜底。
    */
   const handlePublish = useCallback(async () => {
-    if (precheck && !precheck.passable) {
-      setPublishNotice({ kind: 'error', text: '发布前检查未通过，请先处理下方全部违规；已停止发布。' });
-      return;
-    }
     setPublishing(true);
     setPublishNotice(null);
     setGateViolations([]);
@@ -321,28 +298,17 @@ const PublishHistoryTab: React.FC = () => {
           : error.data;
         const violations = Array.isArray(raw) ? raw as PublishViolation[] : [];
         setGateViolations(violations);
-        text = violations.length > 0
-          ? `发布被门禁拒绝，共 ${violations.length} 项违规；请在下方“发布前检查”查看完整列表。`
-          : `发布被拒绝：${error.message}`;
-        await loadPrecheck().catch(() => undefined);
+        if (violations.length > 0) {
+          text = `发布失败：${error.message}（共 ${violations.length} 项违规）`;
+        } else {
+          text = `发布失败：${error.message}`;
+        }
       }
       setPublishNotice({ kind: 'error', text });
     } finally {
       setPublishing(false);
     }
-  }, [load, precheck, loadPrecheck]);
-
-  const allViolations = useMemo(() => {
-    const seen = new Set<string>();
-    return [...(precheck?.violations ?? []), ...gateViolations].filter(item => {
-      const key = [item.rule ?? item.code, item.assetId, item.message].join('|');
-      if (seen.has(key)) {
-        return false;
-      }
-      seen.add(key);
-      return true;
-    });
-  }, [precheck, gateViolations]);
+  }, [load]);
 
   const retryProjection = useCallback(async (version: number) => {
     setProjectionBusy(true);
@@ -676,8 +642,8 @@ const PublishHistoryTab: React.FC = () => {
         <button
           className="publish-history__publish"
           onClick={handlePublish}
-          disabled={publishing || (precheck !== null && !precheck.passable)}
-          title={precheck && !precheck.passable ? '发布前检查存在阻断违规，请先处理' : '将已审批资产固化为全局不可变发布版；不等于模型上线或资产审批'}
+          disabled={publishing}
+          title="将已审批资产固化为全局不可变发布版；不等于模型上线或资产审批"
         >
           <UploadCloud size={13} />
           {publishing ? '发布中...' : '全局发布'}
@@ -700,6 +666,24 @@ const PublishHistoryTab: React.FC = () => {
         </div>
       )}
 
+      {gateViolations.length > 0 && (
+        <div className="publish-precheck">
+          <div className="publish-precheck__head">
+            <b>发布失败原因</b>
+            <span className="publish-precheck__bad">{gateViolations.length} 项违规</span>
+          </div>
+          <div className="publish-precheck__violations">
+            {gateViolations.map((violation, index) => (
+              <div key={`${violation.rule ?? violation.code ?? 'VIOLATION'}-${violation.assetId ?? ''}-${index}`}>
+                <code>{violation.rule ?? violation.code ?? 'VIOLATION'}</code>
+                <span>{violation.assetId ?? '—'}</span>
+                <p>{violation.message}</p>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
       <div className="publish-precheck">
         <div className="publish-precheck__head">
           <b>当前全局发布版</b>
@@ -708,36 +692,12 @@ const PublishHistoryTab: React.FC = () => {
               ? `v${currentVersion.publishVersion} · ${currentVersion.assetCount} 资产 · 图 ${currentVersion.projectionState ?? '未知'} · ${currentVersion.publishedAt ? formatPublishTime(currentVersion.publishedAt) : '时间未知'}`
               : '尚无当前发布版'}
           </span>
-        </div>
-      </div>
-
-      <div className="publish-precheck">
-        <div className="publish-precheck__head">
-          <b>发布前检查</b>
-          <span className={precheck?.passable ? 'publish-precheck__ok' : 'publish-precheck__bad'}>
-            {precheckLoading ? '检查中…' : precheck ? (precheck.passable ? `可发布 · ${precheck.assetCount} 个资产 · schema ${precheck.schemaRelease ?? '—'}` : `不可发布 · ${precheck.violations?.length ?? 0} 项违规`) : '检查未获取'}
-          </span>
-          <button type="button" className="publish-history__refresh" onClick={() => void loadPrecheck()} title="重新预检" disabled={precheckLoading}>
-            <RotateCw size={12} className={precheckLoading ? 'publish-history__spin' : ''} />
-          </button>
           {versions[0] && versions[0].projectionState && !projectionReady(versions[0].projectionState) && (
             <button type="button" className="publish-precheck__projection" disabled={projectionBusy} onClick={() => void retryProjection(versions[0].publishVersion)}>
               重试 v{versions[0].publishVersion} 图投影（当前 {versions[0].projectionState}）
             </button>
           )}
         </div>
-        {precheckError && <div className="publish-precheck__error">预检读取失败：{precheckError}；仍可尝试发布，门禁会再次校验。</div>}
-        {allViolations.length > 0 && (
-          <div className="publish-precheck__violations">
-            {allViolations.map((violation, index) => (
-              <div key={`${violation.rule}-${violation.assetId}-${index}`}>
-                <code>{violation.rule ?? violation.code ?? 'VIOLATION'}</code>
-                <span>{violation.assetId ?? '—'}</span>
-                <p>{violation.message}</p>
-              </div>
-            ))}
-          </div>
-        )}
       </div>
 
       <div className="publish-history__tabs">

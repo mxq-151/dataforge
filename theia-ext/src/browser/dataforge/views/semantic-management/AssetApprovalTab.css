@@ -5,7 +5,7 @@
   height: 100%;
 }
 
-/* 顶部工具条：标题统计在左，类型下拉 / 筛选 / 含墓碑 / 刷新在右，一行排布、窄屏可换行 */
+/* 顶部工具条：标题统计在左，类型下拉 / 筛选 / 刷新在右，一行排布、窄屏可换行 */
 .aa-head-left {
   display: flex;
   align-items: center;
@@ -104,16 +104,12 @@
 
 .aa-row {
   display: flex;
-  flex-direction: column;
-  gap: 4px;
+  align-items: flex-start;
+  gap: 8px;
   width: 100%;
   padding: 9px 11px;
-  border: 0;
   border-bottom: 1px solid var(--theia-panel-border);
-  background: transparent;
   color: var(--theia-foreground);
-  text-align: left;
-  cursor: pointer;
 }
 
 .aa-row:hover,
@@ -125,10 +121,61 @@
   box-shadow: inset 2px 0 var(--theia-focusBorder);
 }
 
+.aa-row__check {
+  margin: 2px 0 0;
+  flex-shrink: 0;
+  cursor: pointer;
+}
+
+.aa-row__check:disabled {
+  cursor: not-allowed;
+}
+
+.aa-row__main {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  flex: 1;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
 .aa-row__title {
   font-family: var(--theia-code-font-family, monospace);
   font-size: 12px;
   word-break: break-all;
+}
+
+.aa-batch-bar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin: 0 14px 8px;
+  padding: 7px 10px;
+  border: 1px solid var(--theia-panel-border);
+  border-radius: 5px;
+  background: var(--theia-editor-background);
+  font-size: 12px;
+}
+
+.aa-batch-bar__hint {
+  flex: 1;
+  color: var(--theia-descriptionForeground);
+  font-size: 12px;
+}
+
+.aa-batch-bar .biz-model__btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 5px 9px;
+  font-size: 12px;
 }
 
 .aa-row__meta,

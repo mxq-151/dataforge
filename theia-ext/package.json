@@ -35,7 +35,7 @@
     "typescript": "~5.9.2"
   },
   "scripts": {
-    "clean": "rimraf lib",
+    "clean": "rimraf lib tsconfig.tsbuildinfo",
     "build": "npm run build --prefix ../contracts && tsc -b && node scripts/copy-assets.mjs",
     "watch": "tsc -b -w",
     "pretest": "npm run build --prefix ../contracts",

@@ -1333,7 +1333,7 @@ const LexiconManagementTab: React.FC<LexiconManagementTabProps> = ({ onOpenPubli
             type="button"
             className="lex-btn"
             disabled={busy || !onOpenPublish}
-            title="前往发布中心查看待发布条目与预检，并执行全局发布"
+            title="前往发布中心查看待发布条目并执行全局发布"
             onClick={() => onOpenPublish?.()}
           >
             <UploadCloud size={13} /> 去发布

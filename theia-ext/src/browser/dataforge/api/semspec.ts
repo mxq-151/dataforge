@@ -4,7 +4,7 @@
  * 后端契约（camelCase，2026-12-08 对接文档）：
  * - 已发布资源：`/api/semspec/assets/published`（entityType 支持逗号分隔多类型 + offset/limit，
  *   includePayload 直接带回 `{ payload, relations }` 内容）；
- * - 全局发布：`/api/semspec/releases/current|pending|precheck|versions`，执行发布为
+ * - 全局发布：`/api/semspec/releases/current|pending|versions`，执行发布为
  *   `POST /api/semspec/releases`，投影重试为 `POST /releases/{version}/projection`。
  * - 工作区草稿/审批读面属于 `/assets`，与本模块的不可变发布读面严格区分。
  * - 统一信封：`{ code, message, data, meta? }`，业务失败由 request 抛出 ApiError。
@@ -132,20 +132,13 @@ export interface ListPublishedAssetsParams {
   includePayload?: boolean;
 }
 
-/** 发布门禁违规；发布前检查与 409 data 数组共用此形状。 */
+/** 发布门禁违规；发布失败（409）data 数组使用此形状。 */
 export interface PublishViolation {
   rule?: string;
   code?: string;
   assetId?: string;
   message: string;
   [key: string]: unknown;
-}
-
-export interface PublishPrecheckVO {
-  passable: boolean;
-  schemaRelease?: string | null;
-  assetCount: number;
-  violations: PublishViolation[];
 }
 
 export interface ProjectionResultVO {
@@ -221,14 +214,6 @@ export const semspecApi = {
   /** 待发布增量：只含已审批但尚未进入全局发布版的新增/修改。 */
   async getPublishPending(): Promise<ApiResult<PublishPendingVO>> {
     return resultRequest<PublishPendingVO>(`${RELEASES_BASE}/pending`, {
-      method: 'GET',
-      cache: 'no-store'
-    });
-  },
-
-  /** 发布前只读检查；passable=true 才建议执行全局发布。 */
-  async getPublishPrecheck(): Promise<ApiResult<PublishPrecheckVO>> {
-    return resultRequest<PublishPrecheckVO>(`${RELEASES_BASE}/precheck`, {
       method: 'GET',
       cache: 'no-store'
     });

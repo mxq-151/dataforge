@@ -43,6 +43,28 @@ export interface AssetWriteOutcome {
   contentHash?: string | null;
 }
 
+/** 单次批量审批上限，与后端 AssetsController.MAX_BATCH_APPROVALS 保持一致。 */
+export const MAX_BATCH_APPROVALS = 200;
+
+export interface BatchApproveItem {
+  assetId: string;
+  assetVersion: number;
+  approvedBy?: number;
+  expectedContentHash?: string;
+}
+
+export interface BatchApproveFailure {
+  assetId: string;
+  assetVersion: number;
+  code: number;
+  message: string;
+}
+
+export interface BatchApproveOutcome {
+  approved: AssetWriteOutcome[];
+  failed: BatchApproveFailure[];
+}
+
 const jsonInit = (method: string, body?: unknown): RequestOptions => ({
   method,
   headers: { 'Content-Type': 'application/json' },
@@ -64,6 +86,25 @@ export const workspaceAssetsApi = {
         includeDeleted: String(params.includeDeleted ?? false),
         offset: String(params.offset ?? 0),
         limit: String(params.limit ?? 50)
+      }
+    });
+  },
+
+  /** 未审批资产清单：只返回草稿（asset_state=0）且未删除的当前头。 */
+  async unpublished(params: {
+    entityType: string;
+    offset?: number;
+    limit?: number;
+    includePayload?: boolean;
+  }): Promise<ApiResult<WorkspaceAssetPage>> {
+    return resultRequest<WorkspaceAssetPage>(`${BASE}/unpublished`, {
+      method: 'GET',
+      cache: 'no-store',
+      params: {
+        entityType: params.entityType,
+        offset: String(params.offset ?? 0),
+        limit: String(params.limit ?? 50),
+        includePayload: String(params.includePayload ?? false)
       }
     });
   },
@@ -90,6 +131,17 @@ export const workspaceAssetsApi = {
       assetId,
       assetVersion,
       ...(approvedBy === undefined ? {} : { approvedBy })
+    }));
+  },
+
+  /** 批量审批草稿：单次最多 {@link MAX_BATCH_APPROVALS} 条，逐条独立审批并返回成功/失败明细。 */
+  async approveBatch(
+    items: BatchApproveItem[],
+    approvedBy?: number
+  ): Promise<ApiResult<BatchApproveOutcome>> {
+    return resultRequest<BatchApproveOutcome>(`${BASE}/approvals`, jsonInit('POST', {
+      ...(approvedBy === undefined ? {} : { approvedBy }),
+      items
     }));
   },
 
