@@ -13,8 +13,8 @@ import './AssetApprovalTab.css';
 const ENTITY_TYPES = [
   'SourceEntity',
   'SourceField',
-  'BusinessDomain',
   'Metric',
+  'ValueDomain',
   'CleaningRule',
   'QualityRule'
 ];

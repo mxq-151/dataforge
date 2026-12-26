@@ -199,23 +199,25 @@ describe('待发布增量分组', () => {
     assert.equal(PUBLISH_STATE_LABEL.published, '已发布');
   });
 
-  test('语义词典与清单未收录类型均不丢行，未知类型按返回顺序追加', () => {
+  test('语义词典、值域与清单未收录类型均不丢行，未知类型按返回顺序追加', () => {
     const sections = buildPendingSections([
       pendingAsset('lexicon:common', 'SemanticLexicon', 'added', {
         payload: { payload: { name: '问数语义词典' } }
       }),
       pendingAsset('metric:olist_avg_approval_days', 'Metric', 'added'),
-      pendingAsset('vdom:status', 'ValueDomain', 'modified')
+      pendingAsset('vdom:status', 'ValueDomain', 'modified'),
+      pendingAsset('fn:upper', 'Function', 'modified')
     ]);
     assert.deepEqual(
       sections.map(section => section.entityType),
-      ['SemanticLexicon', 'Metric', 'ValueDomain']
+      ['SemanticLexicon', 'Metric', 'ValueDomain', 'Function']
     );
     assert.equal(sections[0].label, '语义词典');
     assert.equal(sections[0].entries[0].meta, '问数语义词典');
-    assert.equal(sections[2].label, 'ValueDomain');
-    assert.equal(sections.reduce((sum, section) => sum + section.total, 0), 3);
-    assert.equal(sections.reduce((sum, section) => sum + section.entries.length, 0), 3);
+    assert.equal(sections[2].label, '值域');
+    assert.equal(sections[3].label, 'Function');
+    assert.equal(sections.reduce((sum, section) => sum + section.total, 0), 4);
+    assert.equal(sections.reduce((sum, section) => sum + section.entries.length, 0), 4);
   });
 
   test('无待发布资产时返回空分组；变更文案齐全', () => {
@@ -225,12 +227,13 @@ describe('待发布增量分组', () => {
 });
 
 describe('资源类型清单', () => {
-  test('覆盖语义词典/物理/指标/清洗/质检七类，顺序稳定', () => {
+  test('覆盖语义词典/物理/指标/值域/清洗/质检八类，顺序稳定', () => {
     assert.deepEqual(RESOURCE_TYPES.map(t => t.entityType), [
       'SemanticLexicon',
       'SourceEntity',
       'SourceField',
       'Metric',
+      'ValueDomain',
       'CleaningRule',
       'CleaningVersion',
       'QualityRule'
@@ -241,12 +244,17 @@ describe('资源类型清单', () => {
     const { sections } = buildResourceSections(
       [
         publishedRow('metric:GMV', 'Metric'),
-        publishedRow('vdom:status', 'ValueDomain')
+        publishedRow('vdom:status', 'ValueDomain'),
+        publishedRow('fn:upper', 'Function')
       ],
-      2
+      3
     );
-    assert.deepEqual(sections.map(section => section.entityType), ['Metric', 'ValueDomain']);
-    assert.equal(sections[1].label, 'ValueDomain');
+    assert.deepEqual(
+      sections.map(section => section.entityType),
+      ['Metric', 'ValueDomain', 'Function']
+    );
+    assert.equal(sections[1].label, '值域');
+    assert.equal(sections[2].label, 'Function');
   });
 });
 

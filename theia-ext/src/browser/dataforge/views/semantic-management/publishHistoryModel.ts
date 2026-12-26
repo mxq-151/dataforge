@@ -22,7 +22,7 @@ export interface ResourceTypeInfo {
  *
  * 新读面 GET /publish/assets 的 entityType 支持逗号分隔多类型，一个发布版的
  * 全部资源一次请求即可取回（offset 分页累加），再按行内 entityType 分组展示。
- * 覆盖发布工作区的业务可读资产：语义词典、物理（库表/字段）、指标、
+ * 覆盖发布工作区的业务可读资产：语义词典、物理（库表/字段）、指标、值域、
  * 清洗（规则/版本）与质检规则。
  */
 export const RESOURCE_TYPES: ResourceTypeInfo[] = [
@@ -30,8 +30,8 @@ export const RESOURCE_TYPES: ResourceTypeInfo[] = [
   { entityType: 'SourceEntity', label: '库表' },
   { entityType: 'SourceField', label: '字段' },
   { entityType: 'Metric', label: '指标' },
+  { entityType: 'ValueDomain', label: '值域' },
   { entityType: 'CleaningRule', label: '清洗规则' },
-  { entityType: 'CleaningVersion', label: '清洗版本' },
   { entityType: 'QualityRule', label: '质检规则' }
 ];
 
