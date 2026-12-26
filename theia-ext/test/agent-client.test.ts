@@ -168,15 +168,18 @@ test('projection：parentID 透传与缺失时按时间兜底归属（否则回�
   assert.equal((reattached[1].info as any).parentID, 'u-real');
 });
 
-test('任务类型归一化：旧 ONTO/TASK/DATA/ANALYSIS ID 安全落到 docs', async () => {
+test('任务类型归一化：旧 ONTO/TASK/ANALYSIS ID 安全落到 docs，问数 ID 落到 DATA', async () => {
   const { normalizeTaskType, AGENTKIT_TASK_IDS } = await import('../src/browser/dataforge/agent/task-routing.js');
   const legacyIds = [
-    'AGENT_ONTO', 'AGENT_TASK', 'AGENT_DATA',
-    'AGENTKIT_ONTO', 'AGENTKIT_TASK', 'AGENTKIT_DATA', 'AGENTKIT_ANALYSIS',
-    'onto-agent', 'task-agent', 'data-agent'
+    'AGENT_ONTO', 'AGENT_TASK',
+    'AGENTKIT_ONTO', 'AGENTKIT_TASK', 'AGENTKIT_ANALYSIS',
+    'onto-agent', 'task-agent'
   ];
   for (const legacyId of legacyIds) {
     assert.equal(normalizeTaskType(legacyId, AGENTKIT_TASK_IDS.CODE), AGENTKIT_TASK_IDS.DOCS, legacyId);
+  }
+  for (const dataId of ['AGENT_DATA', 'AGENTKIT_DATA', 'data-agent']) {
+    assert.equal(normalizeTaskType(dataId, AGENTKIT_TASK_IDS.CODE), AGENTKIT_TASK_IDS.DATA, dataId);
   }
   assert.equal(normalizeTaskType('AGENTKIT_REQ_DOC', AGENTKIT_TASK_IDS.DOCS), AGENTKIT_TASK_IDS.DOCS);
   assert.equal(normalizeTaskType('opencode-write-req', AGENTKIT_TASK_IDS.DOCS), AGENTKIT_TASK_IDS.DOCS);
@@ -187,32 +190,39 @@ test('任务类型归一化：旧 ONTO/TASK/DATA/ANALYSIS ID 安全落到 docs',
   assert.equal(normalizeTaskType('  ', AGENTKIT_TASK_IDS.CODE), AGENTKIT_TASK_IDS.CODE);
 });
 
-test('任务路由：只保留 docs/code，旧 ID 落到 docs 并发送 docs agent', async () => {
+test('任务路由：docs/code/data 对应三个 agent，旧 ID 归一化且模块内不越界', async () => {
   const { taskProfileFor, TASK_PROFILE_BY_TASK } = await import('../src/browser/dataforge/agent/taskRouting.js');
   const { AGENTKIT_TASK_IDS, AGENTKIT_TASKS, resolveSupportedAgent } = await import('../src/browser/dataforge/agent/task-routing.js');
-  const { DEFAULT_TASK_TYPE_BY_MODULE, DATA_EXPLORE_MODULE_ID } = await import('../src/browser/dataforge/agent/view-model.js');
+  const { DEFAULT_TASK_TYPE_BY_MODULE, DATA_EXPLORE_MODULE_ID, DEV_ASSISTANT_MODULE_ID, taskIdsForModule, normalizeTaskTypeForModule } = await import(
+    '../src/browser/dataforge/agent/view-model.js'
+  );
 
   assert.deepEqual(Object.values(AGENTKIT_TASK_IDS), [
     AGENTKIT_TASK_IDS.DOCS,
-    AGENTKIT_TASK_IDS.CODE
+    AGENTKIT_TASK_IDS.CODE,
+    AGENTKIT_TASK_IDS.DATA
   ]);
   assert.equal(AGENTKIT_TASK_IDS.ONTO, AGENTKIT_TASK_IDS.DOCS);
   assert.equal(AGENTKIT_TASK_IDS.TASK, AGENTKIT_TASK_IDS.DOCS);
-  assert.equal(AGENTKIT_TASK_IDS.DATA, AGENTKIT_TASK_IDS.DOCS);
+  assert.equal(AGENTKIT_TASK_IDS.DATA, 'AGENT_DATA');
   assert.deepEqual(Object.keys(AGENTKIT_TASKS).sort(), [
     AGENTKIT_TASK_IDS.CODE,
+    AGENTKIT_TASK_IDS.DATA,
     AGENTKIT_TASK_IDS.DOCS
   ].sort());
-  for (const taskId of [AGENTKIT_TASK_IDS.DOCS, AGENTKIT_TASK_IDS.CODE]) {
+  for (const taskId of [AGENTKIT_TASK_IDS.DOCS, AGENTKIT_TASK_IDS.CODE, AGENTKIT_TASK_IDS.DATA]) {
     assert.ok(TASK_PROFILE_BY_TASK[taskId], `任务 ${taskId} 缺少简报映射`);
   }
   assert.equal(resolveSupportedAgent(AGENTKIT_TASK_IDS.DOCS), 'docs-agent');
   assert.equal(resolveSupportedAgent(AGENTKIT_TASK_IDS.CODE), 'code-agent');
-  for (const legacyId of ['AGENT_ONTO', 'AGENT_TASK', 'AGENT_DATA', 'AGENTKIT_ANALYSIS']) {
+  assert.equal(resolveSupportedAgent(AGENTKIT_TASK_IDS.DATA), 'data-agent');
+  for (const legacyId of ['AGENT_ONTO', 'AGENT_TASK', 'AGENTKIT_ANALYSIS']) {
     assert.equal(resolveSupportedAgent(legacyId), 'docs-agent', legacyId);
     assert.equal(resolveSupportedAgent(legacyId, 'task-agent'), undefined, legacyId);
   }
-  assert.equal(taskProfileFor('AGENT_DATA', '最近 30 天各区域销售额'), 'req-doc');
+  assert.equal(resolveSupportedAgent('AGENT_DATA'), 'data-agent');
+  assert.equal(resolveSupportedAgent('AGENT_DATA', 'task-agent'), undefined);
+  assert.equal(taskProfileFor('AGENT_DATA', '最近 30 天各区域销售额'), 'analysis');
   assert.equal(taskProfileFor(AGENTKIT_TASK_IDS.CODE, '最近 30 天各区域销售额'), 'dw-dev');
   assert.equal(taskProfileFor(AGENTKIT_TASK_IDS.DOCS, '你好'), 'generic');
   assert.equal(taskProfileFor(AGENTKIT_TASK_IDS.DOCS, 'who are you'), 'generic');
@@ -223,7 +233,12 @@ test('任务路由：只保留 docs/code，旧 ID 落到 docs 并发送 docs age
   assert.equal(taskProfileFor(AGENTKIT_TASK_IDS.DOCS, '你是谁？'), 'generic');
   assert.equal(taskProfileFor(undefined, '随便聊聊'), 'generic');
   assert.equal(taskProfileFor('NOT_A_TASK', '随便聊聊'), 'generic');
-  assert.equal(DEFAULT_TASK_TYPE_BY_MODULE[DATA_EXPLORE_MODULE_ID], AGENTKIT_TASK_IDS.CODE);
+  assert.equal(DEFAULT_TASK_TYPE_BY_MODULE[DATA_EXPLORE_MODULE_ID], AGENTKIT_TASK_IDS.DATA);
+  assert.equal(DEFAULT_TASK_TYPE_BY_MODULE[DEV_ASSISTANT_MODULE_ID], AGENTKIT_TASK_IDS.DOCS);
+  assert.deepEqual(taskIdsForModule(DATA_EXPLORE_MODULE_ID), [AGENTKIT_TASK_IDS.DATA]);
+  assert.deepEqual(taskIdsForModule(DEV_ASSISTANT_MODULE_ID), [AGENTKIT_TASK_IDS.DOCS, AGENTKIT_TASK_IDS.CODE]);
+  assert.equal(normalizeTaskTypeForModule(DEV_ASSISTANT_MODULE_ID, 'AGENT_DATA', AGENTKIT_TASK_IDS.DOCS), AGENTKIT_TASK_IDS.DOCS);
+  assert.equal(normalizeTaskTypeForModule(DATA_EXPLORE_MODULE_ID, 'AGENT_CODE', AGENTKIT_TASK_IDS.DATA), AGENTKIT_TASK_IDS.DATA);
 });
 
 test('诊断提示：保留日志上下文，但不宣称可调用旧调度工具或自动读取日志', async () => {

@@ -6,7 +6,7 @@
  */
 import type { AgentApiClient, Part, Session, Todo } from '../types/agent-view';
 import type { DataExploreSessionService } from './data-explore-session';
-import { AGENTKIT_TASK_IDS } from './task-routing';
+import { AGENTKIT_TASK_IDS, normalizeTaskType, type AgentKitTaskId } from './task-routing';
 import type {
   FileChange,
   LogEntry,
@@ -23,12 +23,35 @@ export const DEV_ASSISTANT_MODULE_ID = 'dev-assistant';
 
 /**
  * 各模块默认任务类型。
- * 开发助手默认设计文档模式；数据探索固定数仓编码模式承载 analysis profile。
+ * 开发助手默认数仓设计（docs-agent）；数据探索默认且仅支持智能问数（data-agent）。
  */
 export const DEFAULT_TASK_TYPE_BY_MODULE: Record<string, string> = {
-  [DATA_EXPLORE_MODULE_ID]: AGENTKIT_TASK_IDS.CODE,
+  [DATA_EXPLORE_MODULE_ID]: AGENTKIT_TASK_IDS.DATA,
   [DEV_ASSISTANT_MODULE_ID]: AGENTKIT_TASK_IDS.DOCS,
 };
+
+/**
+ * 各模块可选的 agent 任务类型：
+ * 数据探索仅智能问数（data-agent）；开发助手仅数仓设计（docs-agent）与数据开发（code-agent）。
+ */
+export function taskIdsForModule(moduleId: string): AgentKitTaskId[] {
+  return moduleId === DATA_EXPLORE_MODULE_ID
+    ? [AGENTKIT_TASK_IDS.DATA]
+    : [AGENTKIT_TASK_IDS.DOCS, AGENTKIT_TASK_IDS.CODE];
+}
+
+/** 归一化模块任务类型，并收敛到该模块可选的 agent 范围。 */
+export function normalizeTaskTypeForModule(
+  moduleId: string,
+  value: string | null | undefined,
+  fallback: string,
+): string {
+  const allowed: string[] = taskIdsForModule(moduleId);
+  const candidate = normalizeTaskType(value, fallback);
+  if (allowed.includes(candidate)) return candidate;
+  const fallbackNormalized = normalizeTaskType(fallback, AGENTKIT_TASK_IDS.DOCS);
+  return allowed.includes(fallbackNormalized) ? fallbackNormalized : allowed[0];
+}
 
 /** 任务历史记录（从引擎 Session 映射） */
 export interface TaskRecord {

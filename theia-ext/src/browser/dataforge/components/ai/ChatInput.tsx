@@ -18,6 +18,7 @@ import {
   routeTaskInput,
   validateAgentKitTaskInput
 } from '../../agent/task-routing';
+import { taskIdsForModule } from '../../agent/view-model';
 import type { FileNode } from '../../types';
 import type { LLMModelConfig } from '../../types/agent-backend';
 
@@ -295,14 +296,11 @@ const ChatInput: React.FC<ChatInputProps> = ({
           disabled={taskTypeLocked}
           title={taskTypeLocked ? '当前诊断已固定任务类型' : '任务类型'}
         >
-          {moduleId === 'data-explore' ? (
-            <option value={AGENTKIT_TASK_IDS.CODE}>{AGENTKIT_TASKS[AGENTKIT_TASK_IDS.CODE].label}</option>
-          ) : (
-            <>
-              <option value={AGENTKIT_TASK_IDS.DOCS}>{AGENTKIT_TASKS[AGENTKIT_TASK_IDS.DOCS].label}</option>
-              <option value={AGENTKIT_TASK_IDS.CODE}>{AGENTKIT_TASKS[AGENTKIT_TASK_IDS.CODE].label}</option>
-            </>
-          )}
+          {taskIdsForModule(moduleId).map(taskId => (
+            <option key={taskId} value={taskId}>
+              {AGENTKIT_TASKS[taskId].label}
+            </option>
+          ))}
         </select>
         {busy ? (
           <button className="ai-panel__btn ai-panel__btn--stop" onClick={onInterrupt} title="停止生成">

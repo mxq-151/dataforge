@@ -21,9 +21,9 @@ import { formatRevertSummary, notifyFilesRestored } from './rollback-summary';
 import type { MessageEntry, ModalRequest, Part } from '../types/agent-backend';
 import { joinPath } from '../utils/pathUtils';
 
-const TASK_TYPE = AGENTKIT_TASK_IDS.CODE;
+const TASK_TYPE = AGENTKIT_TASK_IDS.DATA;
 const TASK_PROFILE = 'analysis';
-// 数据探索固定跑 data 模式的 analysis profile：显式声明 data-agent，
+// 数据探索固定跑 data 模式的 analysis profile：显式声明 data-agent（智能问数），
 // 由 df-data-mode 提供 data_resolve_metrics / data_validate_sql / data_run_sql。
 const TASK_AGENT = 'data-agent';
 const ENGINE = 'dsh' as const;

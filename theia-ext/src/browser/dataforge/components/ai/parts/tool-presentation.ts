@@ -87,7 +87,8 @@ const AGENT_LABELS: Record<string, string> = {
   'sql-developer': 'SQL 开发',
   'job-developer': '作业开发',
   'docs-agent': '数仓设计编排',
-  'code-agent': '数仓开发编排'
+  'code-agent': '数仓开发编排',
+  'data-agent': '智能问数'
 };
 
 export function agentDisplayName(agent: unknown): string {

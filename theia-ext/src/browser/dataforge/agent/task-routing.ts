@@ -8,34 +8,33 @@
 interface AgentKitTaskIdMap {
   readonly DOCS: 'AGENT_DOCS';
   readonly CODE: 'AGENT_CODE';
+  readonly DATA: 'AGENT_DATA';
   /** @deprecated 旧专用任务已下线；兼容引用指向 DOCS。 */
   readonly ONTO: 'AGENT_DOCS';
   /** @deprecated 旧专用任务已下线；兼容引用指向 DOCS。 */
   readonly TASK: 'AGENT_DOCS';
-  /** @deprecated 旧专用任务已下线；兼容引用指向 DOCS。 */
-  readonly DATA: 'AGENT_DOCS';
 }
 
 export const AGENTKIT_TASK_IDS = Object.defineProperties(
   {
     DOCS: 'AGENT_DOCS',
     CODE: 'AGENT_CODE',
+    DATA: 'AGENT_DATA',
   },
   {
     ONTO: { value: 'AGENT_DOCS' },
     TASK: { value: 'AGENT_DOCS' },
-    DATA: { value: 'AGENT_DOCS' },
   },
 ) as AgentKitTaskIdMap;
 
-export type AgentKitTaskId = 'AGENT_DOCS' | 'AGENT_CODE';
+export type AgentKitTaskId = 'AGENT_DOCS' | 'AGENT_CODE' | 'AGENT_DATA';
 
 export interface AgentKitTaskDef {
   id: AgentKitTaskId;
   /** 下拉框展示名 */
   label: string;
-  /** 用户必须选中一种业务模式；两种模式都显式发送 agent。 */
-  agent: 'docs-agent' | 'code-agent';
+  /** 对应 DSH coded agent ID */
+  agent: 'docs-agent' | 'code-agent' | 'data-agent';
   /** 输入框占位提示 */
   inputHint: string;
   /**
@@ -49,18 +48,25 @@ export interface AgentKitTaskDef {
 export const AGENTKIT_TASKS: Record<AgentKitTaskId, AgentKitTaskDef> = {
   [AGENTKIT_TASK_IDS.DOCS]: {
     id: AGENTKIT_TASK_IDS.DOCS,
-    label: '数仓设计文档',
+    label: '数仓设计',
     agent: 'docs-agent',
-    inputHint: '输入业务名称；docs 模式会探索数据并生成单文档（分析需求 + 数仓设计）',
+    inputHint: '输入业务名称；数仓设计会探索数据并生成单文档（分析需求 + 数仓设计）',
     inputKind: 'businessName',
     artifactSuffix: '_数仓设计.md',
   },
   [AGENTKIT_TASK_IDS.CODE]: {
     id: AGENTKIT_TASK_IDS.CODE,
-    label: '数仓编码',
+    label: '数据开发',
     agent: 'code-agent',
     inputHint: '输入已生成的文档路径，例如 docs/销售渠道/销售渠道_数仓设计.md',
     inputKind: 'businessName',
+  },
+  [AGENTKIT_TASK_IDS.DATA]: {
+    id: AGENTKIT_TASK_IDS.DATA,
+    label: '智能问数',
+    agent: 'data-agent',
+    inputHint: '输入数据/指标问题，例如：最近 30 天各区域销售额',
+    inputKind: 'freeform',
   },
 };
 
@@ -68,14 +74,13 @@ export const AGENTKIT_TASKS: Record<AgentKitTaskId, AgentKitTaskDef> = {
 const LEGACY_TASK_TYPE_ALIASES: Record<string, AgentKitTaskId> = {
   AGENT_ONTO: AGENTKIT_TASK_IDS.DOCS,
   AGENT_TASK: AGENTKIT_TASK_IDS.DOCS,
-  AGENT_DATA: AGENTKIT_TASK_IDS.DOCS,
   AGENTKIT_ONTO: AGENTKIT_TASK_IDS.DOCS,
   AGENTKIT_TASK: AGENTKIT_TASK_IDS.DOCS,
-  AGENTKIT_DATA: AGENTKIT_TASK_IDS.DOCS,
+  AGENTKIT_DATA: AGENTKIT_TASK_IDS.DATA,
   AGENTKIT_ANALYSIS: AGENTKIT_TASK_IDS.DOCS,
   'onto-agent': AGENTKIT_TASK_IDS.DOCS,
   'task-agent': AGENTKIT_TASK_IDS.DOCS,
-  'data-agent': AGENTKIT_TASK_IDS.DOCS,
+  'data-agent': AGENTKIT_TASK_IDS.DATA,
 };
 
 function canonicalTaskId(value: string | null | undefined): AgentKitTaskId | undefined {
@@ -96,20 +101,22 @@ export function resolveAgentKitTask(taskType: string | null | undefined): AgentK
   return canonical ? AGENTKIT_TASKS[canonical] : undefined;
 }
 
-/** 只向 DSH 发送受支持的 docs/code agent；旧专用 agent 名称返回 undefined。 */
+/** 只向 DSH 发送受支持的 docs/code/data agent；旧专用 agent 名称返回 undefined。 */
 export function resolveSupportedAgent(
   taskType: string | null | undefined,
   explicitAgent?: string,
-): 'docs-agent' | 'code-agent' | undefined {
+): 'docs-agent' | 'code-agent' | 'data-agent' | undefined {
   const task = resolveAgentKitTask(taskType);
   const candidate = explicitAgent ?? task?.agent;
-  return candidate === 'docs-agent' || candidate === 'code-agent' ? candidate : undefined;
+  return candidate === 'docs-agent' || candidate === 'code-agent' || candidate === 'data-agent'
+    ? candidate
+    : undefined;
 }
 
 /**
  * 归一化持久化的任务类型。
  *
- * ONTO/TASK/DATA/ANALYSIS 等旧 ID 统一落到 docs，历史会话和消息本身不删除。
+ * ONTO/TASK/ANALYSIS 等旧 ID 统一落到 docs；AGENT_DATA 等问数 ID 归一化为智能问数（data）。
  * 其他无法识别的值回退到调用方默认任务；默认值也非法时使用 docs。
  */
 export function normalizeTaskType(value: string | null | undefined, fallback: string): string {
@@ -137,6 +144,7 @@ export async function validateAgentKitTaskInput(
   if (!value) {
     if (task.id === AGENTKIT_TASK_IDS.DOCS) return { ok: false, message: '请输入业务名称' };
     if (task.id === AGENTKIT_TASK_IDS.CODE) return { ok: false, message: '请输入数仓设计文档路径' };
+    if (task.id === AGENTKIT_TASK_IDS.DATA) return { ok: false, message: '请输入数据问题' };
     return { ok: false, message: `请输入${task.label}的输入` };
   }
   if (task.id === AGENTKIT_TASK_IDS.CODE) {

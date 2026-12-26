@@ -13,12 +13,13 @@ import type { AgentEvent, AgentSession } from '../../../common/agent/domain.js';
 import type { TaskProfileId } from '../../../common/agent/tasks.js';
 import type { AgentUiConfig } from '../types/agent-backend';
 import type { ContextUsage, AgentChatBackend, TaskRecord } from './view-model';
+import { normalizeTaskTypeForModule } from './view-model';
 import { AgentClient, toEngineConfig } from './client';
 import { getApiHost, getAuthToken } from '../api';
 
 import { resolveAgentIdentity } from './identity';
 import { taskProfileFor } from './taskRouting';
-import { isMetaChat, normalizeTaskType, resolveSupportedAgent } from './task-routing';
+import { isMetaChat, resolveSupportedAgent } from './task-routing';
 import { toViewMessage, toViewPart, attachParentTurns } from './projection';
 import { formatRevertSummary, notifyFilesRestored } from './rollback-summary';
 import type { LogEntry, MessageEntry, ModalRequest, Part, Session } from '../types/agent-backend';
@@ -49,13 +50,13 @@ function loadTaskType(moduleId: string, fallback: string): string {
   const storageKey = `${TASK_TYPE_STORAGE_PREFIX}${moduleId}`;
   try {
     const stored = localStorage.getItem(storageKey);
-    const normalized = normalizeTaskType(stored, fallback);
+    const normalized = normalizeTaskTypeForModule(moduleId, stored, fallback);
     if (stored !== normalized) {
       localStorage.setItem(storageKey, normalized);
     }
     return normalized;
   } catch {
-    return normalizeTaskType(null, fallback);
+    return normalizeTaskTypeForModule(moduleId, null, fallback);
   }
 }
 
@@ -77,7 +78,7 @@ export interface UseAgentChatClientOptions {
   defaultTaskType: string;
   /** 目标引擎；docs/code 使用受支持的 DSH 专用模式。 */
   engine?: 'dsh';
-  /** 调用方显式指定的 agent；仅 docs/code 受支持，其他值不会发送。 */
+  /** 调用方显式指定的 agent；仅 docs/code/data 受支持，其他值不会发送。 */
   agent?: string;
   /** code 模式部署环境（用于 @依赖 完整任务名）；未提供时不写上下文，由 scaffold 返回 warning。 */
   deployEnv?: 'prod' | 'test' | 'gray';
@@ -117,7 +118,7 @@ export function useAgentChatClient(options: UseAgentChatClientOptions): AgentCha
   const [taskType, setTaskTypeState] = useState<string>(() =>
     // 固定入口（如诊断）不能被 localStorage 里的旧任务类型带偏。
     fixedTaskProfile
-      ? normalizeTaskType(defaultTaskType, defaultTaskType)
+      ? normalizeTaskTypeForModule(moduleId, defaultTaskType, defaultTaskType)
       : loadTaskType(moduleId, defaultTaskType)
   );
   const [logs, setLogs] = useState<LogEntry[]>([]);
@@ -381,7 +382,7 @@ export function useAgentChatClient(options: UseAgentChatClientOptions): AgentCha
       setError(null);
       try {
         const profile = resolveProfile(text);
-        // 只允许 docs/code 显式发送受支持的 agent；元问题/诊断不带业务身份。
+        // 只发送受支持的 docs/code/data agent；元问题/诊断不带业务身份。
         const kitAgent = resolveSupportedAgent(taskTypeRef.current, agent);
         const chatMode = !fixedTaskProfile && (profile === 'generic' || isMetaChat(text));
         // 所有模式统一跑 DSH；diag/analysis 等提示模板由 code 模式的轮次提示承载。
@@ -510,7 +511,7 @@ export function useAgentChatClient(options: UseAgentChatClientOptions): AgentCha
 
   const setTaskType = useCallback(
     (next: string) => {
-      const normalized = normalizeTaskType(next, defaultTaskType);
+      const normalized = normalizeTaskTypeForModule(moduleId, next, defaultTaskType);
       setTaskTypeState(normalized);
       saveTaskType(moduleId, normalized);
     },
