@@ -134,19 +134,6 @@ test('工具行摘要：业务名称、路径、子 Agent 与长指令收敛为�
   assert.equal(summarizeToolInput('bash', { command: 'echo hello' }, {}), 'echo hello');
 });
 
-test('校验 SQL 入参拆分：SQL 单独输出，expectations 等参数另列', async () => {
-  const { splitSqlToolInput } = await import(
-    '../src/browser/dataforge/components/ai/parts/tool-presentation.js'
-  );
-  const sql = 'WITH seller_cat AS (\n  SELECT 1\n)\nSELECT * FROM seller_cat';
-  const expectations = { timeRange: { from: '2017-01-01', boundary: 'start_inclusive_end_exclusive' } };
-  const split = splitSqlToolInput({ sql, expectations, empty: {}, emptyList: [], nothing: null });
-  assert.equal(split.sql, sql);
-  assert.deepEqual(split.params, { expectations });
-  assert.deepEqual(splitSqlToolInput({ sql: 'SELECT 1' }), { sql: 'SELECT 1', params: {} });
-  assert.deepEqual(splitSqlToolInput(undefined), { sql: '', params: {} });
-});
-
 test('projection：parentID 透传与缺失时按时间兜底归属（否则回复不可见）', () => {
   const user = (id: string, created: number) =>
     toViewMessage({

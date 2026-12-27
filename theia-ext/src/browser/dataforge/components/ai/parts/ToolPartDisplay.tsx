@@ -28,7 +28,7 @@ import WebSearchTool from './tools/WebSearchTool';
 import QuestionTool from './tools/QuestionTool';
 import SkillTool from './tools/SkillTool';
 import TaskTool from './tools/TaskTool';
-import ValidateSqlTool from './tools/ValidateSqlTool';
+import RunSqlTool from './tools/RunSqlTool';
 import { isSubagentTool } from './tool-presentation';
 
 // ── 模块加载时注册所有内置工具 ─────────────────────────────────
@@ -49,8 +49,8 @@ function ensureRegistered(): void {
   ToolRegistry.register('subagent', TaskTool);
   ToolRegistry.register('docs-dispatch', TaskTool);
   ToolRegistry.register('code-dispatch', TaskTool);
-  ToolRegistry.register('data_validate_sql', ValidateSqlTool);
-  ToolRegistry.register('data-validate-sql', ValidateSqlTool);
+  ToolRegistry.register('data_run_sql', RunSqlTool);
+  ToolRegistry.register('data-run-sql', RunSqlTool);
 }
 ensureRegistered();
 

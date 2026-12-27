@@ -405,6 +405,21 @@ describe('buildQaStageProgress：S0~S9 阶段进度', () => {
     assert.deepEqual(extractExecutedSql(parts), { sql, statementCount: 1 });
   });
 
+  test('S5：校验门禁返回优化后 SQL 时，卡片 SQL 段使用实际执行的 executedSql', () => {
+    const submitted = 'WITH a AS (SELECT 1) SELECT * FROM a';
+    const optimized = 'SELECT 1 AS x';
+    const parts = [
+      toolPart('data_run_sql', 'completed', {
+        input: { sql: submitted },
+        output: JSON.stringify({
+          ok: true,
+          data: { stage: 'execute', submittedSql: submitted, executedSql: optimized, sqlOptimized: true }
+        })
+      })
+    ];
+    assert.deepEqual(extractExecutedSql(parts), { sql: optimized, statementCount: 1 });
+  });
+
   test('S5：多语句按实际提交内容计数', () => {
     const parts = [
       toolPart('data_run_sql', 'completed', { input: { sql: 'SELECT 1;\nSELECT 2;\n' } })

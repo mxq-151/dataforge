@@ -418,7 +418,7 @@ function firstSqlLine(sql: string): string {
   return line.length > 60 ? `${line.slice(0, 60)}…` : line;
 }
 
-/** S5 SQL 生成：只认 data_validate_sql/data_run_sql 入参里实际提交的 SQL。 */
+/** S5 SQL 生成：只认 data_run_sql 入参里实际提交的 SQL。 */
 function sqlEvidence(item: ToolSnapshot): QaEvidence {
   const sql = typeof item.input.sql === 'string' ? item.input.sql.trim() : '';
   if (!sql) return { ready: false, detail: '缺少实际执行 SQL' };
@@ -509,7 +509,10 @@ export interface QaExecutedSql {
   statementCount: number;
 }
 
-/** 本轮最后一次真正提交执行的 SQL（data_run_sql 入参），用于与卡片 SQL 段保持一致。 */
+/**
+ * 本轮最后一次真正提交执行的 SQL：优先取 data_run_sql 返回体的 executedSql（校验门禁可能返回
+ * 优化后 SQL 并按它执行），缺失时回退到入参 sql，用于与卡片 SQL 段保持一致。
+ */
 export function extractExecutedSql(parts: readonly Part[] | null | undefined): QaExecutedSql | null {
   let executed: QaExecutedSql | null = null;
   (parts ?? []).forEach((part, index) => {
@@ -518,11 +521,18 @@ export function extractExecutedSql(parts: readonly Part[] | null | undefined): Q
     const tool = (part as { tool?: string }).tool;
     if (tool !== 'data_run_sql' && tool !== 'qa-run') return;
     if (item.status !== 'completed') return;
-    const evidence = sqlEvidence(item);
-    if (!evidence.ready) return;
+    const data = parseOutputData(item.output);
+    const outputSql = typeof data?.executedSql === 'string' && data.executedSql.trim()
+      ? data.executedSql.trim()
+      : '';
+    const inputSql = typeof item.input.sql === 'string' && item.input.sql.trim()
+      ? item.input.sql.trim()
+      : '';
+    const sql = outputSql || inputSql;
+    if (!sql) return;
     executed = {
-      sql: String(item.input.sql).trim(),
-      statementCount: Math.max(countStatements(String(item.input.sql)), 1)
+      sql,
+      statementCount: Math.max(countStatements(sql), 1)
     };
   });
   return executed;
