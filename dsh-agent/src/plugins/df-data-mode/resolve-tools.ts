@@ -1,25 +1,26 @@
 /**
  * 问数语义规约资源检索（第 1 步）：把用户问题拆成最小粒度关键词组，提交
- * `POST /semspec/ask-data/search`，获取 Top 表及其完整语义规约（字段/指标/清洗规则/质检规则/血缘）、
- * 候选资源与 warnings。
+ * `POST /semspec/ask-data/search`（contract_version = v3），获取 Top 表摘要、候选资源、
+ * 排名第 1 表的表上下文（top_table_artifact）与 warnings。
  *
- * 契约见 dataforge-server docs/contracts/askdata-search.schema.json：
+ * 契约见 dataforge-server docs/contracts/askdata-search-v3.schema.json 与 askdata-table-context-v3.schema.json：
  * - 请求 `{question?, keywords, time?, top_k_tables?, publish_version?}`；
  * - keywords 为关键词组数组，每组是最小词数组（如 [["评分"],["订单","占比"],["下单","时间"]]）；
  *   时间词放 time，不进入 keywords；单字词必须与同组其他词组合；
- * - 响应 `{publish_version, top_tables[{score, table}], candidate_resources[], warnings[]}`，
- *   top_tables[].table 已是完整表语义规约，可直接据此选表并生成 SQL；
- * - 同一轮最多调用 3 次（调整 keywords/question/time 重试），每次成功检索都会清空本轮旧表语义规约与校验结果。
+ * - 响应 `{contract_version:"v3", publish_version, top_tables[6 键摘要], candidate_resources[4 键],
+ *   top_table_artifact(TableArtifact|null), warnings[]}`；
+ * - 选用 top-1 表直接使用 top_table_artifact，不调用 data_get_table_context；其余表按需调用 data_get_table_context；
+ * - 同一轮最多调用 3 次（调整 keywords/question/time 重试），每次成功检索都会清空本轮旧表上下文与校验结果。
  */
 import { defineTool, arrayOf, num, objSchema, str } from "../../sdk/define-tool"
 import type {
   AskDataCandidateResourceVO,
   AskDataSearchRequestVO,
   AskDataSearchResponseVO,
-  AskDataTableContextTableVO,
+  AskDataTableSummaryVO,
   AskDataTimeVO,
-  AskDataTopTableVO,
   AskDataWarningVO,
+  TableArtifact,
 } from "../../core/gateway/client"
 import { ErrCodes, ToolFailure } from "../../shared/errors"
 import { requireSessionDatasource } from "./datasource"
@@ -27,9 +28,12 @@ import { ok } from "./presenters"
 import { dataToolContext } from "./tool-deps"
 import {
   MAX_RESOLVE_ATTEMPTS,
+  MAX_TABLE_CONTEXT_CALLS,
+  MAX_TABLES_PER_ROUND,
   MAX_WORKFLOW_ROUNDS,
   rememberDiscoveredVersion,
   requestedVersion,
+  resetTableContextForResolution,
 } from "./state"
 
 const MAX_KEYWORD_GROUPS = 16
@@ -156,17 +160,26 @@ function normalizeTopKTables(value: unknown): number {
   return value
 }
 
-function parseTopTables(value: unknown): AskDataTopTableVO[] {
+function stringList(value: unknown): string[] {
   if (!Array.isArray(value)) return []
-  const out: AskDataTopTableVO[] = []
+  return value.filter((item): item is string => typeof item === "string")
+}
+
+/** 解析 Top 表摘要（6 键扁平结构，不再内嵌完整表上下文）。 */
+function parseTopTables(value: unknown): AskDataTableSummaryVO[] {
+  if (!Array.isArray(value)) return []
+  const out: AskDataTableSummaryVO[] = []
   for (const item of value) {
     const record = asRecord(item)
-    const rawTable = asRecord(record?.table)
-    if (!record || !rawTable || typeof rawTable.asset_id !== "string" || !rawTable.asset_id.trim()) {
-      continue
-    }
-    const score = typeof record.score === "number" && Number.isFinite(record.score) ? record.score : 0
-    out.push({ score, table: rawTable as unknown as AskDataTableContextTableVO })
+    if (!record || typeof record.asset_id !== "string" || !record.asset_id.trim()) continue
+    out.push({
+      asset_id: record.asset_id.trim(),
+      table: typeof record.table === "string" ? record.table : "",
+      layer: typeof record.layer === "string" ? record.layer : null,
+      comment: typeof record.comment === "string" ? record.comment : null,
+      score: typeof record.score === "number" && Number.isFinite(record.score) ? record.score : 0,
+      matched_keywords: stringList(record.matched_keywords),
+    })
   }
   return out
 }
@@ -177,45 +190,56 @@ function parseCandidateResources(value: unknown): AskDataCandidateResourceVO[] {
   for (const item of value) {
     const record = asRecord(item)
     if (!record || typeof record.asset_id !== "string" || !record.asset_id.trim()) continue
-    const matched = Array.isArray(record.matched_keywords)
-      ? record.matched_keywords.filter((term): term is string => typeof term === "string")
-      : []
+    const assetId = record.asset_id.trim()
+    const name = typeof record.name === "string" && record.name.trim() ? record.name.trim() : assetId
     out.push({
-      asset_id: record.asset_id.trim(),
+      asset_id: assetId,
       asset_type: typeof record.asset_type === "string" ? record.asset_type : "",
-      matched_keywords: matched,
+      name,
+      matched_keywords: stringList(record.matched_keywords),
     })
   }
   return out
 }
 
-function parseWarnings(value: unknown): AskDataWarningVO[] {
+/** 解析告警：code 取封闭集合（含信息性 W_PUBLISH_VERSION_STALE 等未知 code 宽容保留），message 仅诊断用。 */
+export function parseWarnings(value: unknown): AskDataWarningVO[] {
   if (!Array.isArray(value)) return []
   const out: AskDataWarningVO[] = []
   for (const item of value) {
     const record = asRecord(item)
-    if (!record || typeof record.code !== "string") continue
-    out.push(record as AskDataWarningVO)
+    if (!record || typeof record.code !== "string" || !record.code.trim()) continue
+    out.push({
+      code: record.code.trim(),
+      message: typeof record.message === "string" ? record.message : "",
+    })
   }
   return out
 }
 
-function tableLabel(table: AskDataTableContextTableVO): string {
-  const qualified = table.qualified_name
-    || (table.database && table.table_name ? `${table.database}.${table.table_name}` : table.table_name)
-  const name = qualified ? `（${qualified}）` : ""
+/** 解析 TableArtifact（对象或 null）；结构不完整（缺 asset_id）时按 null 处理。 */
+export function parseArtifact(value: unknown): TableArtifact | null {
+  const record = asRecord(value)
+  if (!record || typeof record.asset_id !== "string" || !record.asset_id.trim()) return null
+  return record as unknown as TableArtifact
+}
+
+function tableLabel(table: AskDataTableSummaryVO): string {
+  const name = table.table ? `（${table.table}）` : ""
   const layer = table.layer ? ` [${String(table.layer).toUpperCase()}]` : ""
   return `${table.asset_id}${name}${layer}`
 }
 
 function buildInstruction(input: {
-  topTables: AskDataTopTableVO[]
+  topTables: AskDataTableSummaryVO[]
   candidateResources: AskDataCandidateResourceVO[]
+  topTableArtifact: TableArtifact | null
+  warnings: AskDataWarningVO[]
   time?: AskDataTimeVO
   remainingResolveAttempts: number
   round: number
 }): string {
-  const { topTables, candidateResources, time, remainingResolveAttempts, round } = input
+  const { topTables, candidateResources, topTableArtifact, warnings, time, remainingResolveAttempts, round } = input
   const parts: string[] = []
   if (topTables.length === 0) {
     parts.push(
@@ -229,13 +253,30 @@ function buildInstruction(input: {
   } else {
     const tableSummaries = topTables
       .slice(0, 5)
-      .map((item, index) => `${index + 1}) score=${item.score}，table=${tableLabel(item.table)}`)
+      .map((item, index) => {
+        const matched = item.matched_keywords.length
+          ? `，matched_keywords=[${item.matched_keywords.join("、")}]`
+          : ""
+        return `${index + 1}) score=${item.score}，table=${tableLabel(item)}${matched}`
+      })
       .join("；")
     parts.push(
-      `已返回 ${topTables.length} 张 Top 表（按 boost 得分降序）：${tableSummaries}。每张表的 table 对象已是完整表语义规约，包含 fields（全部字段）、metrics（指标定义；metrics[].plans_on_table 为该指标在此表上的物化物理计划，含 physical_table/physical_field/formula/time_field/allowed_group_by/materialized_filters/query_applicable_filters/covered_predicate_ids/fallback_table）、cleaning_rules（清洗规则）、quality_rules（质检规则）、lineage（上下游表/血缘边/字段级血缘），可直接据此选表并生成 SQL。`,
+      `已返回 ${topTables.length} 张 Top 表（按 boost 得分降序）：${tableSummaries}。top_tables 仅含摘要（asset_id / table / layer / comment / score / matched_keywords），完整表上下文为 TableArtifact（fields / etl_sql / quality_sql / constraints / metrics）。`,
+    )
+    if (topTableArtifact) {
+      parts.push(
+        "排名第 1 张表的完整表上下文已内嵌在 top_table_artifact：选用 top-1 表时直接使用 top_table_artifact，禁止再调用 data_get_table_context 拉取 top-1。",
+      )
+    } else {
+      parts.push(
+        "本次未内嵌 top_table_artifact（服务端关闭内嵌开关或异常）：需要表上下文时调用 data_get_table_context({ table_asset_ids: [该表 asset_id] }) 获取。",
+      )
+    }
+    parts.push(
+      `选用 top_tables 第 2 张及以后的表，或需要 etl_sql 中的上游表 / metrics[].materialized_tables 目标表 / metrics[].fallback_table 回退表的上下文时，调用 data_get_table_context（table_asset_ids 传 top_tables[].asset_id；tables 传 \`库.表\` 限定名，不支持裸表名；两者可混传）；单轮最多额外调用 ${MAX_TABLE_CONTEXT_CALLS} 次、累计最多 ${MAX_TABLES_PER_ROUND} 张表（含 top-1），超过上限返回 E_TABLE_CONTEXT_LIMIT，不得重试。`,
     )
     parts.push(
-      `候选资源 candidate_resources 共 ${candidateResources.length} 条，用于诊断命中来源；命中依据为 keywords 最小词邻近匹配与同义词扩展，最终选表与口径以 top_tables[].table 完整语义规约为准。`,
+      `候选资源 candidate_resources 共 ${candidateResources.length} 条（含 name），用于诊断命中来源；命中依据为 keywords 最小词邻近匹配与同义词扩展，最终选表与口径以表上下文 TableArtifact（top_table_artifact 或 data_get_table_context 返回的 tables[]）为准。`,
     )
     if (time) {
       const range = time.range_text ?? [time.start, time.end].filter(Boolean).join("~")
@@ -245,13 +286,33 @@ function buildInstruction(input: {
       )
     }
     parts.push(
-      "生成 SQL 前，请对用户问题中的每个业务限定词（如有效订单、排除取消、清洗、去重、时间归属等）在 top_tables[].table 的 fields / metrics（口径、time_binding、plans_on_table）/ cleaning_rules / quality_rules / lineage 中逐项核对并在 SQL 中显式落实；找不到依据时不得编造或省略，应先澄清或调整 keywords 重试。",
+      "阅读表上下文的顺序：fields（列名/类型/注释）→ constraints（primary_key / unique_keys / partition_field）→ metrics[]（code / name / unit / related_by / time / drillable_dimensions / required_cleaning / materialized_tables / preferred_plan / fallback_table / formula / from_fields）→ etl_sql（关注 @entity / @layer / @metric / @metric-time / @cleaning 锚点与注释）→ quality_sql[]（@quality 锚点）。",
     )
+    parts.push(
+      "口径以结构化字段为准：指标口径/时间绑定/可下钻维度/必填清洗/物化优先与回退以 metrics[] 为准；主键/唯一键/分区字段以 constraints 为准；指标未物化在本表（preferred_plan == null）时可按 formula + from_fields 现算，或拉取 materialized_tables 中的物化表查询其 preferred_plan 物化列；本表已物化（preferred_plan 非空）时 formula 恒为 null，公式读本表 etl_sql 对应 @metric 锚点；fallback_table 为回退表。",
+    )
+    parts.push(
+      "SQL 原文是加工参考不是查询模板：禁止照抄 etl_sql（不得复制 ${dt} 等调度变量、INSERT OVERWRITE ... PARTITION、中间 CTE/表别名、@... 注释锚点）；查询 SQL 必须基于 fields / metrics / constraints 重新书写（时间过滤用 time.field 与 time.boundary/timezone，分区裁剪用 constraints.partition_field）；formula 可能含目标表 ETL 表别名，需结合 from_fields、materialized_tables 与目标表 etl_sql 解析后再落到查询 SQL；quality_sql[] 仅作质量约束参考，不直接执行。",
+    )
+    parts.push(
+      "查询 SQL 优化（硬性）：必须带分区字段过滤（constraints.partition_field）；只查必要列、禁止 SELECT *（含 t.*）；过滤条件尽早下推（先过滤后聚合/关联）；避免重复扫描同一大表与无关联条件的笛卡尔积；能用 metrics[].preferred_plan / metrics[].materialized_tables 的高层物化表时优先使用；CTE 尽量扁平，尽量不要多层嵌套 CTE，CTE 输出列必须显式别名；优化不得省略业务限定词或改变口径。",
+    )
+    parts.push(
+      "生成 SQL 前，请对用户问题中的每个业务限定词（如有效订单、排除取消、清洗、去重、时间归属等）在已选表上下文的 fields / metrics（口径、time）/ etl_sql（@cleaning 锚点与注释）/ quality_sql 中逐项核对并在 SQL 中显式落实；找不到依据时不得编造或省略，应先澄清或调整 keywords 重试。",
+    )
+    const warningCodes = warnings
+      .map(item => item.code)
+      .filter((code, index, list) => list.indexOf(code) === index)
+    if (warningCodes.length > 0) {
+      parts.push(
+        `本次检索/表上下文告警：${warningCodes.join("、")}。出现 W_ASKDATA_SQL_ARTIFACT_MISSING / W_ASKDATA_SQL_SCOPE_REDACTED / W_ASKDATA_SQL_ARTIFACT_TRUNCATED / W_ASKDATA_TABLE_FIELDS_MISSING / W_ASKDATA_METRIC_FORMULA_MISSING / W_ASKDATA_DRILLABLE_DIMENSIONS_MISSING / W_ASKDATA_QUALITY_SQL_MISSING / W_ASKDATA_SCOPE_FILTERED 时，仍可用 fields / metrics / constraints 继续生成 SQL，但不得编造 etl_sql、字段、维度或公式，并在回答「假设与限制」用业务语言说明受限/缺失。`,
+      )
+    }
     parts.push(
       "校验说明：data_validate_sql 只需提交 SQL 与可选 expectations（时间范围、运行期变量绑定参数等），不要传指标/清洗规则/业务过程等资产 ID；服务端按 SQL 表达式自动推断命中的标准指标并自动关联清洗规则与业务过程，未命中标准指标时自动按自定义查询收集适用的清洗规则校验。",
     )
     parts.push(
-      "选层仍按 ADS → DWS → DIM → DWD → ODS 优先级；高层无法满足时必须完成降层证明并优先使用能覆盖口径与维度/时间/过滤的层。",
+      "选层仍按 ADS → DWS → DIM → DWD → ODS 优先级；判断依据为 layer、table（库.表）前缀、metrics[].materialized_tables / preferred_plan.table / fallback_table；高层无法满足时必须完成降层证明并优先使用能覆盖口径与维度/时间/过滤的层。",
     )
   }
   parts.push(
@@ -267,11 +328,11 @@ export function createResolveTools(config?: Record<string, unknown>) {
     defineTool<Record<string, unknown>>({
       name: "data_resolve_metrics",
       description: [
-        "第 1 步（关键词检索语义规约资源 + Top 表完整语义规约）：把用户问题拆成最小粒度关键词组 keywords（与可选 question、time），提交 POST /semspec/ask-data/search（请求体 {question?, keywords, time?, top_k_tables?, publish_version?}），返回 top_tables（得分 + 完整表语义规约：字段/指标及 plans_on_table/清洗规则/质检规则/血缘）、candidate_resources 与 warnings。",
+        "第 1 步（关键词检索语义规约资源 + Top 表摘要 + top-1 表上下文）：把用户问题拆成最小粒度关键词组 keywords（与可选 question、time），提交 POST /semspec/ask-data/search（请求体 {question?, keywords, time?, top_k_tables?, publish_version?}），返回 top_tables（6 键摘要：asset_id / table / layer / comment / score / matched_keywords）、candidate_resources（含 name）、top_table_artifact（排名第 1 张表的 TableArtifact：fields / etl_sql / quality_sql / constraints / metrics，可能为 null）与 warnings。",
         "keywords 生成规则（必须遵守）：keywords 为关键词组数组，每组是最小词数组（每组 1–8 个最小词，最多 16 组）：单业务词如 [\"支付方式\"]、[\"评分\"]；组合业务短语拆成最小词并用邻近匹配，如 有效订单 → [\"有效\",\"订单\"]、客户所在州 → [\"客户\",\"州\"]、订单占比 → [\"订单\",\"占比\"]、下单时间 → [\"下单\",\"时间\"]；剔除时间词（2018下半年、按月等放 time）、泛词（数据/指标/查询/统计/明细/信息/表/字段等）、停用词与纯标点；单字词（如“州”）不能单独成组，必须与同组其他词组合；不要输出 query_slots，也不要输出 assetId。",
         "time 为可选时间条件 {range_text, start, end, grain, basis}：start/end 为 yyyy-MM-dd 且 start<=end，grain ∈ day/month/none；basis 记录时间口径（如“订单下单时间”）。time 不参与关键词匹配，供生成 SQL 时选择时间范围与时间字段。",
-        "top_k_tables 取值 1–10（建议 5，缺省 5）；同一轮最多调用 3 次，每次成功检索会覆盖本轮旧 Top 表快照并清空旧校验结论；若结果不符合需求，可调整 keywords/time/question 后重试。",
-        "响应 top_tables[].table 已是完整表语义规约，可直接用于选表、口径核对与 SQL 生成；metrics[].plans_on_table 是后端返回的该指标在表上的物化物理计划（physical_table/physical_field/formula/time_field/allowed_group_by/materialized_filters/query_applicable_filters/covered_predicate_ids/fallback_table），用于生成 SQL 与判断维度/时间/过滤支持范围。",
+        "top_k_tables 取值 1–10（建议 5，缺省 5）；同一轮最多调用 3 次，每次成功检索会覆盖本轮旧 Top 表与表上下文快照并清空旧校验结论；若结果不符合需求，可调整 keywords/time/question 后重试。",
+        "选用 top-1 表直接使用 top_table_artifact，禁止再调用 data_get_table_context；选用第 2 张及以后的表、或需要 etl_sql 上游表 / materialized_tables / fallback_table 的上下文时，调用 data_get_table_context（单轮最多额外 2 次、累计最多 3 张表，含 top-1）。",
         "后续 data_validate_sql：只需传 sql 与可选 expectations；服务端按 SQL 表达式自动推断标准指标并自动收集适用清洗规则，无需传指标/清洗规则等资产 ID。",
       ].join("\n"),
       parameters: objSchema(
@@ -371,6 +432,7 @@ export function createResolveTools(config?: Record<string, unknown>) {
 
         const topTables = parseTopTables(response.top_tables)
         const candidateResources = parseCandidateResources(response.candidate_resources)
+        const topTableArtifact = parseArtifact(response.top_table_artifact)
         const warnings = parseWarnings(response.warnings)
 
         state.resolution = {
@@ -379,7 +441,11 @@ export function createResolveTools(config?: Record<string, unknown>) {
           ...(time ? { time } : {}),
           topTables,
           candidateResources,
+          topTableArtifact,
+          warnings,
         }
+        // 表上下文基线：仅含 top-1 内嵌 artifact（若有），计数与缺失/告警清零。
+        state.tableContext = resetTableContextForResolution(state.resolution)
         // 新的检索结果意味着旧的 SQL 校验结论不再适用。
         state.validation = undefined
 
@@ -387,6 +453,8 @@ export function createResolveTools(config?: Record<string, unknown>) {
         const instruction = buildInstruction({
           topTables,
           candidateResources,
+          topTableArtifact,
+          warnings,
           ...(time ? { time } : {}),
           remainingResolveAttempts,
           round: state.round,
@@ -401,6 +469,8 @@ export function createResolveTools(config?: Record<string, unknown>) {
           warnings,
           top_tables: topTables,
           candidate_resources: candidateResources,
+          top_table_artifact: topTableArtifact,
+          has_top_table_artifact: topTableArtifact !== null,
           round: state.round,
           maxRounds: MAX_WORKFLOW_ROUNDS,
           resolveAttempt: state.resolveAttempts,

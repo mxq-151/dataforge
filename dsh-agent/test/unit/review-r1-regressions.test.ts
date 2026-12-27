@@ -45,38 +45,50 @@ function response(body: unknown, status = 200) {
 }
 
 function searchBody(publishVersion = 77) {
+  const artifact = {
+    asset_id: TOP_TABLE_ID,
+    table: "dwd.dwd_order_fact",
+    layer: "dwd",
+    comment: "订单事实表",
+    engine: "hive",
+    table_kind: "fact",
+    fields: [],
+    etl_sql: "",
+    quality_sql: [],
+    constraints: { primary_key: [], unique_keys: [], partition_field: null },
+    metrics: [{
+      code: "trade.gmv",
+      name: "成交总额",
+      unit: "元",
+      related_by: ["source_table"],
+      time: null,
+      drillable_dimensions: [],
+      required_cleaning: null,
+      materialized_tables: [],
+      preferred_plan: null,
+      fallback_table: null,
+      formula: "SUM(t.pay_amount)",
+      from_fields: ["pay_amount"],
+    }],
+  }
   return {
+    contract_version: "v3",
     publish_version: publishVersion,
     top_tables: [{
+      asset_id: TOP_TABLE_ID,
+      table: "dwd.dwd_order_fact",
+      layer: "dwd",
+      comment: "订单事实表",
       score: 2,
-      table: {
-        asset_id: TOP_TABLE_ID,
-        database: "dwd",
-        table_name: "dwd_order_fact",
-        layer: "dwd",
-        comment: "订单事实表",
-        fields: [],
-        metrics: [{
-          asset_id: METRIC_ID,
-          name: "成交总额",
-          definition: {
-            asset_type: "metric",
-            name: "成交总额",
-            computation_basis: "SUM(t.pay_amount)",
-            source_table: "dwd_order_fact",
-          },
-          plans_on_table: [],
-        }],
-        cleaning_rules: [],
-        quality_rules: [],
-        lineage: { upstream_tables: [], downstream_tables: [], edges: [] },
-      },
+      matched_keywords: ["成交总额"],
     }],
     candidate_resources: [{
       asset_id: METRIC_ID,
       asset_type: "metric",
+      name: "成交总额",
       matched_keywords: ["成交总额"],
     }],
+    top_table_artifact: artifact,
     warnings: [],
   }
 }

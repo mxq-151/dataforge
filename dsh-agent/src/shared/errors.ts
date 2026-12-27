@@ -38,6 +38,8 @@ export const ErrCodes = {
   E_REPAIR_LIMIT: "E_REPAIR_LIMIT",
   /** 当前轮指标/清洗规则解析次数达到上限。 */
   E_METRIC_RESOLVE_LIMIT: "E_METRIC_RESOLVE_LIMIT",
+  /** 单轮表上下文补充调用次数 / 累计表数达到上限。 */
+  E_TABLE_CONTEXT_LIMIT: "E_TABLE_CONTEXT_LIMIT",
   /** 执行 SQL 前尚未通过当前 SQL 的 /sql/validate 校验。 */
   E_SQL_VALIDATION_REQUIRED: "E_SQL_VALIDATION_REQUIRED",
   /** /sql/validate 校验未通过（verdict 非 PASS/PASS_WITH_WARNINGS）。 */

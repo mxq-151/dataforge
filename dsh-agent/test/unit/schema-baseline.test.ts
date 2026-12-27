@@ -48,7 +48,7 @@ describe("schema-only 实验隔离", () => {
     expect(isSchemaOnlyExperiment(caller as never)).toBe(true)
     expect(host.registrationOptions.get("data_schema_catalog")?.when?.({ agent: caller, signal: new AbortController().signal })).toBe(true)
     expect(host.registrationOptions.get("data_run_sql")?.when?.({ agent: caller, signal: new AbortController().signal })).toBe(true)
-    for (const name of ["data_resolve_metrics", "data_validate_sql"]) {
+    for (const name of ["data_resolve_metrics", "data_get_table_context", "data_validate_sql"]) {
       expect(host.registrationOptions.get(name)?.when?.({ agent: caller, signal: new AbortController().signal }), name).toBe(false)
     }
   })
@@ -56,6 +56,7 @@ describe("schema-only 实验隔离", () => {
   it("直接 dispatch 语义规约问数工具也在执行层被拒绝", async () => {
     for (const [name, args] of [
       ["data_resolve_metrics", { question: "orders" }],
+      ["data_get_table_context", { table_asset_ids: ["table:hive/a/b"] }],
       ["data_validate_sql", { sql: "SELECT 1" }],
     ] as const) {
       const result = await host.call(name, args, caller) as { ok: boolean; error?: { code: string; message?: string } }

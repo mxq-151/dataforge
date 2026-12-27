@@ -82,6 +82,8 @@ describe("全工具模式授权矩阵", () => {
       ["watcher_status", {}, agent("data")],
       ["orchestrator_enqueueCodeTasks", { publishVersion: 1 }, agent("docs")],
       ["data_resolve_metrics", { question: "orders" }, agent("docs")],
+      ["data_get_table_context", { table_asset_ids: ["table:hive/a/b"] }, agent("docs")],
+      ["data_get_table_context", { tables: ["a.b"] }, agent("code")],
       ["docs_scaffold", { kind: "design", domain: "x" }, agent("code")],
       ["docs_readSourceDdl", { file: "ddl/hive/olist_ods.sql" }, agent("code")],
       ["docs_writeTargetDdl", { file: "ddl/hive/olist_dwd/dwd_order_d.sql", content: "x" }, agent("code")],

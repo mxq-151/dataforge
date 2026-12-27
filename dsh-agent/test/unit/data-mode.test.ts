@@ -1,14 +1,15 @@
 /**
- * df-data-mode：按关键词检索契约对接
- * （/semspec/ask-data/search：keywords → top_tables 完整表语义规约 + candidate_resources；
- * 生成 SQL → /semspec/sql/validate → 执行）。
+ * df-data-mode：v3 契约对接
+ * （/semspec/ask-data/search：Top 表摘要 + top-1 top_table_artifact；
+ *  /semspec/ask-data/table-context：按需补充 TableArtifact；
+ *  生成 SQL → /semspec/sql/validate → 执行）。
  */
 import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest"
 import plugin from "../../src/plugins/df-data-mode"
-import { dataState } from "../../src/plugins/df-data-mode/state"
+import { dataState, MAX_TABLE_CONTEXT_CALLS, MAX_TABLES_PER_ROUND } from "../../src/plugins/df-data-mode/state"
 import { releaseSession } from "../../src/sdk/session-lifecycle"
 import { createHost } from "../support/host"
 
@@ -35,8 +36,8 @@ const NO_DATASOURCE_ID = "sess-no-datasource"
 
 const DWS_TABLE_ID = "table:hive/olist_dws/dws_olist_order_d"
 const DWD_TABLE_ID = "table:hive/olist_dwd/dwd_olist_order_item_fact_d"
-const DWS_FIELD_ID = "field:hive/olist_dws/dws_olist_order_d/valid_item_qty"
-const DWD_FIELD_ID = "field:hive/olist_dwd/dwd_olist_order_item_fact_d/price"
+const DWS_TABLE = "olist_dws.dws_olist_order_d"
+const DWD_TABLE = "olist_dwd.dwd_olist_order_item_fact_d"
 const METRIC_ID = "metric:olist_m10_item_qty"
 const CLEAN_ID = "cleaning:hive/olist_dwd/dwd_olist_order_item_fact_d/rs_olist/v1/cln_amount_invalid_nullify"
 
@@ -85,135 +86,102 @@ function writeContext(
   )
 }
 
-function metricDefinition(overrides: Record<string, unknown> = {}): Record<string, unknown> {
+function metricConstraint(overrides: Record<string, unknown> = {}): Record<string, unknown> {
   return {
-    asset_type: "metric",
+    code: "olist_m10_item_qty",
     name: "商品件数",
-    aliases: ["销量"],
     unit: "件",
-    grain: "订单商品行",
-    source_table: "dws_olist_order_d",
-    caliber: "有效订单（排除取消/不可用）的商品行数量",
-    definition: "有效订单中的商品件数",
-    computation_basis: "COUNT(DISTINCT t.order_item_id)",
-    time_binding: { event_time_field: "order_purchase_date", event_time_role: "transaction_time", grain: "day" },
-    from_fields: [DWD_FIELD_ID],
-    uses_cleaning: [CLEAN_ID],
-    sliceable_by: [],
+    related_by: ["source_table", "field_source"],
+    time: {
+      field: "order_purchase_date",
+      role: "order",
+      grain: "day",
+      timezone: "Asia/Shanghai",
+      boundary: "start_inclusive_end_exclusive",
+      required_filter: false,
+    },
+    drillable_dimensions: ["olist_dim.dim_olist_product.product_category_en"],
+    required_cleaning: "cln_amount_invalid_nullify",
+    materialized_tables: ["olist_dws.dws_olist_order_d"],
+    preferred_plan: null,
+    fallback_table: null,
+    formula: "SUM(valid_item_qty)",
+    from_fields: ["valid_item_qty"],
     ...overrides,
   }
 }
 
-function ruleDefinition(overrides: Record<string, unknown> = {}): Record<string, unknown> {
-  return {
-    asset_type: "rule",
-    sql: "CASE WHEN t.price < 0 THEN NULL ELSE t.price END",
-    ...overrides,
-  }
-}
-
-function tableObject(overrides: Record<string, unknown> = {}): Record<string, unknown> {
+function artifact(overrides: Record<string, unknown> = {}): Record<string, unknown> {
   return {
     asset_id: DWS_TABLE_ID,
-    database: "olist_dws",
-    table_name: "dws_olist_order_d",
-    qualified_name: "olist_dws.dws_olist_order_d",
+    table: DWS_TABLE,
     layer: "dws",
     comment: "订单汇总表",
     engine: "hive",
     table_kind: "other",
-    key_fields: ["order_id"],
-    unique_keys: [],
-    foreign_keys: [],
-    fields: [{
-      asset_id: DWS_FIELD_ID,
-      table_asset_id: DWS_TABLE_ID,
-      definition: {
-        asset_type: "field",
-        field_name: "valid_item_qty",
-        field_type: "bigint",
-        comment: "有效订单商品件数",
-        enum_values: [],
-        aliases: [],
-      },
+    fields: [
+      { name: "order_id", type: "string", comment: "订单ID" },
+      { name: "valid_item_qty", type: "bigint", comment: "有效订单商品件数" },
+      { name: "dt", type: "string", comment: "分区：调度批次日期" },
+    ],
+    etl_sql: "-- @entity: olist_dws.dws_olist_order_d\nINSERT OVERWRITE TABLE olist_dws.dws_olist_order_d PARTITION (dt = '${dt}')\nSELECT o.order_id, o.valid_item_qty FROM olist_dwd.dwd_olist_order_item_fact_d o WHERE o.dt = '${dt}';",
+    quality_sql: [{
+      rule_code: "q_order_pk",
+      sql: "-- @quality: q_order_pk target=olist_dws.dws_olist_order_d\nSELECT 1;",
     }],
-    metrics: [{
-      asset_id: METRIC_ID,
-      name: "商品件数",
-      related_by: ["source_table", "materialized_plan"],
-      definition: metricDefinition(),
-      plans_on_table: [{
-        binding_id: "sb:olist:dws_olist_order_d:valid_item_qty",
-        priority: 10,
-        physical_table: DWS_TABLE_ID,
-        physical_table_name: "olist_dws.dws_olist_order_d",
-        physical_field: DWS_FIELD_ID,
-        formula: "SUM(valid_item_qty)",
-        fields: [DWS_FIELD_ID],
-        formula_fields: [],
-        time_field: {
-          asset_id: "field:hive/olist_dws/dws_olist_order_d/order_purchase_date",
-          column: "order_purchase_date",
-          role: "transaction_time",
-          grain: "day",
-          required_filter: false,
-        },
-        allowed_group_by: [],
-        materialized_filters: [],
-        query_applicable_filters: [],
-        covered_predicate_ids: ["pred_is_valid_order"],
-        fallback_table: DWD_TABLE_ID,
-      }],
-    }],
-    cleaning_rules: [{
-      asset_id: CLEAN_ID,
-      name: "金额非法值置空",
-      rule_code: "cln_amount_invalid_nullify",
-      cleaning_version: "v4",
-      target_field_ids: [DWD_FIELD_ID],
-      target_table_id: DWD_TABLE_ID,
-      source_table_id: DWD_TABLE_ID,
-      applies_table: true,
-      applies_field: true,
-      raw_sql: "CASE WHEN price < 0 THEN NULL ELSE price END",
-      definition: ruleDefinition(),
-    }],
-    quality_rules: [{
-      asset_id: "quality:price_range",
-      name: "price 非负范围校验",
-      rule_type: "range",
-      field_id: DWD_FIELD_ID,
-      column: "price",
-      status: "active",
-      definition: { min: 0 },
-    }],
-    lineage: {
-      upstream_tables: [{
-        asset_id: DWD_TABLE_ID,
-        database: "olist_dwd",
-        table_name: "dwd_olist_order_item_fact_d",
-        layer: "dwd",
-      }],
-      downstream_tables: [],
-      edges: [{
-        asset_id: "lineage:1",
-        upstream_table_id: DWD_TABLE_ID,
-        downstream_table_id: DWS_TABLE_ID,
-        column_lineages: [],
-      }],
+    constraints: {
+      primary_key: ["order_id"],
+      unique_keys: [{ fields: ["order_id"], enforced: false }],
+      partition_field: "dt",
     },
+    metrics: [metricConstraint()],
     ...overrides,
   }
 }
 
 function searchResponse(overrides: Record<string, unknown> = {}): Record<string, unknown> {
+  const top = artifact()
   return {
+    contract_version: "v3",
     publish_version: 42,
-    top_tables: [{ score: 3, table: tableObject() }],
+    top_tables: [{
+      asset_id: top.asset_id,
+      table: top.table,
+      layer: top.layer,
+      comment: top.comment,
+      score: 3,
+      matched_keywords: ["有效 订单"],
+    }],
     candidate_resources: [
-      { asset_id: METRIC_ID, asset_type: "metric", matched_keywords: ["有效 订单"] },
-      { asset_id: CLEAN_ID, asset_type: "rule", matched_keywords: ["有效 订单"] },
+      { asset_id: METRIC_ID, asset_type: "metric", name: "商品件数", matched_keywords: ["有效 订单"] },
+      { asset_id: CLEAN_ID, asset_type: "rule", name: "金额非法值置空", matched_keywords: ["有效 订单"] },
     ],
+    top_table_artifact: top,
+    warnings: [],
+    ...overrides,
+  }
+}
+
+function dwdArtifact(overrides: Record<string, unknown> = {}): Record<string, unknown> {
+  return artifact({
+    asset_id: DWD_TABLE_ID,
+    table: DWD_TABLE,
+    layer: "dwd",
+    comment: "订单商品明细事实",
+    table_kind: "fact",
+    etl_sql: "-- @entity: olist_dwd.dwd_olist_order_item_fact_d\nSELECT 1;",
+    quality_sql: [],
+    metrics: [],
+    ...overrides,
+  })
+}
+
+function tableContextResponse(overrides: Record<string, unknown> = {}): Record<string, unknown> {
+  return {
+    contract_version: "v3",
+    publish_version: 42,
+    tables: [dwdArtifact()],
+    missing_table_ids: [],
     warnings: [],
     ...overrides,
   }
@@ -343,6 +311,17 @@ beforeEach(() => {
   }
 })
 
+async function resolveOnce(agent = agentFor(ACP_ID), response: Record<string, unknown> = searchResponse()): Promise<ToolCallResult> {
+  const previous = responder
+  responder = (url, init, body) => {
+    if (url.pathname.endsWith("/semspec/ask-data/search")) return { body: response }
+    return previous(url, init, body)
+  }
+  const resolved = await host.call("data_resolve_metrics", resolveArgs(), agent) as ToolCallResult
+  expect(resolved.ok, JSON.stringify(resolved)).toBe(true)
+  return resolved
+}
+
 describe("data-agent 输出约束与提示词", () => {
   it("要求比较级、合计和子集计数必须由已执行结果复核", () => {
     const prompt = host.promptSections.map(section => section.text).join("\n")
@@ -360,8 +339,8 @@ describe("data-agent 输出约束与提示词", () => {
     expect(prompt).toContain("不得跳过高层直接查询 DWD/ODS")
     expect(prompt).toContain("不得为了使用更高层而省略业务限定词")
     expect(prompt).toContain("必须回退到能满足需求的下一层")
-    expect(prompt).toContain("top_tables[].table 的 layer")
-    expect(prompt).toContain("metrics[].plans_on_table")
+    expect(prompt).toContain("top_tables 的 layer")
+    expect(prompt).toContain("metrics[].materialized_tables / preferred_plan.table / fallback_table")
     expect(prompt).toContain("降层证明（硬性，必须逐项完成并留存依据，缺一不可）")
   })
 
@@ -389,7 +368,7 @@ describe("data-agent 输出约束与提示词", () => {
     expect(prompt).not.toContain("结论里必须带：使用的 SQL")
   })
 
-  it("系统提示描述最小关键词组/时间对象/top_tables 完整语义规约工作流，不再要求 query_slots 与 decision 路由", () => {
+  it("系统提示描述 v3 两步取上下文工作流（top_table_artifact + data_get_table_context），不含 v2 结构描述", () => {
     const prompt = host.promptSections.map(section => section.text).join("\n")
     for (const term of [
       "退货率", "取消率", "毛利率", "库存周转", "ROI", "GMV",
@@ -399,10 +378,12 @@ describe("data-agent 输出约束与提示词", () => {
       expect(prompt, term).not.toContain(term)
     }
     expect(prompt).toContain("1. **关键词检索语义规约资源（data_resolve_metrics）**")
-    expect(prompt).toContain("2. **选表、核对口径并生成 SQL**")
-    expect(prompt).toContain("3. **校验 SQL（data_validate_sql）**")
-    expect(prompt).toContain("4. **执行 SQL（data_run_sql）**")
+    expect(prompt).toContain("2. **按需补充表上下文（data_get_table_context）**")
+    expect(prompt).toContain("3. **选表、核对口径并生成 SQL**")
+    expect(prompt).toContain("4. **校验 SQL（data_validate_sql）**")
+    expect(prompt).toContain("5. **执行 SQL（data_run_sql）**")
     expect(prompt).toContain("/semspec/ask-data/search")
+    expect(prompt).toContain("/semspec/ask-data/table-context")
     expect(prompt).toContain("/semspec/sql/validate")
     expect(prompt).toContain("keywords 为关键词组数组，每组是最小词数组")
     expect(prompt).toContain("有效订单 → [\"有效\",\"订单\"]")
@@ -411,14 +392,40 @@ describe("data-agent 输出约束与提示词", () => {
     expect(prompt).toContain("单字词（如“州”）不能单独成组")
     expect(prompt).toContain("不要生成 query_slots")
     expect(prompt).toContain("请求体 {question?, keywords, time?, top_k_tables?:5, publish_version?}")
-    expect(prompt).toContain("top_tables[].table 完整语义规约")
-    expect(prompt).not.toContain("data_table_context")
+    expect(prompt).toContain("top_table_artifact")
+    expect(prompt).toContain("TableArtifact")
     expect(prompt).toContain("data_query_hints")
     expect(prompt).toContain("time 不参与关键词匹配")
-    expect(prompt).toContain("quality_rules")
-    expect(prompt).toContain("lineage")
+    expect(prompt).toContain("etl_sql")
+    expect(prompt).toContain("quality_sql")
+    expect(prompt).toContain("constraints")
     expect(prompt).toContain("每个业务限定词")
     expect(prompt).toContain("最多 3 轮")
+    // 查询 SQL 优化（硬性）
+    expect(prompt).toContain("# 查询 SQL 优化（硬性）")
+    expect(prompt).toContain("必须带分区字段过滤条件（constraints.partition_field")
+    expect(prompt).toContain("禁止 SELECT *")
+    expect(prompt).toContain("过滤下推")
+    expect(prompt).toContain("避免重复扫描与笛卡尔积")
+    expect(prompt).toContain("metrics[].preferred_plan")
+    expect(prompt).toContain("CTE 尽量扁平")
+    expect(prompt).toContain("尽量不要多层嵌套 CTE")
+    expect(prompt).toContain("上述优化不得以省略业务限定词、放宽过滤、改变统计粒度/指标口径或跳过必填清洗/时间绑定为代价")
+    for (const legacy of [
+      "top_tables[].table",
+      "plans_on_table",
+      "cleaning_rules",
+      "quality_rules",
+      "lineage",
+      "physical_table",
+      "allowed_group_by",
+      "covered_predicate_ids",
+      "query_applicable_filters",
+      "table_name",
+      "database",
+    ]) {
+      expect(prompt, legacy).not.toContain(legacy)
+    }
     expect(prompt).not.toContain("decision.mode=metric")
     expect(prompt).not.toContain("decision.mode=adhoc")
     expect(prompt).not.toContain("decision.mode=clarify")
@@ -427,14 +434,9 @@ describe("data-agent 输出约束与提示词", () => {
   })
 })
 
-describe("data_resolve_metrics（关键词检索 → top_tables 完整语义规约）", () => {
-  it("提交 question + keywords + time + top_k_tables，消费 top_tables/candidate_resources 并保存快照", async () => {
-    responder = url => {
-      if (url.pathname.endsWith("/semspec/ask-data/search")) return { body: searchResponse() }
-      throw new Error(`unexpected path ${url.pathname}`)
-    }
-    const result = await host.call("data_resolve_metrics", resolveArgs(), agentFor(ACP_ID)) as ToolCallResult
-    expect(result.ok, JSON.stringify(result)).toBe(true)
+describe("data_resolve_metrics（关键词检索 → Top 表摘要 + top-1 表上下文）", () => {
+  it("提交 question + keywords + time + top_k_tables，消费 v3 响应、保存快照并初始化 tableContext 基线", async () => {
+    const result = await resolveOnce()
     expect(lastBodyFor("/semspec/ask-data/search")).toEqual({
       question: QUESTION,
       keywords: KEYWORDS,
@@ -453,28 +455,46 @@ describe("data_resolve_metrics（关键词检索 → top_tables 完整语义规�
       resolveAttempt: 1,
       maxResolveAttempts: 3,
       remainingResolveAttempts: 2,
+      has_top_table_artifact: true,
     })
     const topTables = result.data?.top_tables as Array<Record<string, unknown>>
     expect(topTables).toHaveLength(1)
-    expect(topTables[0].score).toBe(3)
-    const table = topTables[0].table as Record<string, unknown>
-    expect(table.asset_id).toBe(DWS_TABLE_ID)
-    expect(Array.isArray(table.fields)).toBe(true)
-    expect(Array.isArray(table.metrics)).toBe(true)
-    expect(Array.isArray(table.cleaning_rules)).toBe(true)
-    expect(Array.isArray(table.quality_rules)).toBe(true)
-    expect(table.lineage).toBeTruthy()
+    expect(topTables[0]).toEqual({
+      asset_id: DWS_TABLE_ID,
+      table: DWS_TABLE,
+      layer: "dws",
+      comment: "订单汇总表",
+      score: 3,
+      matched_keywords: ["有效 订单"],
+    })
     expect(result.data?.candidate_resources).toEqual([
-      { asset_id: METRIC_ID, asset_type: "metric", matched_keywords: ["有效 订单"] },
-      { asset_id: CLEAN_ID, asset_type: "rule", matched_keywords: ["有效 订单"] },
+      { asset_id: METRIC_ID, asset_type: "metric", name: "商品件数", matched_keywords: ["有效 订单"] },
+      { asset_id: CLEAN_ID, asset_type: "rule", name: "金额非法值置空", matched_keywords: ["有效 订单"] },
     ])
+    const topArtifact = result.data?.top_table_artifact as Record<string, unknown>
+    expect(topArtifact.asset_id).toBe(DWS_TABLE_ID)
+    expect(topArtifact.table).toBe(DWS_TABLE)
+    expect(Array.isArray(topArtifact.fields)).toBe(true)
+    expect(Array.isArray(topArtifact.metrics)).toBe(true)
     expect(String(result.data?.instruction)).toContain("已返回 1 张 Top 表")
-    expect(String(result.data?.instruction)).toContain("plans_on_table")
+    expect(String(result.data?.instruction)).toContain("top_table_artifact")
+    expect(String(result.data?.instruction)).toContain("禁止再调用 data_get_table_context")
+    expect(String(result.data?.instruction)).toContain("查询 SQL 优化（硬性）")
+    expect(String(result.data?.instruction)).toContain("禁止 SELECT *")
+    expect(String(result.data?.instruction)).toContain("尽量不要多层嵌套 CTE")
+    expect(calls.some(call => call.url.includes("/semspec/ask-data/table-context"))).toBe(false)
 
     const snapshot = dataState(agentFor(ACP_ID) as never).resolution
     expect(snapshot?.publishVersion).toBe(42)
     expect(snapshot?.keywords).toEqual(KEYWORDS)
     expect(snapshot?.time).toEqual(TIME)
+    expect(snapshot?.topTables).toHaveLength(1)
+    expect(snapshot?.topTableArtifact?.asset_id).toBe(DWS_TABLE_ID)
+    expect(snapshot?.warnings).toEqual([])
+
+    const tableContext = dataState(agentFor(ACP_ID) as never).tableContext
+    expect(tableContext).toMatchObject({ publishVersion: 42, calls: 0, missing: [], warnings: [] })
+    expect(Object.keys(tableContext?.artifacts ?? {})).toEqual([DWS_TABLE_ID])
   })
 
   it("keywords 必填且按最小词组契约校验：非法输入本地 E_ARGS 拒绝且不发起请求", async () => {
@@ -520,13 +540,43 @@ describe("data_resolve_metrics（关键词检索 → top_tables 完整语义规�
     expect(body).not.toHaveProperty("question")
   })
 
-  it("top_tables 为空时仍返回 ok 并在 instruction 中禁止生成 SQL", async () => {
-    responder = () => ({ body: searchResponse({ top_tables: [], candidate_resources: [] }) })
-    const result = await host.call("data_resolve_metrics", resolveArgs(), agentFor(ACP_ID)) as ToolCallResult
-    expect(result.ok).toBe(true)
+  it("top_tables 为空时仍返回 ok，instruction 禁止生成 SQL，tableContext 无内嵌 artifact", async () => {
+    const result = await resolveOnce(agentFor(ACP_ID), searchResponse({
+      top_tables: [],
+      candidate_resources: [],
+      top_table_artifact: null,
+      warnings: [{ code: "W_ASKDATA_SEARCH_EMPTY", message: "未命中任何语义规约资产" }],
+    }))
     expect(result.data?.top_tables).toEqual([])
+    expect(result.data?.top_table_artifact).toBeNull()
+    expect(result.data?.has_top_table_artifact).toBe(false)
     expect(String(result.data?.instruction)).toContain("未命中任何候选资源与 Top 表")
     expect(String(result.data?.instruction)).toContain("不得生成 SQL")
+    expect(dataState(agentFor(ACP_ID) as never).tableContext?.artifacts).toEqual({})
+  })
+
+  it("服务端关闭内嵌开关：top_tables 非空但 top_table_artifact 为 null，instruction 指引改调 data_get_table_context", async () => {
+    const result = await resolveOnce(agentFor(ACP_ID), searchResponse({ top_table_artifact: null }))
+    expect(result.data?.top_tables).toHaveLength(1)
+    expect(result.data?.top_table_artifact).toBeNull()
+    expect(result.data?.has_top_table_artifact).toBe(false)
+    expect(String(result.data?.instruction)).toContain("本次未内嵌 top_table_artifact")
+    expect(String(result.data?.instruction)).toContain("data_get_table_context")
+    expect(dataState(agentFor(ACP_ID) as never).tableContext?.artifacts).toEqual({})
+
+    // 未内嵌时对 top-1 调用 data_get_table_context 不受「top-1 已缓存」限制（缓存数为 0）
+    responder = url => {
+      if (url.pathname.endsWith("/semspec/ask-data/table-context")) return { body: tableContextResponse() }
+      throw new Error(`unexpected path ${url.pathname}`)
+    }
+    const fetched = await host.call("data_get_table_context", {
+      table_asset_ids: [DWS_TABLE_ID],
+    }, agentFor(ACP_ID)) as ToolCallResult
+    expect(fetched.ok, JSON.stringify(fetched)).toBe(true)
+    expect(lastBodyFor("/semspec/ask-data/table-context")).toEqual({
+      table_asset_ids: [DWS_TABLE_ID],
+      publish_version: 42,
+    })
   })
 
   it("首次检索回显 publish_version 后钉版并用于后续请求", async () => {
@@ -567,16 +617,371 @@ describe("data_resolve_metrics（关键词检索 → top_tables 完整语义规�
   })
 })
 
-describe("data_validate_sql / data_run_sql（/semspec/sql/validate + 执行）", () => {
-  async function resolveOnce(agent = agentFor(ACP_ID), response = searchResponse()) {
-    responder = url => {
-      if (url.pathname.endsWith("/semspec/ask-data/search")) return { body: response }
-      throw new Error(`unexpected path ${url.pathname}`)
+describe("data_get_table_context（按需补充表上下文）", () => {
+  function artifactForBody(body: Record<string, unknown>): Record<string, unknown> {
+    const ids = Array.isArray(body.table_asset_ids) ? body.table_asset_ids as string[] : []
+    const names = Array.isArray(body.tables) ? body.tables as string[] : []
+    const tables: Record<string, unknown>[] = []
+    for (const id of ids) {
+      if (id === DWS_TABLE_ID) {
+        tables.push(artifact())
+        continue
+      }
+      const compact = id.replace(/^table:[^/]+\//, "").replace("/", ".")
+      tables.push(dwdArtifact({ asset_id: id, table: compact }))
     }
-    const resolved = await host.call("data_resolve_metrics", resolveArgs(), agent) as ToolCallResult
-    expect(resolved.ok, JSON.stringify(resolved)).toBe(true)
+    for (const name of names) {
+      const [db, tbl] = name.split(".")
+      tables.push(dwdArtifact({ asset_id: `table:hive/${db}/${tbl}`, table: name }))
+    }
+    return tableContextResponse({ tables })
   }
 
+  function responderWithContext(
+    search: Record<string, unknown> = searchResponse(),
+    context: (body: Record<string, unknown>) => Record<string, unknown> = artifactForBody,
+  ) {
+    responder = url => {
+      if (url.pathname.endsWith("/semspec/ask-data/search")) return { body: search }
+      if (url.pathname.endsWith("/semspec/ask-data/table-context")) {
+        return { body: context(lastBodyFor("/semspec/ask-data/table-context")) }
+      }
+      throw new Error(`unexpected path ${url.pathname}`)
+    }
+  }
+
+  it("未调用 data_resolve_metrics 时返回 E_RESOLVE_REQUIRED（E_ARGS 载体），不发起 HTTP", async () => {
+    const result = await host.call("data_get_table_context", {
+      table_asset_ids: [DWD_TABLE_ID],
+    }, agentFor(ACP_ID)) as ToolCallResult
+    expect(result.ok).toBe(false)
+    expect(result.error?.code).toBe("E_ARGS")
+    expect(result.error?.message).toContain("E_RESOLVE_REQUIRED")
+    expect(calls).toHaveLength(0)
+  })
+
+  it("按 table_asset_ids 拉取第 2 张表：请求体注入钉定版本，写回 state 并返回 tables/missing/warnings", async () => {
+    responderWithContext()
+    await resolveOnce()
+    const result = await host.call("data_get_table_context", {
+      table_asset_ids: [DWD_TABLE_ID],
+    }, agentFor(ACP_ID)) as ToolCallResult
+    expect(result.ok, JSON.stringify(result)).toBe(true)
+    expect(lastBodyFor("/semspec/ask-data/table-context")).toEqual({
+      table_asset_ids: [DWD_TABLE_ID],
+      publish_version: 42,
+    })
+    expect(result.data).toMatchObject({
+      ok: true,
+      stage: "table_context",
+      publishVersion: 42,
+      datasource: "dw_hive_prod",
+      round: 1,
+      tableContextAttempt: 1,
+      maxTableContextAttempts: MAX_TABLE_CONTEXT_CALLS,
+    })
+    expect((result.data?.tables as Array<Record<string, unknown>>)[0].asset_id).toBe(DWD_TABLE_ID)
+    expect(result.data?.missing_table_ids).toEqual([])
+    expect(result.data?.warnings).toEqual([])
+    expect(result.data?.cached_asset_ids).toEqual([DWS_TABLE_ID, DWD_TABLE_ID])
+    expect(String(result.data?.instruction)).toContain("已返回 1 张表上下文")
+    expect(String(result.data?.instruction)).toContain("还可调用 data_get_table_context 1 次")
+    expect(String(result.data?.instruction)).toContain("查询 SQL 优化（硬性）")
+    expect(String(result.data?.instruction)).toContain("禁止 SELECT *")
+    expect(String(result.data?.instruction)).toContain("尽量不要多层嵌套 CTE")
+
+    const ctx = dataState(agentFor(ACP_ID) as never).tableContext
+    expect(ctx?.calls).toBe(1)
+    expect(Object.keys(ctx?.artifacts ?? {})).toEqual([DWS_TABLE_ID, DWD_TABLE_ID])
+    expect(ctx?.artifacts[DWD_TABLE_ID]?.table).toBe(DWD_TABLE)
+  })
+
+  it("按 tables（库.表）拉取上游表：请求体只含 tables 与 publish_version", async () => {
+    responderWithContext()
+    await resolveOnce()
+    const result = await host.call("data_get_table_context", {
+      tables: ["olist_ods.olist_order_items"],
+    }, agentFor(ACP_ID)) as ToolCallResult
+    expect(result.ok, JSON.stringify(result)).toBe(true)
+    const body = lastBodyFor("/semspec/ask-data/table-context")
+    expect(body).toEqual({
+      tables: ["olist_ods.olist_order_items"],
+      publish_version: 42,
+    })
+    expect(body).not.toHaveProperty("table_asset_ids")
+  })
+
+  it("混传 table_asset_ids 与 tables：请求体同时含两字段，返回 tables 原样透传", async () => {
+    responderWithContext()
+    await resolveOnce()
+    const result = await host.call("data_get_table_context", {
+      table_asset_ids: [DWD_TABLE_ID],
+      tables: ["olist_ods.olist_order_items"],
+    }, agentFor(ACP_ID)) as ToolCallResult
+    expect(result.ok, JSON.stringify(result)).toBe(true)
+    expect(lastBodyFor("/semspec/ask-data/table-context")).toEqual({
+      table_asset_ids: [DWD_TABLE_ID],
+      tables: ["olist_ods.olist_order_items"],
+      publish_version: 42,
+    })
+  })
+
+  it("非法入参本地 E_ARGS 拒绝且不发起请求（裸表名 / a.b.c / 超 256 / 均空 / 合并 > 10 / 空白项）", async () => {
+    responderWithContext()
+    await resolveOnce()
+    const before = calls.length
+    const invalidArgs: Array<Record<string, unknown>> = [
+      {},
+      { table_asset_ids: [], tables: [] },
+      { table_asset_ids: ["  "] },
+      { tables: ["  "] },
+      { tables: ["dwd_olist_order_item_fact_d"] },
+      { tables: ["a.b.c"] },
+      { tables: [".b"] },
+      { tables: ["a."] },
+      { tables: [`${"a".repeat(255)}.b`] },
+      { table_asset_ids: [123] },
+      { tables: "a.b" },
+      { tables: Array.from({ length: 11 }, (_, i) => `db.t${i}`) },
+    ]
+    for (const args of invalidArgs) {
+      const result = await host.call("data_get_table_context", args, agentFor(ACP_ID)) as ToolCallResult
+      expect(result.ok, JSON.stringify(args)).toBe(false)
+      expect(result.error?.code, JSON.stringify(args)).toBe("E_ARGS")
+    }
+    expect(calls.slice(before)).toHaveLength(0)
+  })
+
+  it("告警降级：检索与表上下文告警写入 state 且 instruction 提示不得编造 etl_sql / 在假设与限制说明", async () => {
+    const searchWarnings = [
+      { code: "W_ASKDATA_SQL_ARTIFACT_MISSING", message: "表 x 缺少冻结 ETL SQL 制品" },
+      { code: "W_PUBLISH_VERSION_STALE", message: "本次读取基于版本 42，当前已有新版本 43" },
+    ]
+    const contextWarnings = [
+      { code: "W_ASKDATA_SQL_SCOPE_REDACTED", message: "表 x 的 SQL 引用表超出数据权限 scope 或解析失败，已置空 SQL 原文" },
+      { code: "W_ASKDATA_SQL_ARTIFACT_TRUNCATED", message: "表 x 质检 SQL 超过单表上限" },
+      { code: "W_ASKDATA_QUALITY_SQL_MISSING", message: "表 x 存在质检规则资产但缺少对应 @quality SQL" },
+    ]
+    responderWithContext(searchResponse({ warnings: searchWarnings }), () => tableContextResponse({ warnings: contextWarnings }))
+    const resolved = await host.call("data_resolve_metrics", resolveArgs(), agentFor(ACP_ID)) as ToolCallResult
+    expect(resolved.ok, JSON.stringify(resolved)).toBe(true)
+    expect(String(resolved.data?.instruction)).toContain("W_ASKDATA_SQL_ARTIFACT_MISSING")
+    expect(String(resolved.data?.instruction)).toContain("不得编造 etl_sql")
+    expect(String(resolved.data?.instruction)).toContain("假设与限制")
+
+    const fetched = await host.call("data_get_table_context", {
+      table_asset_ids: [DWD_TABLE_ID],
+    }, agentFor(ACP_ID)) as ToolCallResult
+    expect(fetched.ok, JSON.stringify(fetched)).toBe(true)
+    expect((fetched.data?.warnings as Array<{ code: string }>).map(item => item.code)).toEqual([
+      "W_ASKDATA_SQL_SCOPE_REDACTED",
+      "W_ASKDATA_SQL_ARTIFACT_TRUNCATED",
+      "W_ASKDATA_QUALITY_SQL_MISSING",
+    ])
+    expect(String(fetched.data?.instruction)).toContain("W_ASKDATA_SQL_SCOPE_REDACTED")
+    expect(String(fetched.data?.instruction)).toContain("不得编造 etl_sql")
+    const ctx = dataState(agentFor(ACP_ID) as never).tableContext
+    expect(ctx?.warnings.map(item => item.code)).toEqual([
+      "W_ASKDATA_SQL_SCOPE_REDACTED",
+      "W_ASKDATA_SQL_ARTIFACT_TRUNCATED",
+      "W_ASKDATA_QUALITY_SQL_MISSING",
+    ])
+  })
+
+  it("missing_table_ids 原样回显并累计去重，instruction 禁止使用缺失表", async () => {
+    responderWithContext(searchResponse(), () => tableContextResponse({
+      tables: [],
+      missing_table_ids: ["no_such.tbl"],
+      warnings: [{ code: "W_ASKDATA_TABLE_CONTEXT_MISSING", message: "部分表不存在、未发布或无权访问：no_such.tbl" }],
+    }))
+    await resolveOnce()
+    const first = await host.call("data_get_table_context", {
+      tables: ["no_such.tbl"],
+    }, agentFor(ACP_ID)) as ToolCallResult
+    expect(first.ok, JSON.stringify(first)).toBe(true)
+    expect(first.data?.missing_table_ids).toEqual(["no_such.tbl"])
+    expect(String(first.data?.instruction)).toContain("no_such.tbl")
+    expect(String(first.data?.instruction)).toContain("不得使用这些表")
+    expect(String(first.data?.instruction)).toContain("未解析到任何可用表上下文")
+
+    const second = await host.call("data_get_table_context", {
+      tables: ["no_such.tbl"],
+    }, agentFor(ACP_ID)) as ToolCallResult
+    expect(second.ok, JSON.stringify(second)).toBe(true)
+    expect(dataState(agentFor(ACP_ID) as never).tableContext?.missing).toEqual(["no_such.tbl"])
+    expect(dataState(agentFor(ACP_ID) as never).tableContext?.calls).toBe(2)
+  })
+
+  it("单轮第 3 次调用超过上限 2：返回 E_TABLE_CONTEXT_LIMIT，不发 HTTP", async () => {
+    responderWithContext(searchResponse(), () => tableContextResponse({ tables: [], missing_table_ids: ["x.y"] }))
+    await resolveOnce()
+    for (let i = 0; i < MAX_TABLE_CONTEXT_CALLS; i += 1) {
+      const result = await host.call("data_get_table_context", { tables: ["x.y"] }, agentFor(ACP_ID)) as ToolCallResult
+      expect(result.ok, JSON.stringify(result)).toBe(true)
+    }
+    const before = calls.length
+    const blocked = await host.call("data_get_table_context", { tables: ["x.y"] }, agentFor(ACP_ID)) as ToolCallResult
+    expect(blocked.ok).toBe(false)
+    expect(blocked.error?.code).toBe("E_TABLE_CONTEXT_LIMIT")
+    expect(blocked.data?.code).toBe("E_TABLE_CONTEXT_LIMIT")
+    expect(String(blocked.data?.nextAction)).toContain("不得继续重试")
+    expect(calls.slice(before)).toHaveLength(0)
+  })
+
+  it("累计表数守卫（含 top-1）：单次混传多表或累计将超过 3 张时拒绝", async () => {
+    // 场景 A：top-1 已缓存（1 张），单次请求 3 张新表 → 1 + 3 > 3 → 拒绝且不发 HTTP
+    responderWithContext()
+    await resolveOnce()
+    const before = calls.length
+    const rejected = await host.call("data_get_table_context", {
+      tables: ["a.t1", "a.t2", "a.t3"],
+    }, agentFor(ACP_ID)) as ToolCallResult
+    expect(rejected.ok).toBe(false)
+    expect(rejected.error?.code).toBe("E_TABLE_CONTEXT_LIMIT")
+    expect(calls.slice(before)).toHaveLength(0)
+
+    // 场景 B：先一次拉 2 张（缓存达到 3），再请求新表 → 拒绝
+    const twoTables = await host.call("data_get_table_context", {
+      tables: ["a.t1", "a.t2"],
+    }, agentFor(ACP_ID)) as ToolCallResult
+    expect(twoTables.ok, JSON.stringify(twoTables)).toBe(true)
+    expect(Object.keys(dataState(agentFor(ACP_ID) as never).tableContext?.artifacts ?? {})).toHaveLength(MAX_TABLES_PER_ROUND)
+    const before2 = calls.length
+    const blocked = await host.call("data_get_table_context", {
+      tables: ["a.t3"],
+    }, agentFor(ACP_ID)) as ToolCallResult
+    expect(blocked.ok).toBe(false)
+    expect(blocked.error?.code).toBe("E_TABLE_CONTEXT_LIMIT")
+    expect(calls.slice(before2)).toHaveLength(0)
+
+    // 场景 C：已缓存表幂等重放不增加表数（仍受 calls 上限约束）
+    const replay = await host.call("data_get_table_context", {
+      table_asset_ids: [DWS_TABLE_ID],
+    }, agentFor(ACP_ID)) as ToolCallResult
+    expect(replay.ok, JSON.stringify(replay)).toBe(true)
+  })
+
+  it("新一次 data_resolve_metrics 重置 tableContext 基线并清空校验结论", async () => {
+    responderWithContext()
+    await resolveOnce()
+    const fetched = await host.call("data_get_table_context", {
+      table_asset_ids: [DWD_TABLE_ID],
+    }, agentFor(ACP_ID)) as ToolCallResult
+    expect(fetched.ok).toBe(true)
+    expect(Object.keys(dataState(agentFor(ACP_ID) as never).tableContext?.artifacts ?? {})).toHaveLength(2)
+
+    const next = searchResponse({ top_table_artifact: artifact({ asset_id: "table:hive/olist_dws/other_d", table: "olist_dws.other_d" }) })
+    responder = url => {
+      if (url.pathname.endsWith("/semspec/ask-data/search")) return { body: next }
+      throw new Error(`unexpected path ${url.pathname}`)
+    }
+    const reResolved = await host.call("data_resolve_metrics", resolveArgs(), agentFor(ACP_ID)) as ToolCallResult
+    expect(reResolved.ok, JSON.stringify(reResolved)).toBe(true)
+    const state = dataState(agentFor(ACP_ID) as never)
+    expect(state.validation).toBeUndefined()
+    expect(state.tableContext).toMatchObject({ calls: 0, missing: [], warnings: [] })
+    expect(Object.keys(state.tableContext?.artifacts ?? {})).toEqual(["table:hive/olist_dws/other_d"])
+  })
+
+  it("轮次推进：calls 归零、artifacts 保留；换轮后 resolveAttempts=0 仍可调用 data_get_table_context", async () => {
+    responder = url => {
+      if (url.pathname.endsWith("/semspec/ask-data/search")) return { body: searchResponse() }
+      if (url.pathname.endsWith("/semspec/ask-data/table-context")) return { body: tableContextResponse() }
+      if (url.pathname.endsWith("/semspec/sql/validate")) return { body: failedValidateResponse() }
+      throw new Error(`unexpected path ${url.pathname}`)
+    }
+    await resolveOnce()
+    const fetched = await host.call("data_get_table_context", {
+      table_asset_ids: [DWD_TABLE_ID],
+    }, agentFor(ACP_ID)) as ToolCallResult
+    expect(fetched.ok).toBe(true)
+    const failed = await host.call("data_validate_sql", { sql: METRIC_SQL }, agentFor(ACP_ID)) as ToolCallResult
+    expect(failed.ok).toBe(false)
+    expect(failed.error?.code).toBe("E_SQL_VALIDATION_FAILED")
+    const state = dataState(agentFor(ACP_ID) as never)
+    expect(state.round).toBe(2)
+    expect(state.resolveAttempts).toBe(0)
+    expect(state.tableContext?.calls).toBe(0)
+    expect(Object.keys(state.tableContext?.artifacts ?? {})).toEqual([DWS_TABLE_ID, DWD_TABLE_ID])
+
+    // 换轮后（resolveAttempts=0、resolution 保留）仍允许调用表上下文工具，calls 从 0 重新计数
+    const afterAdvance = await host.call("data_get_table_context", {
+      table_asset_ids: [DWD_TABLE_ID],
+    }, agentFor(ACP_ID)) as ToolCallResult
+    expect(afterAdvance.ok, JSON.stringify(afterAdvance)).toBe(true)
+    expect(dataState(agentFor(ACP_ID) as never).tableContext?.calls).toBe(1)
+  })
+
+  it("响应契约夹具守卫：TableArtifact 11 键 / MetricConstraintView 12 键 / SearchResponse 6 键 / 表上下文响应 5 键", () => {
+    const sample = artifact()
+    expect(Object.keys(sample).sort()).toEqual([
+      "asset_id", "comment", "constraints", "engine", "etl_sql", "fields", "layer", "metrics", "quality_sql", "table", "table_kind",
+    ].sort())
+    expect(Object.keys(metricConstraint()).sort()).toEqual([
+      "code", "name", "unit", "related_by", "time", "drillable_dimensions", "required_cleaning",
+      "materialized_tables", "preferred_plan", "fallback_table", "formula", "from_fields",
+    ].sort())
+    expect(Object.keys(metricConstraint().time as Record<string, unknown>).sort()).toEqual([
+      "field", "role", "grain", "timezone", "boundary", "required_filter",
+    ].sort())
+    expect(Object.keys(sample.constraints as Record<string, unknown>).sort()).toEqual([
+      "primary_key", "unique_keys", "partition_field",
+    ].sort())
+    expect(Object.keys(searchResponse()).sort()).toEqual([
+      "contract_version", "publish_version", "top_tables", "candidate_resources", "top_table_artifact", "warnings",
+    ].sort())
+    expect(Object.keys(tableContextResponse()).sort()).toEqual([
+      "contract_version", "publish_version", "tables", "missing_table_ids", "warnings",
+    ].sort())
+  })
+
+  it("工具返回体不做二次裁剪：top_table_artifact / tables[] 原样直出", async () => {
+    const response = searchResponse()
+    const resolved = await resolveOnce(agentFor(ACP_ID), response)
+    expect(resolved.data?.top_table_artifact).toEqual(response.top_table_artifact)
+
+    const context = tableContextResponse()
+    responder = url => {
+      if (url.pathname.endsWith("/semspec/ask-data/table-context")) return { body: context }
+      throw new Error(`unexpected path ${url.pathname}`)
+    }
+    const fetched = await host.call("data_get_table_context", {
+      table_asset_ids: [DWD_TABLE_ID],
+    }, agentFor(ACP_ID)) as ToolCallResult
+    expect(fetched.data?.tables).toEqual(context.tables)
+  })
+
+  it("table-context 后台错误（400/403/404/503/500）：归一化 SEMSPEC_BACKEND_ERROR 并保留 details.code，不重试", async () => {
+    await resolveOnce()
+    const cases: Array<[number, string, string]> = [
+      [400, "E_ASKDATA_INVALID_REQUEST", "table_asset_ids 与 tables 合并去重后必须为 1–10 张表"],
+      [403, "E_ASKDATA_SCOPE_DENIED", "数据权限 scope 不可用"],
+      [404, "E_PUBLISH_VERSION_NOT_FOUND", "E_PUBLISH_VERSION_NOT_FOUND：42"],
+      [503, "E_ASKDATA_DISABLED", "问数检索功能未启用"],
+      [500, "E_ASKDATA_INTERNAL_ERROR", "问数检索服务内部错误"],
+    ]
+    for (const [status, code, message] of cases) {
+      responder = url => {
+        if (url.pathname.endsWith("/semspec/ask-data/table-context")) {
+          return { status, body: { error: { code, message } } }
+        }
+        throw new Error(`unexpected path ${url.pathname}`)
+      }
+      const before = calls.filter(call => call.url.includes("/table-context")).length
+      const result = await host.call("data_get_table_context", {
+        table_asset_ids: [DWD_TABLE_ID],
+      }, agentFor(ACP_ID)) as ToolCallResult
+      expect(result.ok, code).toBe(false)
+      expect(result.error?.code, code).toBe("SEMSPEC_BACKEND_ERROR")
+      expect(result.error?.message, code).toContain(code)
+      expect(result.error?.details, code).toMatchObject({ httpStatus: status, code })
+      const after = calls.filter(call => call.url.includes("/table-context")).length
+      expect(after - before, code).toBe(1)
+    }
+  })
+})
+
+describe("data_validate_sql / data_run_sql（/semspec/sql/validate + 执行）", () => {
   it("校验前必须先检索；请求不传资产 ID，按会话数据源下发方言并固定上下文/strict=true", async () => {
     responder = () => ({ body: validateResponse() })
     const noResolve = await host.call("data_validate_sql", {

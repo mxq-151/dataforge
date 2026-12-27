@@ -48,9 +48,11 @@ interface SemspecClientOptions {
 type Envelope<T> = { code?: number | string; message?: string; msg?: string; data?: T }
 type ClientEnvelope<T> = { code: number; message?: string; data: T }
 
-// ── 问数关键词检索（/semspec/ask-data/search，AskDataController）──
-// 契约见 dataforge-server docs/contracts/askdata-search.schema.json：
-// 关键词正则检索 → 候选资源 → 表 boost → Top 表完整语义规约。
+// ── 问数检索 / 表上下文（contract_version = v3，AskDataController）──
+// 契约见 dataforge-server docs/contracts/askdata-search-v3.schema.json 与
+// askdata-table-context-v3.schema.json：
+// 关键词正则检索 → 候选资源 → 表 boost → Top 表摘要 + 排名第 1 表的 TableArtifact（top_table_artifact）；
+// 其余表按需调用 POST /semspec/ask-data/table-context 批量获取 TableArtifact。
 
 /** 时间条件：不参与关键词匹配，供智能体生成 SQL 时选择时间范围与时间字段依据。 */
 export interface AskDataTimeVO {
@@ -65,303 +67,147 @@ export interface AskDataSearchRequestVO {
   publish_version?: number
   /** 原始用户问题（≤512 字符），始终建议传。 */
   question?: string
-  /** 最小粒度关键词组数组，如 [["评分"],["订单","占比"],["下单","时间"]]。 */
-  keywords: string[][]
+  /** 最小粒度关键词组数组，如 [["评分"],["订单","占比"],["下单","时间"]]；服务端允许缺省并由 question 兜底，工具层仍强制生成。 */
+  keywords?: string[][]
   /** 时间范围/口径（不进入 keywords）。 */
   time?: AskDataTimeVO | null
   /** 返回 Top 表数量上限 1–10，缺省 5。 */
   top_k_tables?: number
 }
 
-/** 候选资源（PG 正则命中的已发布资产），用于诊断命中来源。 */
-export interface AskDataCandidateResourceVO {
+export interface AskDataTableContextRequestVO {
+  /** 表资产 ID 列表（来自 top_tables[].asset_id）；与 tables 可混传，合并去重后 1–10 张表。 */
+  table_asset_ids?: string[]
+  /** `库.表` 限定名列表（按发布版目录精确匹配，不支持裸表名）。 */
+  tables?: string[]
+  publish_version?: number
+}
+
+/** 告警：code 取封闭集合（另可出现信息性 W_PUBLISH_VERSION_STALE），message 仅诊断用。 */
+export interface AskDataWarningVO {
+  code: string
+  message: string
+}
+
+/** Top 表摘要（6 键）：不含完整表契约，完整表上下文由 top_table_artifact 或 /table-context 获取。 */
+export interface AskDataTableSummaryVO {
   asset_id: string
-  asset_type: "table" | "field" | "metric" | "rule" | string
+  /** 库.表限定名 */
+  table: string
+  /** ads | dws | dim | dwd | ods | null */
+  layer: string | null
+  comment: string | null
+  score: number
   matched_keywords: string[]
 }
 
-/** Top 表：boost 得分 + 完整表语义规约（字段/指标/清洗规则/质检规则/血缘）。 */
-export interface AskDataTopTableVO {
-  score: number
-  table: AskDataTableContextTableVO
+/** 候选资源（4 键）：PG 正则命中的已发布资产，用于诊断命中来源。 */
+export interface AskDataCandidateResourceVO {
+  asset_id: string
+  asset_type: "table" | "field" | "metric" | "rule" | string
+  name: string
+  matched_keywords: string[]
 }
 
-export interface AskDataWarningVO {
+// ── v3 表上下文视图（TableArtifact 及其子结构，键名 snake_case）──
+
+/** 结构化字段定义（3 键）：comment 可为 null；name/type 非空。 */
+export interface FieldView {
+  name: string
+  type: string
+  comment: string | null
+}
+
+/** 质检规则 SQL 原文（2 键）：sql 为 @quality 锚点所在文件全文。 */
+export interface QualitySqlView {
+  rule_code: string
+  sql: string
+}
+
+/** 唯一键（2 键）：enforced 缺省 false。 */
+export interface UniqueKeyView {
+  fields: string[]
+  enforced: boolean
+}
+
+/** 表级查询约束块（3 键）。 */
+export interface ConstraintsView {
+  primary_key: string[]
+  unique_keys: UniqueKeyView[]
+  partition_field: string | null
+}
+
+/** 指标时间绑定约束（6 键）。 */
+export interface TimeConstraintView {
+  field: string
+  role: "order" | "pay" | "ship" | "refund" | "snapshot" | "other" | string
+  grain: string | null
+  timezone: string | null
+  boundary: string | null
+  required_filter: boolean
+}
+
+/** 本表首选物化计划引用（2 键）：键名固定为 table / field。 */
+export interface PlanRefView {
+  /** 物化物理表 库.表 */
+  table: string
+  /** 物化物理列名 */
+  field: string
+}
+
+/** 关联指标定义与查询约束（12 键）。 */
+export interface MetricConstraintView {
   code: string
-  message?: string
-  [key: string]: unknown
+  name: string
+  unit: string | null
+  /** 固定枚举顺序：source_table → field_source → materialized_plan，仅输出存在的项 */
+  related_by: Array<"source_table" | "field_source" | "materialized_plan" | string>
+  time: TimeConstraintView | null
+  /** 可下钻维度白名单，格式 库.表.列 */
+  drillable_dimensions: string[]
+  required_cleaning: string | null
+  /** 物化目标表清单（库.表） */
+  materialized_tables: string[]
+  preferred_plan: PlanRefView | null
+  fallback_table: string | null
+  formula: string | null
+  from_fields: string[]
 }
 
-// 命中资产语义规约定义（asset_definitions，按 asset_type 判别）
-
-interface AskDataMetricComputationVO {
-  kind?: string
-  fn?: string
-  from_fields?: string[]
-  formula?: string
-  operands?: Record<string, AskDataMetricComputationVO>
+/** 表上下文主体（11 键）：/table-context 的 tables[] 元素与 search 的 top_table_artifact 同构。 */
+export interface TableArtifact {
+  asset_id: string
+  /** 库.表限定名 */
+  table: string
+  layer: string | null
+  comment: string | null
+  engine: string | null
+  table_kind: "fact" | "dim" | "other" | null | string
+  fields: FieldView[]
+  /** 冻结 ETL SQL 原文；缺失为 ""，永不截断 */
+  etl_sql: string
+  quality_sql: QualitySqlView[]
+  constraints: ConstraintsView
+  metrics: MetricConstraintView[]
 }
 
-interface AskDataTimeBindingDefinitionVO {
-  event_time_field?: string
-  event_time_role?: string
-  grain?: string
-  timezone?: string
-  boundary?: string
-  time_field_source?: string
-}
-
-interface AskDataRequiredFiltersVO {
-  cleaning_code?: string
-  cleaning_version?: string
-}
-
-interface AskDataMetricDefinitionVO {
-  asset_type: "metric"
-  name?: string
-  aliases?: string[]
-  unit?: string
-  grain?: string
-  source_table?: string
-  caliber?: string
-  definition?: string
-  remark?: string
-  indicator_kind?: string
-  additivity?: string
-  direction?: string
-  computation?: AskDataMetricComputationVO
-  computation_basis?: string
-  time_binding?: AskDataTimeBindingDefinitionVO
-  query_semantics?: Record<string, unknown>
-  required_filters?: AskDataRequiredFiltersVO
-  drill_paths?: Array<Record<string, unknown>>
-  from_fields?: string[]
-  derived_from?: string[]
-  uses_cleaning?: string[]
-  sliceable_by?: string[]
-}
-
-interface AskDataRuleDefinitionVO {
-  asset_type: "rule"
-  sql?: string
-}
-
-interface AskDataUniqueKeyDefinitionVO {
-  name?: string
-  fields?: string[]
-  source?: string
-  confidence?: string
-  enforced?: boolean
-}
-
-interface AskDataForeignKeyDefinitionVO {
-  name?: string
-  fields?: string[]
-  ref_table?: string
-  ref_fields?: string[]
-}
-
-interface AskDataTableDefinitionVO {
-  asset_type: "table"
-  table_name?: string
-  comment?: string
-  engine?: string
-  primary_key?: string[]
-  unique_keys?: AskDataUniqueKeyDefinitionVO[]
-  foreign_keys?: AskDataForeignKeyDefinitionVO[]
-}
-
-interface AskDataEnumValueDefinitionVO {
-  code: string
-  label?: string
-  description?: string
-}
-
-interface AskDataFieldDefinitionVO {
-  asset_type: "field"
-  field_name?: string
-  field_type?: string
-  comment?: string
-  enum_values?: AskDataEnumValueDefinitionVO[]
-  is_primary_key?: boolean
-  is_partition?: boolean
-  nullable?: boolean
-  ordinal?: number
-  referenced_table?: string
-  referenced_column?: string
-  constraints?: Record<string, unknown>
-  aliases?: string[]
-  sensitivity_level?: string
-}
-
-interface AskDataMinimalDefinitionVO {
-  asset_type: "metric" | "rule" | "table" | "field" | string
-  [key: string]: unknown
-}
-
-type AskDataAssetDefinitionVO =
-  | AskDataMetricDefinitionVO
-  | AskDataRuleDefinitionVO
-  | AskDataTableDefinitionVO
-  | AskDataFieldDefinitionVO
-  | AskDataMinimalDefinitionVO
-
-/** 物理执行计划（StorageBinding）：DWS/ADS 物化字段/公式及可用维度、时间、过滤能力。 */
-interface AskDataPhysicalPlanTimeFieldVO {
-  asset_id?: string
-  column?: string
-  role?: string
-  grain?: string
-  timezone?: string
-  alignment?: string
-  required_filter?: boolean
-}
-
-interface AskDataPhysicalPlanGroupByVO {
-  asset_id?: string
-  column?: string
-  kind?: string
-  derivation_expr?: string
-  metric_dimension?: string
-}
-
-interface AskDataPhysicalPlanMaterializedFilterVO {
-  term?: string
-  predicate_id?: string
-  rule_code?: string
-  cleaning_version?: string
-  predicate_expression?: string
-  field_embedding_expr?: string
-  proof?: string
-}
-
-interface AskDataPhysicalPlanQueryFilterVO {
-  field_asset_id?: string
-  predicate_expression?: string
-  required?: boolean
-  note?: string
-}
-
-interface AskDataPhysicalPlanVO {
-  binding_id?: string
-  priority?: number
-  physical_table?: string
-  physical_table_name?: string
-  physical_field?: string
-  formula?: string
-  fields?: string[]
-  formula_fields?: string[]
-  time_field?: AskDataPhysicalPlanTimeFieldVO
-  allowed_group_by?: AskDataPhysicalPlanGroupByVO[]
-  materialized_filters?: AskDataPhysicalPlanMaterializedFilterVO[]
-  query_applicable_filters?: AskDataPhysicalPlanQueryFilterVO[]
-  covered_predicate_ids?: string[]
-  fallback_table?: string
-}
-
+/** 检索响应（6 键，contract_version = "v3"）。 */
 export interface AskDataSearchResponseVO {
+  contract_version: "v3"
   publish_version: number
-  top_tables: AskDataTopTableVO[]
+  top_tables: AskDataTableSummaryVO[]
   candidate_resources: AskDataCandidateResourceVO[]
+  top_table_artifact: TableArtifact | null
   warnings: AskDataWarningVO[]
 }
 
-// ── Top 表完整语义规约类型（top_tables[].table 复用）──
-
-interface AskDataTableRefVO {
-  asset_id: string
-  database?: string
-  table_name?: string
-  layer?: string
-  comment?: string
-}
-
-interface AskDataTableContextFieldVO {
-  asset_id: string
-  table_asset_id?: string
-  parent_field?: string
-  definition?: AskDataAssetDefinitionVO
-}
-
-interface AskDataTableContextMetricVO {
-  asset_id: string
-  name?: string
-  related_by?: string[]
-  definition?: AskDataAssetDefinitionVO
-  plans_on_table?: AskDataPhysicalPlanVO[]
-}
-
-interface AskDataTableCleaningRuleVO {
-  asset_id: string
-  name?: string
-  rule_code?: string
-  cleaning_version?: string
-  action?: string
-  phase?: string
-  execution_order?: number
-  status?: string
-  idempotency?: string
-  target_level?: string
-  target_field_ids?: string[]
-  target_table_id?: string
-  source_table_id?: string
-  applies_table?: boolean
-  applies_field?: boolean
-  params?: Record<string, unknown>
-  raw_sql?: string
-  machine_spec?: Record<string, unknown>
-  definition?: AskDataAssetDefinitionVO
-  [key: string]: unknown
-}
-
-interface AskDataTableQualityRuleVO {
-  asset_id: string
-  name?: string
-  rule_type?: string
-  field_id?: string
-  column?: string
-  status?: string
-  definition?: Record<string, unknown>
-  [key: string]: unknown
-}
-
-interface AskDataTableLineageEdgeVO {
-  asset_id?: string
-  lineage_code?: string
-  lineage_type?: string
-  lineage_source?: string
-  lineage_confidence?: string
-  status?: string
-  upstream_table_id?: string
-  downstream_table_id?: string
-  column_lineages?: Array<Record<string, unknown>>
-  [key: string]: unknown
-}
-
-interface AskDataTableLineageVO {
-  upstream_tables?: AskDataTableRefVO[]
-  downstream_tables?: AskDataTableRefVO[]
-  edges?: AskDataTableLineageEdgeVO[]
-}
-
-export interface AskDataTableContextTableVO {
-  asset_id: string
-  database?: string
-  table_name?: string
-  qualified_name?: string
-  layer?: string
-  comment?: string
-  engine?: string
-  table_kind?: string
-  uniqueness_evidence?: string
-  key_fields?: string[]
-  unique_keys?: Array<Record<string, unknown>>
-  foreign_keys?: Array<Record<string, unknown>>
-  fields?: AskDataTableContextFieldVO[]
-  metrics?: AskDataTableContextMetricVO[]
-  cleaning_rules?: AskDataTableCleaningRuleVO[]
-  quality_rules?: AskDataTableQualityRuleVO[]
-  lineage?: AskDataTableLineageVO
+/** 表上下文响应（5 键，contract_version = "v3"）。 */
+export interface AskDataTableContextResponseVO {
+  contract_version: "v3"
+  publish_version: number
+  tables: TableArtifact[]
+  missing_table_ids: string[]
+  warnings: AskDataWarningVO[]
 }
 
 // ── 问数 query-hints（/semspec/ask-data/query-hints，AskDataController）──
@@ -636,8 +482,13 @@ export class SemspecClient {
       parsed = null
     }
     if (res.status === 401 || res.status === 403) {
-      const env = (parsed ?? {}) as Envelope<unknown>
-      throw new ToolFailure(ErrCodes.SEMSPEC_403_ROLE, `${init?.method ?? "GET"} ${path} 鉴权失败：${env.message ?? env.msg ?? `HTTP ${res.status}`}`)
+      const env = (parsed ?? {}) as Envelope<unknown> & { error?: unknown }
+      // 问数接口（/semspec/ask-data/**）的业务错误体为 {"error":{"code","message"}}（如 403 E_ASKDATA_SCOPE_DENIED），
+      // 交由调用方归一化为 SEMSPEC_BACKEND_ERROR 并保留 details.code；
+      // 仅安全过滤链的 {code,message,data} 鉴权失败（无 error 对象）在此归一化为 SEMSPEC_403_ROLE。
+      if (!env.error || typeof env.error !== "object") {
+        throw new ToolFailure(ErrCodes.SEMSPEC_403_ROLE, `${init?.method ?? "GET"} ${path} 鉴权失败：${env.message ?? env.msg ?? `HTTP ${res.status}`}`)
+      }
     }
     return { status: res.status, ok: res.ok, parsed }
   }
@@ -813,12 +664,12 @@ export class SemspecClient {
     }
   }
 
-  // ── 问数语义规约图谱约束检索（/semspec/ask-data/search，AskDataController）──
+  // ── 问数检索 / 表上下文（/semspec/ask-data/**，AskDataController，contract_version = v3）──
 
   /**
-   * 问数检索：直接返回契约对象（不包 Result 信封）；失败体统一
-   * `{"error":{"code","message"}}`（HTTP 400/404/409/503），由调用方映射成
-   * 受控诊断/重试或澄清建议。
+   * 问数检索（方案 A′）：Top 表摘要 + 候选资源 + 排名第 1 表的 TableArtifact（top_table_artifact）+ warnings。
+   * 直接返回契约对象（不包 Result 信封）；失败体统一 `{"error":{"code","message"}}`（HTTP 400/403/404/503），
+   * 由调用方映射成受控诊断/重试或澄清建议。
    */
   async searchAskData(req: AskDataSearchRequestVO): Promise<AskDataSearchResponseVO> {
     const path = "/semspec/ask-data/search"
@@ -844,6 +695,36 @@ export class SemspecClient {
       throw new ToolFailure(ErrCodes.SEMSPEC_BACKEND_ERROR, `POST ${path} 返回空响应`, { details: { httpStatus: status } })
     }
     return parsed as AskDataSearchResponseVO
+  }
+
+  /**
+   * 按表批量获取表上下文（TableArtifact）：table_asset_ids 与 tables 可混传，合并去重后 1–10 张表；
+   * 无法解析 / 不在发布版 / 越界的项原样回显到 missing_table_ids 并附 W_ASKDATA_TABLE_CONTEXT_MISSING。
+   * 直接返回契约对象（不包 Result 信封）；失败体为 `{"error":{"code","message"}}`。
+   */
+  async fetchTableContext(req: AskDataTableContextRequestVO): Promise<AskDataTableContextResponseVO> {
+    const path = "/semspec/ask-data/table-context"
+    const { status, ok, parsed } = await this.send(path, { method: "POST", body: req })
+    if (!ok) {
+      const body = parsed && typeof parsed === "object" ? parsed as {
+        error?: { code?: unknown; message?: unknown }
+        code?: unknown
+        message?: unknown
+      } : {}
+      const code = typeof body.error?.code === "string" ? body.error.code
+        : typeof body.code === "string" ? body.code : undefined
+      const message = typeof body.error?.message === "string" ? body.error.message
+        : typeof body.message === "string" ? body.message : `HTTP ${status}`
+      throw new ToolFailure(
+        ErrCodes.SEMSPEC_BACKEND_ERROR,
+        `POST ${path} 失败${code ? `（${code}）` : ""}：${message}`,
+        { details: { httpStatus: status, code, raw: parsed } },
+      )
+    }
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+      throw new ToolFailure(ErrCodes.SEMSPEC_BACKEND_ERROR, `POST ${path} 返回空响应`, { details: { httpStatus: status } })
+    }
+    return parsed as AskDataTableContextResponseVO
   }
 
   // ── SQL 校验（/semspec/sql/validate，SqlParseController）────────────

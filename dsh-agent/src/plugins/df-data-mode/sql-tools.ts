@@ -1,13 +1,14 @@
 /**
- * 问数流程第 3 步（data_validate_sql）/ 第 4 步（data_run_sql）：
+ * 问数流程第 4 步（data_validate_sql）/ 第 5 步（data_run_sql）：
  * POST /semspec/sql/validate 校验 SQL，校验通过后才允许执行。
  *
  * 工作流约束：
- * - 必须先通过第 1 步 data_resolve_metrics 取得本轮 Top 表完整语义规约（字段/指标/清洗规则）与发布版；
+ * - 必须先通过第 1 步 data_resolve_metrics 取得本轮 top_tables / top_table_artifact（必要时用 data_get_table_context
+ *   按需补充表上下文）与发布版；
  * - 校验请求只提交 publishVersion、sql、dialect（来自会话数据源 engineType）、context、可选 expectations 与 options；
  *   指标/清洗规则/业务过程由服务端按 SQL 表达式自动推断与收集，不再传 metricAssetIds/cleaningAssetIds/processAssetId/targets；
  * - expectations.timeRange 传时间范围；expectations.parameters 传 SQL 运行期变量绑定值（键为变量名，值为标量或标量数组）；
- * - 校验未通过时先按 issues 与 suggestion/patch 修正 SQL 后重新校验（保留本轮 Top 表快照）；
+ * - 校验未通过时先按 issues 与 suggestion/patch 修正 SQL 后重新校验（保留本轮表上下文快照）；
  *   若需更换资产/口径/表语义规约，回到第 1 步调整 keywords 重新检索后再重新生成 SQL；整个流程最多 3 轮；
  * - data_run_sql 只允许执行当前轮已通过校验的同一 SQL。
  */
@@ -229,7 +230,7 @@ function failedValidationPayload(input: {
           }
         : {
             nextAction:
-              "校验未通过：先按 issues 与 suggestion/patch 修正 SQL 后重新调用 data_validate_sql（本轮候选资产与表语义规约仍有效）；若需更换资产、表语义规约或口径，请从第 1~3 步重新调用 data_resolve_metrics 并读取表语义规约后重新生成 SQL 校验；属于必须由用户判断是否改口径的歧义，请展示选项并请用户决定。整个流程最多 3 轮。",
+              "校验未通过：先按 issues 与 suggestion/patch 修正 SQL 后重新调用 data_validate_sql（本轮表上下文快照仍有效）；若需更换资产、表语义规约或口径，请从第 1 步重新调用 data_resolve_metrics 并读取表上下文（必要时用 data_get_table_context 补充）后重新生成 SQL 校验；属于必须由用户判断是否改口径的歧义，请展示选项并请用户决定。整个流程最多 3 轮。",
           }),
     },
     error: {
@@ -246,12 +247,13 @@ export function createSqlTools(config?: Record<string, unknown>) {
     defineTool<Record<string, unknown>>({
       name: "data_validate_sql",
       description: [
-        "第 3 步（SQL 校验）：调用 /semspec/sql/validate 校验基于 Top 表完整语义规约生成的只读 SQL；校验通过（PASS/PASS_WITH_WARNINGS）后才可调用 data_run_sql 执行。",
-        "必须先调用 data_resolve_metrics（第 1 步）获取本轮 Top 表完整语义规约（top_tables[].table：fields/metrics/cleaning_rules/quality_rules/lineage）与 publishVersion；SQL 只能使用本轮 top_tables[].table 与 candidate_resources 返回过的表、字段、指标、清洗规则与约束。",
+        "第 4 步（SQL 校验）：调用 /semspec/sql/validate 校验基于已返回表上下文生成的只读 SQL；校验通过（PASS/PASS_WITH_WARNINGS）后才可调用 data_run_sql 执行。",
+        "必须先调用 data_resolve_metrics（第 1 步）获取本轮 top_tables / top_table_artifact（必要时用 data_get_table_context 按需补充表上下文）与 publishVersion；SQL 只能使用已返回的表上下文（TableArtifact：fields / constraints / metrics / etl_sql / quality_sql）与 candidate_resources 返回过的表、字段、指标、清洗规则与约束。",
+        "查询 SQL 优化要求：必须带分区字段过滤（constraints.partition_field）；只查必要列、禁止 SELECT *；过滤条件尽早下推（先过滤后聚合/关联）；避免重复扫描同一大表与无关联条件的笛卡尔积；能用 metrics[].preferred_plan / metrics[].materialized_tables 的高层物化表时优先使用；CTE 尽量扁平，尽量不要多层嵌套 CTE，CTE 输出列必须显式别名。",
         "校验不再手动指定指标/清洗规则/业务过程等资产 ID：服务端按 SQL 表达式自动推断命中的标准指标（命中时自动关联该指标契约的清洗规则与业务过程校验）；未命中标准指标时自动按自定义查询收集适用的清洗规则与字段约束校验。",
         "可选 expectations：timeRange（时间范围，可传 time 槽位对应范围）；parameters（SQL 使用运行期变量时按键名绑定值，值为标量或标量数组）。",
         "SQL 建议使用具体字面量；若使用运行期变量（如 ${start_time}），变量只能出现在值位并通过 expectations.parameters 绑定同名值，位于表名/列名/片段等位置或未绑定时可能返回 CLARIFY/UNVERIFIABLE。",
-        "返回 verdict 与 issues（含 suggestion/patch）：PASS 或 PASS_WITH_WARNINGS 才可继续执行；REVISE/CLARIFY/UNVERIFIABLE 或受控错误表示不通过，先按 issues 与 suggestion/patch 修正 SQL 后重新调用 data_validate_sql（本轮 Top 表快照仍有效）；若需更换资产/表语义规约/口径则回到第 1 步调整 keywords 重新检索，或请用户判断是否改口径；整个流程最多 3 轮；达到上限返回 E_REPAIR_LIMIT。命中 StorageBinding 时还会返回 storage_binding / storage_bindings（bindingId/source/physicalTable/physicalField/formula/evidenceRefs）。",
+        "返回 verdict 与 issues（含 suggestion/patch）：PASS 或 PASS_WITH_WARNINGS 才可继续执行；REVISE/CLARIFY/UNVERIFIABLE 或受控错误表示不通过，先按 issues 与 suggestion/patch 修正 SQL 后重新调用 data_validate_sql（本轮表上下文快照仍有效）；若需更换资产/表语义规约/口径则回到第 1 步调整 keywords 重新检索（必要时用 data_get_table_context 补充表上下文），或请用户判断是否改口径；整个流程最多 3 轮；达到上限返回 E_REPAIR_LIMIT。命中 StorageBinding 时还会返回 storage_binding / storage_bindings（bindingId/source/physicalTable/physicalField/formula/evidenceRefs）。",
       ].join("\n"),
       parameters: objSchema(
         {

@@ -5,15 +5,21 @@ import { resolveDiscoveredPublishVersion, resolveRequestedPublishVersion } from 
 import type { SessionRuntime } from "../../runtime/session-runtime"
 import type {
   AskDataCandidateResourceVO,
+  AskDataTableSummaryVO,
   AskDataTimeVO,
-  AskDataTopTableVO,
+  AskDataWarningVO,
   SqlValidateResponseVO,
+  TableArtifact,
 } from "../../core/gateway/client"
 
 /** 单轮内允许的最大问数检索（data_resolve_metrics）次数。 */
 export const MAX_RESOLVE_ATTEMPTS = 3
 /** 完整问数流程（检索 → 生成 SQL → 校验）最多允许的轮数。 */
 export const MAX_WORKFLOW_ROUNDS = 3
+/** 单轮额外 table-context 调用上限（data_get_table_context）。 */
+export const MAX_TABLE_CONTEXT_CALLS = 2
+/** 单轮累计表上下文上限（含 top-1 内嵌表）。 */
+export const MAX_TABLES_PER_ROUND = 3
 
 export interface ResolutionSnapshot {
   publishVersion: number
@@ -21,10 +27,26 @@ export interface ResolutionSnapshot {
   keywords: string[][]
   /** 本轮提交的时间条件（不参与检索匹配，供生成 SQL 时使用）。 */
   time?: AskDataTimeVO
-  /** Top 表及其完整语义规约（已按 boost 得分降序）。 */
-  topTables: AskDataTopTableVO[]
+  /** Top 表摘要（6 键，已按 boost 得分降序）。 */
+  topTables: AskDataTableSummaryVO[]
   /** 候选资源（诊断命中来源）。 */
   candidateResources: AskDataCandidateResourceVO[]
+  /** top-1 表上下文（服务端内嵌，可能为 null）。 */
+  topTableArtifact: TableArtifact | null
+  /** 检索告警（保留供 instruction / 回答使用）。 */
+  warnings: AskDataWarningVO[]
+}
+
+export interface TableContextSnapshot {
+  publishVersion: number
+  /** asset_id → TableArtifact；含 top-1（若内嵌存在）与按需拉取的表。 */
+  artifacts: Record<string, TableArtifact>
+  /** missing_table_ids 原样累积（去重保序）。 */
+  missing: string[]
+  /** 表上下文侧告警（累积去重按 code+message）。 */
+  warnings: AskDataWarningVO[]
+  /** 本轮已调用 data_get_table_context 次数。 */
+  calls: number
 }
 
 export interface ValidationSnapshot {
@@ -43,12 +65,25 @@ export interface DataRunState {
   resolveAttempts: number
   /** 当前轮最近一次解析结果。 */
   resolution?: ResolutionSnapshot
+  /** 本轮表上下文快照（与 resolution 同生命周期）。 */
+  tableContext?: TableContextSnapshot
   /** 当前轮最近一次通过的校验（执行门禁依据）。 */
   validation?: ValidationSnapshot
   /** 达到最大轮数且最后一次校验仍未通过，禁止继续自动重试。 */
   exhausted: boolean
   /** 会话内钉定的发布版。 */
   pinnedPublishVersion?: number
+}
+
+/** 每次成功检索后的表上下文基线：仅含 top-1 内嵌 artifact（若有），计数与缺失/告警清零。 */
+export function resetTableContextForResolution(resolution: ResolutionSnapshot): TableContextSnapshot {
+  return {
+    publishVersion: resolution.publishVersion,
+    artifacts: resolution.topTableArtifact ? { [resolution.topTableArtifact.asset_id]: resolution.topTableArtifact } : {},
+    missing: [],
+    warnings: [],
+    calls: 0,
+  }
 }
 
 const sessionStates = new Map<string, DataRunState>()
@@ -89,6 +124,7 @@ export function dataState(agent?: AgentLike): DataRunState {
     existing.round = 1
     existing.resolveAttempts = 0
     existing.resolution = undefined
+    existing.tableContext = undefined
     existing.validation = undefined
     existing.exhausted = false
     if (context?.publishVersion !== undefined) existing.pinnedPublishVersion = context.publishVersion
@@ -129,10 +165,13 @@ export function rememberDiscoveredVersion(
 }
 
 /**
- * 校验未通过：进入下一轮，保留本轮候选与表语义规约快照（允许按 issues/patch 修正 SQL 后重新校验；
- * 若需更换口径/资产/表，可再调用 data_resolve_metrics 重新检索并刷新快照）；达到上限则标记耗尽。
+ * 校验未通过：进入下一轮，保留本轮候选、表语义规约快照与已拉取的表上下文
+ * （允许按 issues/patch 修正 SQL 后重新校验或补拉表；若需更换口径/资产/表，
+ * 可再调用 data_resolve_metrics 重新检索并整体重置快照）；达到上限则标记耗尽。
+ * 换轮时 tableContext.calls 归零，artifacts / missing / warnings 保留。
  */
 export function advanceRoundAfterValidationFailure(state: DataRunState): { exhausted: boolean; nextRound: number } {
+  if (state.tableContext) state.tableContext.calls = 0
   if (state.round >= MAX_WORKFLOW_ROUNDS) {
     state.exhausted = true
     state.validation = undefined
