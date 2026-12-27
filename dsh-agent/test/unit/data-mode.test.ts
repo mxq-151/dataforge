@@ -380,8 +380,14 @@ describe("data-agent 输出约束与提示词", () => {
     expect(prompt).toContain("1. **关键词检索语义规约资源（data_resolve_metrics）**")
     expect(prompt).toContain("2. **按需补充表上下文（data_get_table_context）**")
     expect(prompt).toContain("3. **选表、核对口径并生成 SQL**")
-    expect(prompt).toContain("4. **校验 SQL（data_validate_sql）**")
-    expect(prompt).toContain("5. **执行 SQL（data_run_sql）**")
+    expect(prompt).toContain("4. **执行 SQL（data_run_sql，内置校验门禁）**")
+    expect(prompt).not.toContain("data_validate_sql")
+    expect(prompt).toContain("校验门禁")
+    expect(prompt).toContain("validationParams：publishVersion / dialect / expectations")
+    expect(prompt).toContain("validation：verdict / summary / issues 等")
+    expect(prompt).toContain("优化后 SQL 强制使用（硬性）")
+    expect(prompt).toContain("强制按优化后的 SQL 执行并返回 executedSql / optimizedSql / sqlOptimized=true")
+    expect(prompt).toContain("不得再使用提交校验的原始 SQL")
     expect(prompt).toContain("/semspec/ask-data/search")
     expect(prompt).toContain("/semspec/ask-data/table-context")
     expect(prompt).toContain("/semspec/sql/validate")
@@ -910,7 +916,7 @@ describe("data_get_table_context（按需补充表上下文）", () => {
       table_asset_ids: [DWD_TABLE_ID],
     }, agentFor(ACP_ID)) as ToolCallResult
     expect(fetched.ok).toBe(true)
-    const failed = await host.call("data_validate_sql", { sql: METRIC_SQL }, agentFor(ACP_ID)) as ToolCallResult
+    const failed = await host.call("data_run_sql", { sql: METRIC_SQL }, agentFor(ACP_ID)) as ToolCallResult
     expect(failed.ok).toBe(false)
     expect(failed.error?.code).toBe("E_SQL_VALIDATION_FAILED")
     const state = dataState(agentFor(ACP_ID) as never)
@@ -996,24 +1002,30 @@ describe("data_get_table_context（按需补充表上下文）", () => {
   })
 })
 
-describe("data_validate_sql / data_run_sql（/semspec/sql/validate + 执行）", () => {
-  it("校验前必须先检索；请求不传资产 ID，按会话数据源下发方言并固定上下文/strict=true", async () => {
+describe("data_run_sql（内置校验门禁 + 执行）", () => {
+  it("校验门禁前必须先检索；data_validate_sql 不再注册；请求不传资产 ID，按会话数据源下发方言并固定上下文/strict=true", async () => {
+    expect(host.toolsByName.has("data_validate_sql")).toBe(false)
+    expect(host.toolsByName.has("data_run_sql")).toBe(true)
     responder = () => ({ body: validateResponse() })
-    const noResolve = await host.call("data_validate_sql", {
+    const noResolve = await host.call("data_run_sql", {
       sql: PASS_SQL,
     }, agentFor(ACP_ID)) as ToolCallResult
     expect(noResolve.ok).toBe(false)
     expect(noResolve.error?.message).toContain("E_RESOLVE_REQUIRED")
     expect(calls).toHaveLength(0)
+  })
 
+  it("门禁通过后执行 SQL，请求固定发布版/方言/上下文/strict=true，并返回校验参数、校验结果与执行结果", async () => {
     await resolveOnce()
-    responder = () => ({ body: validateResponse() })
-    const validated = await host.call("data_validate_sql", {
-      sql: PASS_SQL,
-    }, agentFor(ACP_ID)) as ToolCallResult
-    expect(validated.ok, JSON.stringify(validated)).toBe(true)
-    const body = lastBodyFor("/semspec/sql/validate")
-    expect(body).toEqual({
+    responder = url => {
+      if (url.pathname.endsWith("/semspec/sql/validate")) return { body: validateResponse() }
+      if (url.pathname.endsWith("/development/execution/agent/sql")) return { body: executionResponse() }
+      throw new Error(`unexpected path ${url.pathname}`)
+    }
+    const ran = await host.call("data_run_sql", { sql: PASS_SQL }, agentFor(ACP_ID)) as ToolCallResult
+    expect(ran.ok, JSON.stringify(ran)).toBe(true)
+    const validateBody = lastBodyFor("/semspec/sql/validate")
+    expect(validateBody).toEqual({
       publishVersion: 42,
       sql: PASS_SQL,
       dialect: "hive",
@@ -1021,55 +1033,85 @@ describe("data_validate_sql / data_run_sql（/semspec/sql/validate + 执行）",
       options: { strict: true, returnPatches: true },
     })
     for (const removed of ["metricAssetIds", "cleaningAssetIds", "processAssetId", "targets"]) {
-      expect(body).not.toHaveProperty(removed)
+      expect(validateBody).not.toHaveProperty(removed)
     }
-  })
-
-  it("校验通过后执行 SQL，请求固定发布版/方言/上下文/strict=true 且解包 Result 信封", async () => {
-    await resolveOnce()
-    responder = url => {
-      if (url.pathname.endsWith("/semspec/sql/validate")) return { body: validateResponse() }
-      if (url.pathname.endsWith("/development/execution/agent/sql")) return { body: executionResponse() }
-      throw new Error(`unexpected path ${url.pathname}`)
-    }
-    const validated = await host.call("data_validate_sql", {
-      sql: PASS_SQL,
-    }, agentFor(ACP_ID)) as ToolCallResult
-    expect(validated.ok, JSON.stringify(validated)).toBe(true)
-    expect(validated.data).toMatchObject({
-      ok: true,
-      stage: "validate",
-      passed: true,
-      verdict: "PASS",
-      publishVersion: 42,
-      round: 1,
-    })
-    expect(lastBodyFor("/semspec/sql/validate")).toEqual({
-      publishVersion: 42,
-      sql: PASS_SQL,
-      dialect: "hive",
-      context: { sessionId: `df-${ACP_ID}`, datasource: "dw_hive_prod" },
-      options: { strict: true, returnPatches: true },
-    })
-
-    const ran = await host.call("data_run_sql", { sql: PASS_SQL }, agentFor(ACP_ID)) as ToolCallResult
-    expect(ran.ok, JSON.stringify(ran)).toBe(true)
     expect(ran.data).toMatchObject({
       ok: true,
       stage: "execute",
       datasource: "dw_hive_prod",
       engineType: "hive",
       publishVersion: 42,
-      validation: { performed: true, ok: true, verdict: "PASS", source: "data_validate_sql" },
+      submittedSql: PASS_SQL,
+      executedSql: PASS_SQL,
+      sqlOptimized: false,
+      validationParams: { publishVersion: 42, dialect: "hive", expectations: {} },
+      validation: { verdict: "PASS", publishVersion: 42, issues: [] },
     })
+    expect(ran.data?.optimizedSql).toBeUndefined()
     expect((ran.data?.execution as Record<string, unknown>).rows).toEqual([["120"]])
+    expect(String(ran.data?.nextAction)).toContain("校验门禁通过并已执行")
     expect(lastBodyFor("/development/execution/agent/sql")).toEqual({
       sql: PASS_SQL,
       datasource: "dw_hive_prod",
     })
   })
 
-  it("expectations.timeRange 与 parameters 透传；非法 parameters 本地 E_ARGS 拒绝且不发起请求", async () => {
+  it("优化后 SQL 强制使用：optimizedSql 与提交 SQL 不同时按优化后的 SQL 执行并返回 executedSql / optimizedSql / sqlOptimized", async () => {
+    await resolveOnce()
+    const optimizedSql = `${PASS_SQL} /* optimized */`
+    responder = url => {
+      if (url.pathname.endsWith("/semspec/sql/validate")) {
+        return { body: validateResponse({ optimizedSql }) }
+      }
+      if (url.pathname.endsWith("/development/execution/agent/sql")) return { body: executionResponse() }
+      throw new Error(`unexpected path ${url.pathname}`)
+    }
+    const ran = await host.call("data_run_sql", { sql: PASS_SQL }, agentFor(ACP_ID)) as ToolCallResult
+    expect(ran.ok, JSON.stringify(ran)).toBe(true)
+    expect(lastBodyFor("/semspec/sql/validate").sql).toBe(PASS_SQL)
+    expect(lastBodyFor("/development/execution/agent/sql")).toEqual({
+      sql: optimizedSql,
+      datasource: "dw_hive_prod",
+    })
+    expect(ran.data).toMatchObject({
+      ok: true,
+      stage: "execute",
+      submittedSql: PASS_SQL,
+      executedSql: optimizedSql,
+      optimizedSql,
+      sqlOptimized: true,
+      validation: { verdict: "PASS", optimizedSql },
+    })
+    expect(String(ran.data?.nextAction)).toContain("强制使用优化后的 SQL")
+    expect(String(ran.data?.nextAction)).toContain("不得再使用提交校验的原始 SQL")
+    expect(dataState(agentFor(ACP_ID) as never).validation?.sql).toBe(optimizedSql)
+    expect(dataState(agentFor(ACP_ID) as never).validation?.submittedSql).toBe(PASS_SQL)
+  })
+
+  it("optimizedSql 与提交 SQL 相同或为空白时不视为优化：按提交 SQL 执行，sqlOptimized=false", async () => {
+    await resolveOnce()
+    responder = url => {
+      if (url.pathname.endsWith("/semspec/sql/validate")) {
+        return { body: validateResponse({ optimizedSql: `  ${PASS_SQL}\n` }) }
+      }
+      if (url.pathname.endsWith("/development/execution/agent/sql")) return { body: executionResponse() }
+      throw new Error(`unexpected path ${url.pathname}`)
+    }
+    const ran = await host.call("data_run_sql", { sql: PASS_SQL }, agentFor(ACP_ID)) as ToolCallResult
+    expect(ran.ok, JSON.stringify(ran)).toBe(true)
+    expect(lastBodyFor("/development/execution/agent/sql")).toEqual({
+      sql: PASS_SQL,
+      datasource: "dw_hive_prod",
+    })
+    expect(ran.data).toMatchObject({
+      submittedSql: PASS_SQL,
+      executedSql: PASS_SQL,
+      sqlOptimized: false,
+    })
+    expect(ran.data?.optimizedSql).toBeUndefined()
+  })
+
+  it("expectations.timeRange 与 parameters 透传并作为校验参数返回；非法 parameters 本地 E_ARGS 拒绝且不发起请求", async () => {
     await resolveOnce()
     responder = url => {
       if (url.pathname.endsWith("/semspec/sql/validate")) {
@@ -1087,7 +1129,7 @@ describe("data_validate_sql / data_run_sql（/semspec/sql/validate + 执行）",
     }
     const before = calls.length
     for (const parameters of [[], "x", { rate: { nested: 1 } }, { "": "x" }]) {
-      const invalid = await host.call("data_validate_sql", {
+      const invalid = await host.call("data_run_sql", {
         sql: PASS_SQL,
         expectations: { parameters },
       }, agentFor(ACP_ID)) as ToolCallResult
@@ -1096,44 +1138,34 @@ describe("data_validate_sql / data_run_sql（/semspec/sql/validate + 执行）",
     }
     expect(calls.slice(before)).toHaveLength(0)
 
-    const validated = await host.call("data_validate_sql", {
-      sql: PASS_SQL,
-      expectations: {
-        timeRange: {
-          from: "2018-01-01",
-          to: "2018-07-01",
-          boundary: "start_inclusive_end_exclusive",
-          timezone: "Asia/Shanghai",
-        },
-        parameters: { start_time: "2018-01-01", regions: ["华东", "华北"] },
+    const expectations = {
+      timeRange: {
+        from: "2018-01-01",
+        to: "2018-07-01",
+        boundary: "start_inclusive_end_exclusive" as const,
+        timezone: "Asia/Shanghai",
       },
+      parameters: { start_time: "2018-01-01", regions: ["华东", "华北"] },
+    }
+    const ran = await host.call("data_run_sql", {
+      sql: PASS_SQL,
+      expectations,
     }, agentFor(ACP_ID)) as ToolCallResult
-    expect(validated.ok, JSON.stringify(validated)).toBe(true)
+    expect(ran.ok, JSON.stringify(ran)).toBe(true)
     expect(lastBodyFor("/semspec/sql/validate")).toMatchObject({
       dialect: "hive",
-      expectations: {
-        timeRange: {
-          from: "2018-01-01",
-          to: "2018-07-01",
-          boundary: "start_inclusive_end_exclusive",
-          timezone: "Asia/Shanghai",
-        },
-        parameters: { start_time: "2018-01-01", regions: ["华东", "华北"] },
-      },
+      expectations,
       options: { strict: true, returnPatches: true },
     })
     expect(lastBodyFor("/semspec/sql/validate")).not.toHaveProperty("metricAssetIds")
-    const ran = await host.call("data_run_sql", { sql: PASS_SQL }, agentFor(ACP_ID)) as ToolCallResult
-    expect(ran.ok).toBe(true)
+    expect(ran.data?.validationParams).toEqual({
+      publishVersion: 42,
+      dialect: "hive",
+      expectations,
+    })
   })
 
-  it("未校验或 SQL 修改后直接执行被拒绝；PASS_WITH_WARNINGS 可执行", async () => {
-    responder = () => ({ body: executionResponse() })
-    const unvalidated = await host.call("data_run_sql", { sql: PASS_SQL }, agentFor(ACP_ID)) as ToolCallResult
-    expect(unvalidated.ok).toBe(false)
-    expect(unvalidated.error?.code).toBe("E_SQL_VALIDATION_REQUIRED")
-    expect(calls.filter(call => call.url.includes("/development/execution/agent/sql"))).toHaveLength(0)
-
+  it("PASS_WITH_WARNINGS 可执行并返回非阻断 warning 提示", async () => {
     await resolveOnce()
     responder = url => {
       if (url.pathname.endsWith("/semspec/sql/validate")) {
@@ -1148,24 +1180,14 @@ describe("data_validate_sql / data_run_sql（/semspec/sql/validate + 执行）",
       if (url.pathname.endsWith("/development/execution/agent/sql")) return { body: executionResponse() }
       throw new Error(`unexpected path ${url.pathname}`)
     }
-    const validated = await host.call("data_validate_sql", {
-      sql: PASS_SQL,
-    }, agentFor(ACP_ID)) as ToolCallResult
-    expect(validated.data?.passed).toBe(true)
-    expect((validated.data?.issues as unknown[]).length).toBe(1)
-
-    const changed = await host.call("data_run_sql", {
-      sql: `${PASS_SQL} AND t.is_test = 0`,
-    }, agentFor(ACP_ID)) as ToolCallResult
-    expect(changed.ok).toBe(false)
-    expect(changed.error?.code).toBe("E_SQL_VALIDATION_REQUIRED")
-
     const ran = await host.call("data_run_sql", { sql: PASS_SQL }, agentFor(ACP_ID)) as ToolCallResult
-    expect(ran.ok).toBe(true)
+    expect(ran.ok, JSON.stringify(ran)).toBe(true)
     expect((ran.data?.validation as Record<string, unknown>).verdict).toBe("PASS_WITH_WARNINGS")
+    expect(((ran.data?.validation as Record<string, unknown>).issues as unknown[]).length).toBe(1)
+    expect(String(ran.data?.nextAction)).toContain("非阻断 warning")
   })
 
-  it("校验未通过返回 issues 与修复提示，并推进轮次；连续 3 轮后熔断", async () => {
+  it("校验门禁未通过返回 verdict / issues 与修复提示，不执行 SQL 并推进轮次；连续 3 轮后熔断", async () => {
     responder = url => {
       if (url.pathname.endsWith("/semspec/ask-data/search")) return { body: searchResponse() }
       if (url.pathname.endsWith("/semspec/sql/validate")) return { body: failedValidateResponse() }
@@ -1174,17 +1196,143 @@ describe("data_validate_sql / data_run_sql（/semspec/sql/validate + 执行）",
     for (let round = 1; round <= 3; round += 1) {
       const resolved = await host.call("data_resolve_metrics", resolveArgs(), agentFor(ACP_ID)) as ToolCallResult
       expect(resolved.ok).toBe(true)
-      const failed = await host.call("data_validate_sql", {
+      const failed = await host.call("data_run_sql", {
         sql: METRIC_SQL,
       }, agentFor(ACP_ID)) as ToolCallResult
       expect(failed.ok).toBe(false)
       expect(failed.error?.code).toBe(round === 3 ? "E_REPAIR_LIMIT" : "E_SQL_VALIDATION_FAILED")
       expect(failed.data?.round).toBe(round)
+      expect(failed.data?.stage).toBe("validate")
+      expect(failed.data?.passed).toBe(false)
+      expect(failed.data?.sql).toBe(METRIC_SQL)
+      expect(failed.data?.validationParams).toEqual({ publishVersion: 42, dialect: "hive", expectations: {} })
+      expect(failed.data?.validation).toMatchObject({ verdict: "REVISE" })
+      expect(((failed.data?.validation as Record<string, unknown>).issues as Array<Record<string, unknown>>)[0]?.code)
+        .toBe("CL_TRANSFORM_MISSING")
+      if (round < 3) {
+        expect(failed.data?.nextRound).toBe(round + 1)
+        expect(String(failed.data?.nextAction)).toContain("data_run_sql")
+      } else {
+        expect(failed.data?.repairExhausted).toBe(true)
+      }
     }
+    expect(calls.some(call => call.url.includes("/development/execution/agent/sql"))).toBe(false)
     const before = calls.length
     const blocked = await host.call("data_resolve_metrics", resolveArgs(), agentFor(ACP_ID)) as ToolCallResult
     expect(blocked.ok).toBe(false)
     expect(blocked.error?.code).toBe("E_REPAIR_LIMIT")
     expect(calls.slice(before)).toHaveLength(0)
+  })
+
+  it("校验门禁失败后修正 SQL 再次调用 data_run_sql：自动重校验并执行", async () => {
+    await resolveOnce()
+    let callsSoFar = 0
+    responder = url => {
+      if (url.pathname.endsWith("/semspec/sql/validate")) {
+        callsSoFar += 1
+        return { body: callsSoFar === 1 ? failedValidateResponse() : validateResponse() }
+      }
+      if (url.pathname.endsWith("/development/execution/agent/sql")) return { body: executionResponse() }
+      throw new Error(`unexpected path ${url.pathname}`)
+    }
+    const failed = await host.call("data_run_sql", { sql: METRIC_SQL }, agentFor(ACP_ID)) as ToolCallResult
+    expect(failed.ok).toBe(false)
+    expect(failed.error?.code).toBe("E_SQL_VALIDATION_FAILED")
+    expect(calls.some(call => call.url.includes("/development/execution/agent/sql"))).toBe(false)
+
+    const ran = await host.call("data_run_sql", { sql: PASS_SQL }, agentFor(ACP_ID)) as ToolCallResult
+    expect(ran.ok, JSON.stringify(ran)).toBe(true)
+    expect(ran.data).toMatchObject({
+      ok: true,
+      stage: "execute",
+      submittedSql: PASS_SQL,
+      executedSql: PASS_SQL,
+      validation: { verdict: "PASS" },
+    })
+    expect(lastBodyFor("/development/execution/agent/sql")).toEqual({
+      sql: PASS_SQL,
+      datasource: "dw_hive_prod",
+    })
+  })
+
+  it("校验门禁后端受控错误（409 PROCESS_SELECTION_REQUIRED）：透传 backendCode 与 details 并进入下一轮，不执行", async () => {
+    await resolveOnce()
+    responder = url => {
+      if (url.pathname.endsWith("/semspec/sql/validate")) {
+        return {
+          status: 409,
+          body: {
+            code: "PROCESS_SELECTION_REQUIRED",
+            message: "存在多个关联过程候选且未指定",
+            details: { targets: [{ metricId: METRIC_ID, candidateProcessIds: ["bp:trade_paid_order@v2", "bp:trade_order@v1"] }] },
+          },
+        }
+      }
+      throw new Error(`unexpected path ${url.pathname}`)
+    }
+    const result = await host.call("data_run_sql", { sql: PASS_SQL }, agentFor(ACP_ID)) as ToolCallResult
+    expect(result.ok).toBe(false)
+    expect(result.error?.code).toBe("E_SQL_VALIDATION_FAILED")
+    expect(result.data).toMatchObject({
+      backendCode: "PROCESS_SELECTION_REQUIRED",
+      round: 1,
+      nextRound: 2,
+      validationParams: { publishVersion: 42, dialect: "hive", expectations: {} },
+      details: { targets: [{ metricId: METRIC_ID, candidateProcessIds: ["bp:trade_paid_order@v2", "bp:trade_order@v1"] }] },
+    })
+    expect(calls.some(call => call.url.includes("/development/execution/agent/sql"))).toBe(false)
+  })
+
+  it("执行被后端 409 阻断或执行失败时保留校验参数与校验结果", async () => {
+    await resolveOnce()
+    responder = url => {
+      if (url.pathname.endsWith("/semspec/sql/validate")) return { body: validateResponse() }
+      if (url.pathname.endsWith("/development/execution/agent/sql")) {
+        return {
+          body: {
+            code: 200,
+            message: "blocked",
+            data: {
+              success: false,
+              executionId: "exec_block",
+              status: "BLOCKED",
+              errorCode: "E_SQL_SEMSPEC_BLOCKED",
+              issues: [{ issueId: "I-b", code: "MD_FORMULA_MISMATCH", severity: "error", message: "阻断" }],
+            },
+          },
+        }
+      }
+      throw new Error(`unexpected path ${url.pathname}`)
+    }
+    const blocked = await host.call("data_run_sql", { sql: PASS_SQL }, agentFor(ACP_ID)) as ToolCallResult
+    expect(blocked.ok).toBe(false)
+    expect(blocked.error?.code).toBe("E_SQL_SEMSPEC_BLOCKED")
+    expect(blocked.data).toMatchObject({
+      stage: "execute",
+      submittedSql: PASS_SQL,
+      executedSql: PASS_SQL,
+      sqlOptimized: false,
+      validationParams: { publishVersion: 42, dialect: "hive", expectations: {} },
+      validation: { verdict: "PASS" },
+    })
+    expect((blocked.data?.issues as Array<Record<string, unknown>>)[0]?.code).toBe("MD_FORMULA_MISMATCH")
+
+    responder = url => {
+      if (url.pathname.endsWith("/semspec/sql/validate")) return { body: validateResponse() }
+      if (url.pathname.endsWith("/development/execution/agent/sql")) {
+        return {
+          body: {
+            code: 200,
+            message: "ok",
+            data: { success: false, executionId: "exec_fail", status: "FAILED", errorMessage: "SQL 执行失败" },
+          },
+        }
+      }
+      throw new Error(`unexpected path ${url.pathname}`)
+    }
+    const failed = await host.call("data_run_sql", { sql: PASS_SQL }, agentFor(ACP_ID)) as ToolCallResult
+    expect(failed.ok).toBe(true)
+    expect(failed.data?.errorMessage).toBe("SQL 执行失败")
+    expect((failed.data?.execution as Record<string, unknown>).status).toBe("FAILED")
   })
 })

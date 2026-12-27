@@ -78,10 +78,13 @@ function lastCall(fragment: string): Call {
   return found.at(-1) as Call
 }
 
-/** 真实 SQL：先故意遗漏明细主键去重（校验应 REVISE），再按清洗规则 cln_order_item_dedup 补去重（PASS）。 */
-const BAD_SQL = `SELECT COUNT(t.order_item_id) AS item_qty
+/** 真实 SQL：先故意引用不存在的字段（校验门禁应拒绝：UNVERIFIABLE / SQL_UNKNOWN_OBJECT），再改为正确 SQL（PASS）。 */
+const BAD_SQL = `SELECT t.no_such_col AS x
 FROM olist_dwd.dwd_olist_order_item_sales_d t
-WHERE t.order_purchase_timestamp >= '2018-01-01' AND t.order_purchase_timestamp < '2018-07-01'`
+WHERE t.dt = '2018-10-01'
+  AND t.order_purchase_timestamp >= '2018-01-01 00:00:00'
+  AND t.order_purchase_timestamp < '2018-07-01 00:00:00'
+  AND t.is_valid_order = 1`
 const PASS_SQL = `WITH dedup AS (
   SELECT t.order_id AS order_id,
          t.order_item_id AS order_item_id,
@@ -247,7 +250,7 @@ describe.skipIf(!enabled || !token)("真实后端端到端：data-agent 问数 v
     }
   }, 40000)
 
-  it("校验失败→按修复提示修正 SQL 重新校验→PASS→真实执行 SQL", async () => {
+  it("校验门禁失败→按修复提示修正 SQL 重新调用 data_run_sql→门禁通过并真实执行（有 optimizedSql 时强制使用优化后 SQL）", async () => {
     const agent = agentFor("real-validate")
     const resolved = await host.call("data_resolve_metrics", {
       question: Q1_QUESTION,
@@ -257,7 +260,7 @@ describe.skipIf(!enabled || !token)("真实后端端到端：data-agent 问数 v
     }, agent) as ToolCallResult
     expect(resolved.ok, JSON.stringify(resolved)).toBe(true)
 
-    const failed = await host.call("data_validate_sql", {
+    const failed = await host.call("data_run_sql", {
       sql: BAD_SQL,
     }, agent) as ToolCallResult
     expect(failed.ok).toBe(false)
@@ -265,13 +268,16 @@ describe.skipIf(!enabled || !token)("真实后端端到端：data-agent 问数 v
     expect(failed.data).toMatchObject({
       stage: "validate",
       passed: false,
-      verdict: "REVISE",
       round: 1,
       nextRound: 2,
+      sql: BAD_SQL,
+      validationParams: { publishVersion: PUBLISH_VERSION, dialect: "hive", expectations: {} },
+      validation: { verdict: "UNVERIFIABLE" },
     })
-    const issues = failed.data?.issues as Array<Record<string, unknown>>
-    expect(issues.some(issue => issue.code === "CL_DEDUPE_MISSING")).toBe(true)
-    expect(JSON.stringify(issues)).toContain("cln_order_item_dedup")
+    const validation = failed.data?.validation as Record<string, unknown>
+    const issues = validation.issues as Array<Record<string, unknown>>
+    expect(issues.some(issue => issue.code === "SQL_UNKNOWN_OBJECT")).toBe(true)
+    expect(calls.some(call => call.url.includes("/development/execution/agent/sql"))).toBe(false)
     // 真实 /sql/validate 以 Result 信封返回；请求体固定 publishVersion/方言/context/strict，不再传资产 ID
     const validateBody = lastCall("/semspec/sql/validate").body as Record<string, unknown>
     expect(validateBody).toMatchObject({
@@ -282,20 +288,7 @@ describe.skipIf(!enabled || !token)("真实后端端到端：data-agent 问数 v
     })
     expect(validateBody).not.toHaveProperty("metricAssetIds")
 
-    // 校验失败后保留本轮表上下文快照：直接按 issues/patch 修正 SQL 后重新校验（进入第 2 轮）。
-    const validated = await host.call("data_validate_sql", {
-      sql: PASS_SQL,
-    }, agent) as ToolCallResult
-    expect(validated.ok, JSON.stringify(validated)).toBe(true)
-    expect(validated.data).toMatchObject({
-      ok: true,
-      stage: "validate",
-      passed: true,
-      verdict: "PASS",
-      publishVersion: PUBLISH_VERSION,
-      round: 2,
-    })
-
+    // 校验门禁失败后保留本轮表上下文快照：按 issues/patch 修正 SQL 后重新调用 data_run_sql（进入第 2 轮，自动重校验并执行）。
     const ran = await host.call("data_run_sql", { sql: PASS_SQL }, agent) as ToolCallResult
     expect(ran.ok, JSON.stringify(ran)).toBe(true)
     expect(ran.data).toMatchObject({
@@ -304,13 +297,27 @@ describe.skipIf(!enabled || !token)("真实后端端到端：data-agent 问数 v
       datasource: "kyuubi_datasource",
       engineType: "hive",
       publishVersion: PUBLISH_VERSION,
+      submittedSql: PASS_SQL,
+      validationParams: { publishVersion: PUBLISH_VERSION, dialect: "hive", expectations: {} },
+      validation: { verdict: "PASS", publishVersion: PUBLISH_VERSION },
     })
+    const ranValidation = ran.data?.validation as Record<string, unknown>
+    const optimizedSql = typeof ranValidation.optimizedSql === "string" && ranValidation.optimizedSql.trim()
+      ? ranValidation.optimizedSql.trim()
+      : undefined
+    const expectedExecutedSql = optimizedSql && optimizedSql !== PASS_SQL ? optimizedSql : PASS_SQL
+    expect(ran.data?.executedSql).toBe(expectedExecutedSql)
+    expect(ran.data?.sqlOptimized).toBe(Boolean(optimizedSql && optimizedSql !== PASS_SQL))
+    if (optimizedSql && optimizedSql !== PASS_SQL) {
+      expect(ran.data?.optimizedSql).toBe(optimizedSql)
+      expect(String(ran.data?.nextAction)).toContain("强制使用优化后的 SQL")
+    }
     const execution = ran.data?.execution as Record<string, unknown>
     expect(execution.success).toBe(true)
     expect(execution.columns).toEqual(["item_qty"])
     expect(Array.isArray(execution.rows)).toBe(true)
     expect(lastCall("/development/execution/agent/sql").body).toEqual({
-      sql: PASS_SQL,
+      sql: expectedExecutedSql,
       datasource: "kyuubi_datasource",
     })
   }, 60000)

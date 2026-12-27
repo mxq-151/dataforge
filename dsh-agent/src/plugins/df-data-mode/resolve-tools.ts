@@ -312,7 +312,7 @@ function buildInstruction(input: {
       )
     }
     parts.push(
-      "校验说明：data_validate_sql 只需提交 SQL 与可选 expectations（时间范围、运行期变量绑定参数等），不要传指标/清洗规则/业务过程等资产 ID；服务端按 SQL 表达式自动推断命中的标准指标并自动关联清洗规则与业务过程，未命中标准指标时自动按自定义查询收集适用的清洗规则校验。",
+      "执行说明：data_run_sql 内置校验门禁（先调用 /semspec/sql/validate，verdict 为 PASS / PASS_WITH_WARNINGS 才执行），只需提交 sql 与可选 expectations（时间范围、运行期变量绑定参数等），不要传指标/清洗规则/业务过程等资产 ID；服务端按 SQL 表达式自动推断命中的标准指标并自动关联清洗规则与业务过程，未命中标准指标时自动按自定义查询收集适用的清洗规则校验；工具会返回 validationParams（校验参数）与 validation（校验结果）；若返回 optimizedSql 且与提交 SQL 不同，必须强制使用优化后的 SQL（executedSql / optimizedSql），不得再使用提交校验的原始 SQL。",
     )
     parts.push(
       "选层仍按 ADS → DWS → DIM → DWD → ODS 优先级；判断依据为 layer、table（库.表）前缀、metrics[].materialized_tables / preferred_plan.table / fallback_table；高层无法满足时必须完成降层证明并优先使用能覆盖口径与维度/时间/过滤的层。",
@@ -337,7 +337,7 @@ export function createResolveTools(config?: Record<string, unknown>) {
         "top_k_tables 取值 1–10（建议 5，缺省 5）；同一轮最多调用 3 次，每次成功检索会覆盖本轮旧 Top 表与表上下文快照并清空旧校验结论；若结果不符合需求，可调整 keywords/time/question 后重试。",
         "复合/多步问题必须拆成多个子问题分别调用本工具（每次只带该子问题的 keywords/question/time），不要把全部业务词合并成一次检索（合并检索往往只能命中低层明细表）；单轮最多 3 次，按子问题数量规划（2 个子问题用 2 次，保留 1 次调整重试）；每次返回的 top_tables 与 top_table_artifact 均保留，新的检索会重置当前轮表上下文快照。",
         "选用 top-1 表直接使用 top_table_artifact，禁止再调用 data_get_table_context；选用第 2 张及以后的表、或需要 etl_sql 上游表 / materialized_tables / fallback_table 的上下文时，调用 data_get_table_context（单轮最多额外 2 次、累计最多 3 张表，含 top-1）。",
-        "后续 data_validate_sql：只需传 sql 与可选 expectations；服务端按 SQL 表达式自动推断标准指标并自动收集适用清洗规则，无需传指标/清洗规则等资产 ID。",
+        "后续 data_run_sql（内置校验门禁）：只需传 sql 与可选 expectations；服务端按 SQL 表达式自动推断标准指标并自动收集适用清洗规则，无需传指标/清洗规则等资产 ID；若返回 optimizedSql 且与提交 SQL 不同，必须强制使用优化后的 SQL。",
       ].join("\n"),
       parameters: objSchema(
         {

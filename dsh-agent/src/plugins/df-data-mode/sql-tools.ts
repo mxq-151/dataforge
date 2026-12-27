@@ -1,6 +1,7 @@
 /**
- * 问数流程第 4 步（data_validate_sql）/ 第 5 步（data_run_sql）：
- * POST /semspec/sql/validate 校验 SQL，校验通过后才允许执行。
+ * 问数流程第 4 步（data_run_sql：校验门禁 + 执行）：
+ * 调用 POST /semspec/sql/validate 做校验门禁，verdict 为 PASS / PASS_WITH_WARNINGS 才执行；
+ * 未通过时返回 verdict / issues（含 suggestion/patch），不执行 SQL。
  *
  * 工作流约束：
  * - 必须先通过第 1 步 data_resolve_metrics 取得本轮 top_tables / top_table_artifact（必要时用 data_get_table_context
@@ -8,9 +9,11 @@
  * - 校验请求只提交 publishVersion、sql、dialect（来自会话数据源 engineType）、context、可选 expectations 与 options；
  *   指标/清洗规则/业务过程由服务端按 SQL 表达式自动推断与收集，不再传 metricAssetIds/cleaningAssetIds/processAssetId/targets；
  * - expectations.timeRange 传时间范围；expectations.parameters 传 SQL 运行期变量绑定值（键为变量名，值为标量或标量数组）；
- * - 校验未通过时先按 issues 与 suggestion/patch 修正 SQL 后重新校验（保留本轮表上下文快照）；
+ * - 校验通过后若返回 optimizedSql 且与提交校验的 SQL 不同：强制按优化后的 SQL 执行，返回 executedSql / optimizedSql /
+ *   sqlOptimized，并要求后续（回答 SQL 段、再次执行）一律使用优化后的 SQL；
+ * - 校验未通过时按 issues 与 suggestion/patch 修正 SQL 后重新调用 data_run_sql（门禁自动重校验，保留本轮表上下文快照）；
  *   若需更换资产/口径/表语义规约，回到第 1 步调整 keywords 重新检索后再重新生成 SQL；整个流程最多 3 轮；
- * - data_run_sql 只允许执行当前轮已通过校验的同一 SQL。
+ * - 返回体同时带 validationParams（提交的校验参数）与 validation（校验结果），供模型与界面展示。
  */
 import crypto from "node:crypto"
 import type {
@@ -146,6 +149,7 @@ function summarizeChecks(checks: unknown): Array<Record<string, unknown>> | unde
 
 function validationPayload(response: SqlValidateResponseVO): Record<string, unknown> {
   const issues = presentValidationIssues(response.issues)
+  const optimizedSql = optionalString(response.optimizedSql)
   return {
     verdict: response.verdict,
     publishVersion: response.publishVersion,
@@ -163,7 +167,20 @@ function validationPayload(response: SqlValidateResponseVO): Record<string, unkn
     ...(Array.isArray(response.storage_bindings) && response.storage_bindings.length > 0
       ? { storage_bindings: response.storage_bindings }
       : {}),
+    ...(optimizedSql ? { optimizedSql } : {}),
     issues,
+  }
+}
+
+function validationParamsOf(input: {
+  publishVersion: number
+  dialect?: string
+  expectations?: SqlValidateRequestVO["expectations"]
+}): Record<string, unknown> {
+  return {
+    publishVersion: input.publishVersion,
+    ...(input.dialect ? { dialect: input.dialect } : {}),
+    expectations: input.expectations ?? {},
   }
 }
 
@@ -181,7 +198,7 @@ function validationLimitPayload(state: DataRunState, stage: string): {
       round: state.round,
       maxRounds: MAX_WORKFLOW_ROUNDS,
       repairExhausted: true,
-      nextAction: `已完成 ${MAX_WORKFLOW_ROUNDS} 轮仍未通过 SQL 校验，必须停止自动重试，把 issues、候选与口径歧义交还用户确认后再试。`,
+      nextAction: `已完成 ${MAX_WORKFLOW_ROUNDS} 轮仍未通过 SQL 校验门禁，必须停止自动重试，把 issues、候选与口径歧义交还用户确认后再试。`,
     },
     error: {
       code: ErrCodes.E_REPAIR_LIMIT,
@@ -195,6 +212,8 @@ function failedValidationPayload(input: {
   message?: string
   details?: unknown
   response?: SqlValidateResponseVO
+  validationParams: Record<string, unknown>
+  submittedSql: string
   round: number
   exhausted: boolean
   nextRound: number
@@ -203,7 +222,7 @@ function failedValidationPayload(input: {
   data: Record<string, unknown>
   error: { code: string; message: string }
 } {
-  const { response, round, exhausted, nextRound } = input
+  const { response, round, exhausted, nextRound, validationParams, submittedSql } = input
   const code = exhausted ? ErrCodes.E_REPAIR_LIMIT : ErrCodes.E_SQL_VALIDATION_FAILED
   const reasonText = response
     ? `verdict=${response.verdict}`
@@ -215,7 +234,9 @@ function failedValidationPayload(input: {
       stage: "validate",
       passed: false,
       code,
-      ...(response ? validationPayload(response) : {}),
+      sql: submittedSql,
+      validationParams,
+      ...(response ? { validation: validationPayload(response) } : {}),
       ...(input.errorCode ? { backendCode: input.errorCode } : {}),
       ...(input.message ? { message: input.message } : {}),
       ...(input.details !== undefined ? { details: input.details } : {}),
@@ -226,61 +247,64 @@ function failedValidationPayload(input: {
       ...(exhausted
         ? {
             repairExhausted: true,
-            nextAction: `已连续完成 ${MAX_WORKFLOW_ROUNDS} 轮仍未通过 SQL 校验，必须停止自动重试，把 issues 与候选口径交还用户确认。`,
+            nextAction: `已连续完成 ${MAX_WORKFLOW_ROUNDS} 轮仍未通过 SQL 校验门禁，必须停止自动重试，把 issues 与候选口径交还用户确认。`,
           }
         : {
             nextAction:
-              "校验未通过：先按 issues 与 suggestion/patch 修正 SQL 后重新调用 data_validate_sql（本轮表上下文快照仍有效）；若需更换资产、表语义规约或口径，请从第 1 步重新调用 data_resolve_metrics 并读取表上下文（必要时用 data_get_table_context 补充）后重新生成 SQL 校验；属于必须由用户判断是否改口径的歧义，请展示选项并请用户决定。整个流程最多 3 轮。",
+              "校验门禁未通过：先按 issues 与 suggestion/patch 修正 SQL 后重新调用 data_run_sql（门禁会自动重新校验；本轮表上下文快照仍有效）；若需更换资产、表语义规约或口径，请从第 1 步重新调用 data_resolve_metrics 并读取表上下文（必要时用 data_get_table_context 补充）后重新生成 SQL；属于必须由用户判断是否改口径的歧义，请展示选项并请用户决定。整个流程最多 3 轮。",
           }),
     },
     error: {
       code,
       message: exhausted
-        ? `已用完 ${MAX_WORKFLOW_ROUNDS} 轮仍未通过 SQL 校验，请停止自动重试并交还用户`
-        : `SQL 校验未通过（第 ${round}/${MAX_WORKFLOW_ROUNDS} 轮）：${reasonText}`,
+        ? `已用完 ${MAX_WORKFLOW_ROUNDS} 轮仍未通过 SQL 校验门禁，请停止自动重试并交还用户`
+        : `SQL 校验门禁未通过（第 ${round}/${MAX_WORKFLOW_ROUNDS} 轮）：${reasonText}`,
     },
   }
+}
+
+const EXPECTATIONS_SCHEMA = {
+  type: "object",
+  description: "可选：期望口径（timeRange 时间范围；parameters 运行期变量绑定值），会作为校验参数一并展示",
+  properties: {
+    timeRange: {
+      type: "object",
+      properties: {
+        from: { type: "string", description: "ISO 日期/时间，含起点" },
+        to: { type: "string", description: "ISO 日期/时间，默认不含终点" },
+        boundary: {
+          type: "string",
+          enum: ["start_inclusive_end_exclusive", "start_inclusive_end_inclusive"],
+        },
+        timezone: { type: "string", description: "IANA 时区" },
+      },
+    },
+    parameters: {
+      type: "object",
+      description: "可选：SQL 运行期变量绑定值，键为变量名（如 start_time），值为标量或标量数组",
+      additionalProperties: true,
+    },
+  },
 }
 
 export function createSqlTools(config?: Record<string, unknown>) {
   return [
     defineTool<Record<string, unknown>>({
-      name: "data_validate_sql",
+      name: "data_run_sql",
       description: [
-        "第 4 步（SQL 校验）：调用 /semspec/sql/validate 校验基于已返回表上下文生成的只读 SQL；校验通过（PASS/PASS_WITH_WARNINGS）后才可调用 data_run_sql 执行。",
+        "第 4 步（执行 SQL，内置校验门禁）：调用 /semspec/sql/validate 做校验门禁，verdict 为 PASS 或 PASS_WITH_WARNINGS 才执行；未通过时不执行并返回 verdict 与 issues（含 suggestion/patch）。",
         "必须先调用 data_resolve_metrics（第 1 步）获取本轮 top_tables / top_table_artifact（必要时用 data_get_table_context 按需补充表上下文）与 publishVersion；SQL 只能使用已返回的表上下文（TableArtifact：fields / constraints / metrics / etl_sql / quality_sql）与 candidate_resources 返回过的表、字段、指标、清洗规则与约束。",
         "查询 SQL 优化要求：必须带分区字段过滤（constraints.partition_field）；只查必要列、禁止 SELECT *；过滤条件尽早下推（先过滤后聚合/关联）；避免重复扫描同一大表与无关联条件的笛卡尔积；能用 metrics[].preferred_plan / metrics[].materialized_tables 的高层物化表时优先使用；CTE 尽量扁平，尽量不要多层嵌套 CTE，CTE 输出列必须显式别名。",
         "校验不再手动指定指标/清洗规则/业务过程等资产 ID：服务端按 SQL 表达式自动推断命中的标准指标（命中时自动关联该指标契约的清洗规则与业务过程校验）；未命中标准指标时自动按自定义查询收集适用的清洗规则与字段约束校验。",
-        "可选 expectations：timeRange（时间范围，可传 time 槽位对应范围）；parameters（SQL 使用运行期变量时按键名绑定值，值为标量或标量数组）。",
+        "可选 expectations：timeRange（时间范围，可传 time 槽位对应范围）；parameters（SQL 使用运行期变量时按键名绑定值，值为标量或标量数组）。工具会把实际提交的校验参数（validationParams）与校验结果（validation）一并返回并展示。",
         "SQL 建议使用具体字面量；若使用运行期变量（如 ${start_time}），变量只能出现在值位并通过 expectations.parameters 绑定同名值，位于表名/列名/片段等位置或未绑定时可能返回 CLARIFY/UNVERIFIABLE。",
-        "返回 verdict 与 issues（含 suggestion/patch）：PASS 或 PASS_WITH_WARNINGS 才可继续执行；REVISE/CLARIFY/UNVERIFIABLE 或受控错误表示不通过，先按 issues 与 suggestion/patch 修正 SQL 后重新调用 data_validate_sql（本轮表上下文快照仍有效）；若需更换资产/表语义规约/口径则回到第 1 步调整 keywords 重新检索（必要时用 data_get_table_context 补充表上下文），或请用户判断是否改口径；整个流程最多 3 轮；达到上限返回 E_REPAIR_LIMIT。命中 StorageBinding 时还会返回 storage_binding / storage_bindings（bindingId/source/physicalTable/physicalField/formula/evidenceRefs）。",
+        "优化后 SQL 强制使用：校验通过且返回 optimizedSql 并与提交的 SQL 不同时，工具按优化后的 SQL 执行，返回 executedSql / optimizedSql / sqlOptimized=true；后续必须强制使用优化后的 SQL（回答的 SQL 段、再次执行均以优化后的 SQL 为准），不得再使用提交校验的原始 SQL。",
+        "校验未通过（REVISE/CLARIFY/UNVERIFIABLE 或受控错误）：按 issues 与 suggestion/patch 修正 SQL 后重新调用 data_run_sql（门禁自动重校验）；若需更换资产/表语义规约/口径则回到第 1 步调整 keywords 重新检索，或请用户判断是否改口径；整个流程最多 3 轮；达到上限返回 E_REPAIR_LIMIT。命中 StorageBinding 时 validation 中会返回 storage_binding / storage_bindings（bindingId/source/physicalTable/physicalField/formula/evidenceRefs）。",
       ].join("\n"),
       parameters: objSchema(
         {
           sql: str,
-          expectations: {
-            type: "object",
-            description: "可选：期望口径（timeRange 时间范围；parameters 运行期变量绑定值）",
-            properties: {
-              timeRange: {
-                type: "object",
-                properties: {
-                  from: { type: "string", description: "ISO 日期/时间，含起点" },
-                  to: { type: "string", description: "ISO 日期/时间，默认不含终点" },
-                  boundary: {
-                    type: "string",
-                    enum: ["start_inclusive_end_exclusive", "start_inclusive_end_inclusive"],
-                  },
-                  timezone: { type: "string", description: "IANA 时区" },
-                },
-              },
-              parameters: {
-                type: "object",
-                description: "可选：SQL 运行期变量绑定值，键为变量名（如 start_time），值为标量或标量数组",
-                additionalProperties: true,
-              },
-            },
-          },
+          expectations: EXPECTATIONS_SCHEMA,
         },
         ["sql"],
       ),
@@ -292,8 +316,9 @@ export function createSqlTools(config?: Record<string, unknown>) {
         if (!sql) {
           throw new ToolFailure(ErrCodes.E_ARGS, "E_ARGS: sql 不能为空")
         }
+        const expectations = normalizeExpectations(args.expectations)
         if (state.exhausted) {
-          return validationLimitPayload(state, "validate")
+          return validationLimitPayload(state, "execute")
         }
         const resolution = state.resolution
         if (!resolution) {
@@ -302,9 +327,9 @@ export function createSqlTools(config?: Record<string, unknown>) {
             "E_RESOLVE_REQUIRED: 当前轮尚未调用 data_resolve_metrics 获取表语义规约与发布版；请先执行第 1 步",
           )
         }
-        const expectations = normalizeExpectations(args.expectations)
         const publishVersion = resolution.publishVersion
         const dialect = resolveValidateDialect(selection.engineType)
+        const validationParams = validationParamsOf({ publishVersion, dialect, expectations })
         const request: SqlValidateRequestVO = {
           publishVersion,
           sql,
@@ -332,6 +357,8 @@ export function createSqlTools(config?: Record<string, unknown>) {
               errorCode: details.code,
               message: failure.message,
               details: details.backendDetails ?? backendRaw?.details,
+              validationParams,
+              submittedSql: sql,
               round: currentRound,
               exhausted: advanced.exhausted,
               nextRound: advanced.nextRound,
@@ -340,70 +367,39 @@ export function createSqlTools(config?: Record<string, unknown>) {
           throw error
         }
         if (!response || typeof response.verdict !== "string") {
-          throw new ToolFailure(ErrCodes.E_SQL_GUARD_UNAVAILABLE, "E_SQL_GUARD_UNAVAILABLE: /sql/validate 未返回有效 verdict，拒绝继续执行")
+          throw new ToolFailure(ErrCodes.E_SQL_GUARD_UNAVAILABLE, "E_SQL_GUARD_UNAVAILABLE: /sql/validate 未返回有效 verdict，拒绝执行")
         }
         const passed = response.verdict === "PASS" || response.verdict === "PASS_WITH_WARNINGS"
         const responseVersion = typeof response.publishVersion === "number" ? response.publishVersion : publishVersion
-        if (passed) {
-          const sqlHash = sha256(sql)
-          state.validation = {
-            sql,
-            sqlHash,
-            publishVersion: responseVersion,
-            passed: true,
+        if (!passed) {
+          const currentRound = state.round
+          const advanced = advanceRoundAfterValidationFailure(state)
+          return failedValidationPayload({
             response,
-          }
-          return ok({
-            ok: true,
-            stage: "validate",
-            passed: true,
-            code: "SQL_VALIDATED",
-            ...validationPayload(response),
-            round: state.round,
-            maxRounds: MAX_WORKFLOW_ROUNDS,
-            nextAction:
-              response.verdict === "PASS_WITH_WARNINGS"
-                ? "校验通过（含非阻断 warning）：可调用 data_run_sql(sql) 执行当前 SQL；回答中需说明 warning。"
-                : "校验通过：可调用 data_run_sql(sql) 执行当前 SQL。",
+            validationParams,
+            submittedSql: sql,
+            round: currentRound,
+            exhausted: advanced.exhausted,
+            nextRound: advanced.nextRound,
           })
         }
-        const currentRound = state.round
-        const advanced = advanceRoundAfterValidationFailure(state)
-        return failedValidationPayload({
+
+        // 优化后 SQL 强制使用：校验通过且后端返回 optimizedSql 并与提交 SQL 不同时，按优化后的 SQL 执行。
+        const optimizedSqlRaw = optionalString(response.optimizedSql)
+        const optimizedSql = optimizedSqlRaw && optimizedSqlRaw !== sql ? optimizedSqlRaw : undefined
+        const executedSql = optimizedSql ?? sql
+        state.validation = {
+          sql: executedSql,
+          submittedSql: sql,
+          sqlHash: sha256(executedSql),
+          publishVersion: responseVersion,
+          passed: true,
           response,
-          round: currentRound,
-          exhausted: advanced.exhausted,
-          nextRound: advanced.nextRound,
-        })
-      },
-    }),
-    defineTool<Record<string, unknown>>({
-      name: "data_run_sql",
-      description: [
-        "第 5 步（执行 SQL）：仅允许执行当前轮 data_validate_sql 已校验通过（PASS/PASS_WITH_WARNINGS）的同一 SQL；SQL 变化必须先重新校验。",
-        "只读 SQL；数据源取会话上下文，执行引擎由后端按数据源解析。执行结果返回 columns/rows/executionId/status 等，模型只能依据真实结果作答。",
-      ].join("\n"),
-      parameters: objSchema({ sql: str }, ["sql"]),
-      concurrencySafe: true,
-      execute: async (args, exec) => {
-        const { state, gateway } = dataToolContext(config, exec.agent)
-        const selection = requireSessionDatasource(exec.agent)
-        const sql = typeof args.sql === "string" ? args.sql.trim() : ""
-        if (!sql) {
-          throw new ToolFailure(ErrCodes.E_ARGS, "E_ARGS: sql 不能为空")
         }
-        if (state.exhausted) {
-          return validationLimitPayload(state, "execute")
-        }
-        const validation = state.validation
-        if (!validation || !validation.passed || validation.sql !== sql || validation.sqlHash !== sha256(sql)) {
-          throw new ToolFailure(
-            ErrCodes.E_SQL_VALIDATION_REQUIRED,
-            "E_SQL_VALIDATION_REQUIRED: 执行前必须对当前 SQL 调用 data_validate_sql 并通过校验（PASS/PASS_WITH_WARNINGS）；SQL 修改后必须重新校验",
-          )
-        }
+        const validation = validationPayload(response)
+
         const execution = await gateway.client.executeAgentSql({
-          sql,
+          sql: executedSql,
           datasource: selection.name,
         })
         const executionData = execution.data ?? {}
@@ -418,7 +414,13 @@ export function createSqlTools(config?: Record<string, unknown>) {
               code: ErrCodes.E_SQL_SEMSPEC_BLOCKED,
               datasource: selection.name,
               engineType: selection.engineType,
-              publishVersion: validation.publishVersion,
+              publishVersion: responseVersion,
+              submittedSql: sql,
+              executedSql,
+              sqlOptimized: Boolean(optimizedSql),
+              ...(optimizedSql ? { optimizedSql } : {}),
+              validationParams,
+              validation,
               issues,
               ...(executionData.executionId ? { executionId: executionData.executionId } : {}),
               message: execution.message ?? "执行被后端拒绝",
@@ -435,21 +437,24 @@ export function createSqlTools(config?: Record<string, unknown>) {
           stage: "execute",
           datasource: selection.name,
           engineType: selection.engineType,
-          publishVersion: validation.publishVersion,
-          validation: {
-            performed: true,
-            ok: true,
-            verdict: validation.response.verdict,
-            ...(validation.response.analysisId ? { analysisId: validation.response.analysisId } : {}),
-            source: "data_validate_sql",
-            issueCount: Array.isArray(validation.response.issues) ? validation.response.issues.length : 0,
-          },
+          publishVersion: responseVersion,
+          submittedSql: sql,
+          executedSql,
+          sqlOptimized: Boolean(optimizedSql),
+          ...(optimizedSql ? { optimizedSql } : {}),
+          validationParams,
+          validation,
           execution: executionData,
           ...(success
             ? {}
             : {
                 errorMessage: executionData.errorMessage ?? execution.message ?? "执行失败",
               }),
+          nextAction: optimizedSql
+            ? "校验门禁通过且返回了优化后的 SQL（与提交的 SQL 不同）：本次已按优化后的 SQL 执行；后续必须强制使用优化后的 SQL（回答的 SQL 段、再次执行或继续修改都以 executedSql / optimizedSql 为准），不得再使用提交校验的原始 SQL。"
+            : response.verdict === "PASS_WITH_WARNINGS"
+              ? "校验门禁通过（含非阻断 warning）并已执行；回答中需说明 warning。"
+              : "校验门禁通过并已执行。",
         })
       },
     }),

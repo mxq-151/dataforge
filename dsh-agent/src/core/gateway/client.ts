@@ -351,6 +351,8 @@ export interface SqlValidateResponseVO {
   issues?: SqlValidateIssueVO[]
   storage_binding?: SqlStorageBindingEvidenceVO
   storage_bindings?: SqlStorageBindingEvidenceVO[]
+  /** 校验通过（PASS / PASS_WITH_WARNINGS）且 SQL 优化产生变化时返回优化后的 SQL。 */
+  optimizedSql?: string
 }
 
 interface AgentSqlExecutionRequestVO {

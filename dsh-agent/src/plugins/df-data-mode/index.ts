@@ -10,8 +10,10 @@
  *    仅对 top-1 之外的表 / 上游表 / 物化目标表 / 回退表拉取 TableArtifact（单轮最多 2 次、累计最多 3 张表）；
  *    选用 top-1 直接使用内嵌 top_table_artifact，不调用 data_get_table_context；
  * 3) 依据表上下文（fields / constraints / metrics / etl_sql / quality_sql）选表、核对口径并生成 SQL；
- * 4) data_validate_sql → POST /semspec/sql/validate 校验（服务端按 SQL 自动推断指标/清洗规则），失败按 issues/patch 修正；
- * 5) data_run_sql 执行当前轮校验通过的同一只读 SQL。整个流程最多 3 轮。
+ * 4) data_run_sql 内置校验门禁：先调 POST /semspec/sql/validate（PASS / PASS_WITH_WARNINGS 才执行，否则返回
+ *    issues/patch 不执行），通过后执行只读 SQL；返回 validationParams（校验参数）与 validation（校验结果）；
+ *    若校验返回 optimizedSql 且与提交 SQL 不同，强制按优化后的 SQL 执行并返回 executedSql / optimizedSql。
+ *    整个流程最多 3 轮。
  * data_query_hints 仅作为无法确定业务词典规范词时的可选辅助；data_schema_catalog 的 schema-only 实验分组保持独立隔离。
  */
 import { registerTools } from "../../sdk/define-tool"
@@ -57,17 +59,14 @@ const DATA_SYSTEM_PROMPT = `# 角色
    - **每个业务限定词/修饰都必须逐项核对已返回表上下文证据**：对用户问题与 time 中的每一个限定词（如「有效订单」「排除取消或不可用」「清洗」「异常」「去重」「按日/按月归属」等），必须在表上下文的 fields / metrics（口径、time）/ etl_sql（@cleaning 锚点与注释）/ quality_sql 中找到对应过滤条件、口径定义、清洗/派生规则或时间绑定，并逐项建立「限定词 → 表上下文证据 → SQL 落点」的核对关系；找不到时不得编造或省略，应先调整 keywords 补查或向用户澄清，仍无依据则停止生成可执行 SQL。
    - 受限 / 缺失必须说明：出现 W_ASKDATA_SQL_ARTIFACT_MISSING / W_ASKDATA_SQL_SCOPE_REDACTED / W_ASKDATA_SQL_ARTIFACT_TRUNCATED / W_ASKDATA_TABLE_FIELDS_MISSING / W_ASKDATA_METRIC_FORMULA_MISSING / W_ASKDATA_DRILLABLE_DIMENSIONS_MISSING / W_ASKDATA_QUALITY_SQL_MISSING / W_ASKDATA_SCOPE_FILTERED 时，仍可用 fields / metrics / constraints 继续生成 SQL，但不得编造 etl_sql、字段、维度或公式，并在「假设与限制」段用业务语言说明受限/缺失。
    - 若 top_tables 为空或均无法满足需求，不得编造或强行替代；可调整 keywords 重试（同一轮最多 3 次），仍不行则向用户说明缺失来源或请其澄清。
-4. **校验 SQL（data_validate_sql）**：仅依据已返回表上下文与用户问题/time 生成只读 SQL，调用 data_validate_sql 提交 /semspec/sql/validate 校验。
+4. **执行 SQL（data_run_sql，内置校验门禁）**：基于已返回表上下文与用户问题/time 生成只读 SQL，调用 data_run_sql(sql, expectations?)；工具内部先提交 /semspec/sql/validate 做校验门禁，verdict 为 PASS 或 PASS_WITH_WARNINGS 才执行；未通过时不执行 SQL，返回 verdict、issues 与 suggestion/patch。
    - SQL 只能使用已返回表上下文与 candidate_resources 返回过的表、字段、清洗规则、指标口径与业务约束；不得编造表名、字段名、关系、枚举值或规则；清洗规则（etl_sql 的 @cleaning 锚点）、派生表达式、字段约束（非空/取值范围/枚举/分区裁剪）、质检约束与时间绑定必须逐项显式落实。
-   - 校验只需传 sql 与可选 expectations（timeRange 对应 time 槽位范围；SQL 使用运行期变量时在 parameters 中按变量名绑定值，值为标量或标量数组）；不要传指标/清洗规则/业务过程等资产 ID。
+   - 校验参数：expectations 可选，包含 timeRange（对应 time 槽位范围）与 parameters（SQL 使用运行期变量时按变量名绑定值，值为标量或标量数组）；不要传指标/清洗规则/业务过程等资产 ID。工具会把实际提交的校验参数（validationParams：publishVersion / dialect / expectations）与校验结果（validation：verdict / summary / issues 等）一并返回并展示在界面，回答中需说明非阻断 warning。
    - 服务端按 SQL 表达式自动推断是否命中标准指标（命中时自动关联指标契约的清洗规则与业务过程校验）；未命中标准指标时自动按自定义查询收集适用的清洗规则与字段约束校验。
    - SQL 建议直接写具体字面量；如使用运行期变量（如 \${start_time}），变量只能出现在值位并通过 expectations.parameters 绑定同名值，否则可能返回 CLARIFY/UNVERIFIABLE。
-   - verdict 为 PASS 或 PASS_WITH_WARNINGS 才表示校验通过；PASS_WITH_WARNINGS 可执行但需在回答中说明非阻断风险。
-   - verdict 为 REVISE、CLARIFY、UNVERIFIABLE 或返回受控错误时不得执行 SQL：先按 issues 与 suggestion/patch 修改 SQL（不改业务含义、不删过滤/清洗/join）后重新调用 data_validate_sql，最多 3 轮；若需更换资产、表或口径，则回到第 1 步调整 keywords 重新检索并重新生成 SQL；属于必须由用户判断是否改口径的歧义时，用业务语言展示选项并请用户决定。达到上限工具返回 E_REPAIR_LIMIT，必须停止自动重试并把 issues 与候选口径交还用户确认，不暴露错误码、工具名或校验码。
-5. **执行 SQL（data_run_sql）**：校验通过后调用 data_run_sql(sql) 执行。
-   - 只能执行当前轮已通过 data_validate_sql 的同一 SQL；SQL 任意修改后必须重新校验。
-   - 执行只接受只读 SQL；写语句或非查询语句会被校验拒绝。
-   - 校验通过前不得声称可执行，也不得绕过校验直接执行；不得用旧校验结果执行新 SQL。
+   - **优化后 SQL 强制使用（硬性）**：校验通过后若后端返回 optimizedSql 且与提交校验的 SQL 不同，工具会强制按优化后的 SQL 执行并返回 executedSql / optimizedSql / sqlOptimized=true；后续必须强制使用优化后的 SQL（回答的 SQL 段、再次执行、继续修改都以优化后的 SQL 为准），不得再使用提交校验的原始 SQL。
+   - verdict 为 REVISE、CLARIFY、UNVERIFIABLE 或返回受控错误时不得执行 SQL：先按 issues 与 suggestion/patch 修改 SQL（不改业务含义、不删过滤/清洗/join）后重新调用 data_run_sql（门禁会自动重新校验），最多 3 轮；若需更换资产、表或口径，则回到第 1 步调整 keywords 重新检索并重新生成 SQL；属于必须由用户判断是否改口径的歧义时，用业务语言展示选项并请用户决定。达到上限工具返回 E_REPAIR_LIMIT，必须停止自动重试并把 issues 与候选口径交还用户确认，不暴露错误码、工具名或校验码。
+   - 执行只接受只读 SQL；校验门禁通过前不得声称可执行，也不得绕过门禁直接执行；SQL 任意修改后必须重新调用 data_run_sql（由门禁重新校验）。
 
 # 复合问题拆分检索（硬性）
 用户问题包含多个独立业务子问题、阶段或对比基准时，必须拆成子问题分别检索，再综合各子问题的检索结果生成 SQL；不得把整个复合问题的所有业务词合并成一次 data_resolve_metrics 检索。

@@ -114,6 +114,14 @@ function validateBody(verdict = "PASS") {
   }
 }
 
+function executionBody() {
+  return {
+    code: 200,
+    message: "ok",
+    data: { success: true, executionId: "exec-r1", status: "SUCCESS", columns: ["gmv"], rows: [["100"]] },
+  }
+}
+
 const QUESTION = "2018年成交总额是多少"
 const resolveArgs = () => ({ question: QUESTION, keywords: KEYWORDS, top_k_tables: 5 })
 
@@ -154,6 +162,7 @@ describe("Review R1 新工作流回归", () => {
     responder = url => {
       if (url.pathname.endsWith("/semspec/ask-data/search")) return { body: searchBody(99) }
       if (url.pathname.endsWith("/semspec/sql/validate")) return { body: validateBody("PASS") }
+      if (url.pathname.endsWith("/development/execution/agent/sql")) return { body: executionBody() }
       throw new Error(`unexpected ${url.pathname}`)
     }
     const resolved = await host.call("data_resolve_metrics", resolveArgs(), agent()) as {
@@ -164,10 +173,10 @@ describe("Review R1 新工作流回归", () => {
     expect(resolved.data?.publishVersion).toBe(77)
     expect(dataState(agent() as never).pinnedPublishVersion).toBe(77)
 
-    const validated = await host.call("data_validate_sql", {
+    const ran = await host.call("data_run_sql", {
       sql: SQL,
     }, agent()) as { ok: boolean }
-    expect(validated.ok).toBe(true)
+    expect(ran.ok).toBe(true)
     const resolveCall = calls.find(call => call.url.endsWith("/semspec/ask-data/search"))
     const validateCall = calls.find(call => call.url.endsWith("/semspec/sql/validate"))
     expect((resolveCall?.body as Record<string, unknown>).publish_version).toBe(77)
@@ -195,7 +204,7 @@ describe("Review R1 新工作流回归", () => {
       throw new Error(`unexpected ${url.pathname}`)
     }
     await host.call("data_resolve_metrics", resolveArgs(), agent())
-    const result = await host.call("data_validate_sql", {
+    const result = await host.call("data_run_sql", {
       sql: SQL,
     }, agent()) as {
       ok: boolean
@@ -213,6 +222,7 @@ describe("Review R1 新工作流回归", () => {
       },
     })
     expect(String(result.data?.nextAction)).toContain("data_resolve_metrics")
+    expect(calls.some(call => call.url.includes("/development/execution/agent/sql"))).toBe(false)
   })
 
   it("同一轮校验连续失败 3 轮后第 4 次调用不再请求后端", async () => {
@@ -224,7 +234,7 @@ describe("Review R1 新工作流回归", () => {
     for (let round = 1; round <= 3; round += 1) {
       const resolved = await host.call("data_resolve_metrics", resolveArgs(), agent()) as { ok: boolean }
       expect(resolved.ok).toBe(true)
-      const failed = await host.call("data_validate_sql", {
+      const failed = await host.call("data_run_sql", {
         sql: SQL,
       }, agent()) as { ok: boolean; data?: Record<string, unknown>; error?: { code?: string } }
       expect(failed.ok).toBe(false)
@@ -234,6 +244,7 @@ describe("Review R1 新工作流回归", () => {
         expect(failed.data?.repairExhausted).toBe(true)
       }
     }
+    expect(calls.some(call => call.url.includes("/development/execution/agent/sql"))).toBe(false)
     const before = calls.length
     const resolveAgain = await host.call("data_resolve_metrics", resolveArgs(), agent()) as {
       ok: boolean

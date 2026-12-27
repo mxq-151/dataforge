@@ -50,7 +50,10 @@ export interface TableContextSnapshot {
 }
 
 export interface ValidationSnapshot {
+  /** 实际执行的有效 SQL（校验返回 optimizedSql 且与提交 SQL 不同时为优化后的 SQL）。 */
   sql: string
+  /** 提交校验的原始 SQL（优化后与 sql 可能不同）。 */
+  submittedSql?: string
   sqlHash: string
   publishVersion: number
   passed: boolean
