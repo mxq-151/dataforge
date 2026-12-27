@@ -9,7 +9,9 @@
  * - 扫描 `<workspace>/docs/<域>/<域>_数仓设计.md`，对应 `<workspace>/.vds/design-docs/<domain>.json`。
  * - 无 JSON → 跳过（可能已迁移）；有 JSON → 校验旧 schema 与 documentHash（与 md sha256 比对），
  *   不一致即视为 stale JSON 并标记失败（不写不删）。
- * - 用新版 projectDesignDocModel 重投影为 merged-v2（补齐 2.1 物理表映射、2.8 两表、粒度词典），
+ * - 用新版 projectDesignDocModel 重投影为 merged-v2（补齐 2.1 物理表映射、2.8 两表、粒度词典；
+ *   design.cleaningMappings/qualityMappings 为空但规则条目字段带 targetTable/target/ruleType 等物理元数据时，
+ *   自动从规则条目合成 2.8 映射行，避免迁移后 2.8 无内容）；
  *   再用 parseDesignDocModel 做 round-trip 校验：layout=merged-v2、无 error 级 issue、
  *   且 project(parse(nextDoc), nextDoc) === nextDoc；失败保留旧 JSON 与原文。
  * - 成功后：原子写 md（临时文件 + rename），并删除 `.vds/design-docs/<domain>.json` 与
@@ -68,7 +70,7 @@ function text(value) {
 }
 
 /** 旧 JSON 模型（可能含墓碑与映射侧业务字段）→ 可被新投影器安全渲染的模型。 */
-function normalizeLegacyModel(rawModel) {
+function normalizeLegacyModel(rawModel, helpers = {}) {
   const model = { ...rawModel };
   for (const collection of ['indicators', 'cleaningRules', 'qualityRules', 'acceptanceItems', 'deliveryObjects']) {
     const items = Array.isArray(model[collection]) ? model[collection] : [];
@@ -86,31 +88,111 @@ function normalizeLegacyModel(rawModel) {
   if (design) {
     const cleaningRules = new Map(model.cleaningRules.map(item => [text(item.code), item]));
     const qualityRules = new Map(model.qualityRules.map(item => [text(item.code), item]));
+    const { normalizeDesignTableName, normalizeColumnNames, normalizeQualityRuleType } = helpers;
+    const normalizeTable = (value) => {
+      const raw = text(value);
+      if (!raw) return '';
+      if (typeof normalizeDesignTableName === 'function') return normalizeDesignTableName(raw);
+      return raw.replace(/^[`"']+|[`"']+$/g, '').split('.').pop().trim().toLowerCase();
+    };
+    const normalizeFields = (value) => {
+      const raw = text(value);
+      if (!raw) return '';
+      if (typeof normalizeColumnNames === 'function') return normalizeColumnNames(raw).join('、');
+      return raw;
+    };
+    const tableMappings = Array.isArray(design.tableMappings) ? design.tableMappings : [];
+    const mappingByTable = new Map(
+      tableMappings
+        .filter(mapping => text(mapping.table))
+        .map(mapping => [text(mapping.table).toLowerCase(), mapping]),
+    );
+
     // 旧模型可能把 2.3/2.4 业务字段只写在 mapping 上：迁移到规则条目（权威字段）后再投影，避免丢失。
-    if (Array.isArray(design.cleaningMappings)) {
-      design.cleaningMappings = design.cleaningMappings.map((mapping) => {
-        const ruleCode = text(mapping.ruleCode) || text(mapping.code);
-        const rule = cleaningRules.get(ruleCode);
-        if (rule?.fields) {
-          for (const key of ['meaning', 'exception', 'owner']) {
-            if (!text(rule.fields[key]) && text(mapping[key])) rule.fields[key] = text(mapping[key]);
+    const cleaningMappings = Array.isArray(design.cleaningMappings)
+      ? design.cleaningMappings.map((mapping) => {
+          const ruleCode = text(mapping.ruleCode) || text(mapping.code);
+          const rule = cleaningRules.get(ruleCode);
+          if (rule?.fields) {
+            for (const key of ['meaning', 'exception', 'owner']) {
+              if (!text(rule.fields[key]) && text(mapping[key])) rule.fields[key] = text(mapping[key]);
+            }
           }
-        }
-        return { ...mapping, ruleCode };
+          return { ...mapping, ruleCode };
+        })
+      : [];
+    // 兼容旧模型把清洗物理落点（targetTable 等）写在 cleaningRules[].fields、design.cleaningMappings 为空的形态：
+    // 从规则条目字段合成 2.8.1 映射行，避免迁移后 2.8 物理实现映射丢失。
+    const cleaningMappingKeys = new Set(cleaningMappings.map(mapping => text(mapping.ruleCode).toLowerCase()).filter(Boolean));
+    for (const rule of model.cleaningRules) {
+      const ruleCode = text(rule.code);
+      if (!ruleCode || cleaningMappingKeys.has(ruleCode.toLowerCase())) continue;
+      const targetTable = normalizeTable(rule.fields?.targetTable);
+      if (!targetTable) continue;
+      const tableMapping = mappingByTable.get(targetTable.toLowerCase());
+      const sources = Array.isArray(tableMapping?.sources) ? tableMapping.sources.map(text).filter(Boolean) : [];
+      cleaningMappings.push({
+        ruleCode,
+        ...(sources.length ? { sourceTable: sources.join('、') } : {}),
+        targetTable,
       });
+      cleaningMappingKeys.add(ruleCode.toLowerCase());
     }
-    if (Array.isArray(design.qualityMappings)) {
-      design.qualityMappings = design.qualityMappings.map((mapping) => {
-        const ruleCode = text(mapping.ruleCode) || text(mapping.code);
-        const rule = qualityRules.get(ruleCode);
-        if (rule?.fields) {
-          for (const key of ['metricRef', 'severity', 'handling', 'trigger', 'acceptance', 'meaning', 'owner']) {
-            if (!text(rule.fields[key]) && text(mapping[key])) rule.fields[key] = text(mapping[key]);
+    design.cleaningMappings = cleaningMappings;
+
+    const qualityMappings = Array.isArray(design.qualityMappings)
+      ? design.qualityMappings.map((mapping) => {
+          const ruleCode = text(mapping.ruleCode) || text(mapping.code);
+          const rule = qualityRules.get(ruleCode);
+          if (rule?.fields) {
+            for (const key of ['metricRef', 'severity', 'handling', 'trigger', 'acceptance', 'meaning', 'owner']) {
+              if (!text(rule.fields[key]) && text(mapping[key])) rule.fields[key] = text(mapping[key]);
+            }
           }
+          return { ...mapping, ruleCode };
+        })
+      : [];
+    // 同上：从 qualityRules[].fields（targetTable/target/targetField/targetFields/ruleType/type）合成 2.8.2 映射行。
+    const qualityMappingKeys = new Set(qualityMappings.map(mapping => text(mapping.ruleCode).toLowerCase()).filter(Boolean));
+    for (const rule of model.qualityRules) {
+      const ruleCode = text(rule.code);
+      if (!ruleCode || qualityMappingKeys.has(ruleCode.toLowerCase())) continue;
+      const fields = rule.fields ?? {};
+      const rawTargetTable = text(fields.targetTable) || (() => {
+        const target = text(fields.target);
+        if (!target) return '';
+        const first = target.split(/[,\uFF0C\u3001;\uFF1B\s]+/).find(Boolean) ?? '';
+        return first.includes('.') ? first.slice(0, first.lastIndexOf('.')) : '';
+      })();
+      const targetTable = normalizeTable(rawTargetTable);
+      const rawType = text(fields.ruleType) || text(fields.type);
+      const ruleType = rawType
+        ? (typeof normalizeQualityRuleType === 'function' ? (normalizeQualityRuleType(rawType) || rawType) : rawType)
+        : '';
+      let rawField = text(fields.targetField) || text(fields.targetFields);
+      if (!rawField) {
+        // fields.target 可能是 table.column[,column]（字段级规则）或仅表名（行数/对账/指标一致性等表级规则）：
+        // 仅表名不产生目标字段，避免把表名误写进 2.8.2 目标字段列。
+        const legacyTarget = text(fields.target);
+        if (legacyTarget) {
+          const lower = legacyTarget.toLowerCase();
+          const tableOnly = !legacyTarget.includes('.')
+            && (lower === targetTable.toLowerCase() || lower === text(fields.targetTable).toLowerCase());
+          rawField = tableOnly ? '' : legacyTarget;
         }
-        return { ...mapping, ruleCode };
+      }
+      const targetField = normalizeFields(rawField);
+      if (!targetTable && !ruleType && !targetField) continue;
+      qualityMappings.push({
+        ruleCode,
+        ...(ruleType ? { ruleType } : {}),
+        ...(targetTable ? { targetTable } : {}),
+        ...(targetField ? { targetField } : {}),
       });
+      qualityMappingKeys.add(ruleCode.toLowerCase());
     }
+    design.qualityMappings = qualityMappings;
+
     model.design = design;
   }
   return model;
@@ -285,7 +367,11 @@ async function main() {
       continue;
     }
 
-    const oldModel = normalizeLegacyModel(rawModel);
+    const oldModel = normalizeLegacyModel(rawModel, {
+      normalizeDesignTableName: contracts.normalizeDesignTableName,
+      normalizeColumnNames: contracts.normalizeColumnNames,
+      normalizeQualityRuleType: contracts.normalizeQualityRuleType,
+    });
     let nextDocument;
     try {
       nextDocument = projectDesignDocModel(oldModel, document);
