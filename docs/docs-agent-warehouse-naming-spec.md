@@ -2,7 +2,7 @@
 
 > 版本：V1.0｜日期：2026-12-24｜适用对象：DataForge `docs-agent`（`dataforge-docs` preset）
 > 依据：附件《数据仓库表与字段命名规范 V1.0》，结合项目既有确定性门禁与工程口径收敛。
-> 定位：本文是 docs-agent 产出「数仓设计文档 + 设计文档模型」以及 code-agent 生成 DDL / SQL 时的库 / 表 / 字段命名唯一口径，与 `preflight.ts`、`tableConvention.ts` 的解析规则保持一致；违反其中硬约束会被 `validate` / `finalize` 阻断。
+> 定位：本文是 docs-agent 产出「数仓设计文档（Markdown 单一事实源，模型按需解析、不落 JSON）」以及 code-agent 生成 DDL / SQL 时的库 / 表 / 字段命名唯一口径，与 `preflight.ts`、`tableConvention.ts` 的解析规则保持一致；违反其中硬约束会被 `validate` / `finalize` 阻断。
 > 加载方式：库表字段硬约束**不常驻** `DOCS_SYSTEM_PROMPT`（避免提示词膨胀）；code-agent 生成任何 DDL 前必须调用 `compile_listBusinessDomains`，该工具在返回业务域清单的同时返回 `namingRules`（即 `dsh-agent/src/shared/naming-rules.ts` 的 `DDL_NAMING_RULES` 压缩段）。docs-agent 的系统提示词只保留「命名与版本契约」a~d 的基础表名 / 版本 / 粒度规则。
 
 ---
@@ -59,7 +59,7 @@
 
 1. 库名必须是**真实数据库名**，不能拿分层码当库名（禁止 `dws.dws_olist_xxx_d`、`dwd.dwd_olist_xxx_d`、`ods.olist_xxx` 这类写法）。
 2. 当前工程常见真实库：`olist_ods`、`olist_dim`、`olist_dwd`、`olist_dws`、`olist_ads`；写「库.表」时须与工作区实际库名完全一致。
-3. `tableMappings[].database` 必填，且与 `sources`、`cleaningMappings.sourceTable`、字段 canonical ID（`table:{engine}/{db}/{table}/{column}`）中的 `db` 段保持一致。
+3. `tableMappings[].database` 必填，且与 `sources`、2.8.1 `cleaningMappings.sourceTable`、字段 canonical ID（`table:{engine}/{db}/{table}/{column}`）中的 `db` 段保持一致。
 4. 库名不承载负责人、项目组、集群、引擎等物理信息。
 
 ### 2.2 推荐表命名结构
@@ -592,7 +592,7 @@ customer / user / buyer（同一客户实体只能选 customer；buyer 仅表角
 
 | 规范对象 | docs-agent 落点 | 校验 / 门禁 |
 |---|---|---|
-| 库名 | `tableMappings[].database`、`sources`、`cleaningMappings.sourceTable`、2.2 `sourceTable`/`targetTable`、2.5 `引用表` | 必须是真实库名（如 `olist_dws`），禁止层编码；`database` 非法会被预检拦截 |
+| 库名 | `tableMappings[].database`、`sources`、2.8.1 `cleaningMappings.sourceTable`、2.2 `sourceTable`/`targetTable`、2.5 `引用表` | 必须是真实库名（如 `olist_dws`），禁止层编码；`database` 非法会被预检拦截 |
 | 表名 | `tableMappings[].table`（裸表名）、DDL 产物 `ddl/<engine>/<库名>/<表名>.sql`（库名目录=真实数据库名，如 `ddl/hive/olist_dwd/dwd_olist_order_fact_d.sql`；一表一文件、文件名=表名、文件头带 `-- @entity`/`-- @layer`；旧式 `<table>.ddl.sql` 仅兼容读取） | `table-name-invalid` / `table-name-layer-mismatch` / `table-name-shape` / `table-name-missing-cycle` / `table-name-missing-dimension-or-metric` |
 | SQL 任务路径 | `sql/<engine>/<库名>/<target_table>.sql`（`<target_table>`=目标表名，如 `sql/hive/olist_dwd/dwd_olist_order_fact_d.sql`；质检 SQL 落 `sql/<engine>/<业务>_quality/<ruleCode>.sql`（如 `sql/spark/olist_quality/q01_order_pk_unique.sql`）；不再接受旧式 `sql/<engine>/<layer>/...` 与 `sql/<engine>/quality/...`） | 路径库目录必须等于 `@entity` 数据库 / `tableMappings.database`（错库报 `SQL_PATH_MISMATCH`）；库分层、文件名层前缀、`@entity` 表名层前缀、`@layer` 锚点与 `tableMappings.layer` 必须一致（错层报 `SQL_LAYER_MISMATCH` / `E_LAYER_MISMATCH`） |
 | 表分层与类型 | `tableMappings[].layer`、DDL `TBLPROPERTIES` | `ddl-table-type-missing/invalid/mismatch`、`ddl-primary-key-missing`、`ddl-business-domain-missing/unregistered`、`ddl-foreign-key-*` |
@@ -601,6 +601,7 @@ customer / user / buyer（同一客户实体只能选 customer；buyer 仅表角
 | 共享值域编码 | 2.5 `valueDomains[].name` | 小写规范化唯一、`valuedomain:{name}`；值域来源必填（内嵌枚举/引用表）；内嵌枚举 ≤50；非首层字段必须引用表；引用表 DDL 表/列存在性校验 |
 | 字段层级 | 2.6 `fieldHierarchies` 子/父字段 | 端点写「库.表.列」，子字段单父、可跨表、无自环/成环、不得重复声明不同父字段 |
 | 字段别名 | 2.7 `fieldAliases` 字段端点 | 字段写「库.表.列」，别名同表归一唯一、不得与同表字段 name/别名冲突 |
+| 物理表映射 / 物理实现映射 | 2.1 物理表映射承载 `tableMappings` 全字段；2.8.1 清洗物理映射（规则编码 \| 源表 \| 目标表）与 2.8.2 质检物理映射（规则编码 \| 规则类型 \| 目标表 \| 目标字段）承载清洗/质检物理落点 | 两表均以 `ruleCode` 为唯一键、一条规则只允许一行（`duplicate-cleaning-mapping` / `duplicate-quality-mapping` / `unknown-cleaning-rule` / `unknown-quality-rule`）；`targetLayer` 不落文档（由 `targetTable` 反查 2.1 物理表映射得到）；目标表/目标字段写裸名（带库/表前缀告警 `noncanonical-table-ref` / `noncanonical-column-ref`） |
 
 提交前执行一次名称走查：
 
@@ -673,9 +674,28 @@ dw_batch_id
 
 ---
 
-## 九、数仓设计文档 2.2–2.7 内容规范（v3 唯一权威口径）
+## 九、数仓设计文档 2.1–2.8 内容规范（v3 唯一权威口径）
 
-> 与方案文档《数仓设计文档内容规范统一方案》及 `contracts/src/design-doc-model/design-spec.ts` 保持同源；2.2–2.7 每节只允许一张表，可选单元格未声明留空，禁止写「—」「-」「无」。
+> 与方案文档《数仓设计文档内容规范统一方案》及 `contracts/src/design-doc-model/design-spec.ts` 保持同源；2.1 与 2.8 为说明性章节（后端不解析），2.2–2.7 每节只允许一张表，可选单元格未声明留空，禁止写「—」「-」「无」。2.1 与 2.8 同样为投影托管章节，模型由 Markdown 当次解析得到（不再读写本地 JSON 模型文件）。
+
+### 9.0 2.1 分层、粒度词典与物理表映射（说明性章节）
+
+- 分层表保留「层编码 | 层名称 | 职责定义 | 选层判据 | 本层表数 | 本层物理表」，解析只取 `层编码` 与 `职责定义`；其余列与表后的「通用设计与覆盖原则」为派生展示，不进入模型。
+- 粒度词典为可选块（`#### 粒度词典` + json 代码围栏，内容为 `{ "entities": [...], "rollups": [...] }` 的 JSON），仅在 `grainVocabulary` 非空时输出；块存在但 JSON 非法报 `E_DESIGN_DOC_GRAIN_VOCAB_INVALID`。
+- 2.1 物理表映射表（`#### 物理表映射`）承载 `tableMappings` 全字段：
+
+  | 列 | 对应模型字段 | 说明 |
+  |---|---|---|
+  | 映射编码 | `code` | 必填、唯一，与 `operation=design` 入参一致 |
+  | 交付对象 | `deliveryCode` | 可选；ads 表必填 |
+  | 分层 | `layer` | 必填，须已在 2.1 分层表声明（ods 除外） |
+  | 物理表（库.表） | `database` + `table` | 必填，规范「库.表」，解析时拆分 |
+  | 粒度 | `grain` | 可选 |
+  | 引擎 | `engine` | 可选；同时作为 2.5/2.6/2.7 字段引用 canonical 化的引擎来源（缺省 `hive`） |
+  | 物化指标 | `materializes` | 「、」分隔的指标编码列表 |
+  | 来源 | `sources` | 「、」分隔的上游表「库.表」列表，可选 |
+
+- 行顺序：按层顺序 `ods→dwd→dws→ads→dim→dqc→tmp`、同层按表名字典序；无映射时输出 `（暂无物理表映射）`。物理表映射由 `docs_designDoc` 的 `operation=design` 维护，不再落 JSON 模型。
 
 ### 9.1 2.2 指标定义（固定 16 列；可选扩展为 18 列）
 
@@ -702,6 +722,7 @@ dw_batch_id
 - 规则编码 `^[a-z][a-z0-9_]*$`，与 ETL SQL `-- @cleaning:` 编码一致且双向闭环。
 - 业务含义必填（自然语言说明业务目的/作用对象/预期结果，覆盖清洗、转换、过滤）；备注必填。
 - 不再写动作/清洗版本/执行顺序/目标表/目标字段层级/参数列；实现元数据由 ETL SQL 锚点承接：`-- @cleaning: <ruleCode> action=<action> version=<vN> target=<outputAlias|row> [params=<JSON>]`（`version` 匹配 `^v\d+(\.\d+)?$`；`filter-rows`/`dedupe` 的 `target` 必须为 `row`；执行顺序由锚点所在语句顺序决定）。
+- **2.3 是清洗规则业务字段的唯一权威**（`meaning / exception / owner / remark`）；物理落点在 2.8.1 清洗物理映射（`ruleCode` 唯一、`targetLayer` 不提交，由 `targetTable` 反查 2.1 物理表映射得到）。
 
 ### 9.3 2.4 质检规则（固定 10 列）
 
@@ -714,6 +735,7 @@ dw_batch_id
 - 验收标准必填，格式 `(abnormal_cnt|abnormal_rate|pass_rate) (<=|>=|=|<|>) <数值>[%]`，如 `abnormal_cnt <= 0`、`pass_rate >= 99.9%`。
 - `metricRef` 条件必填：`METRIC_CONSISTENCY` 必填；`UPSTREAM_DOWNSTREAM_RECON` 可选；其他规则类型留空；值为 2.2 指标编码且必须存在于 2.2。
 - 质检 SQL 落 `sql/{engine}/quality/<ruleCode>.sql`，锚点 `-- @quality: <ruleCode> type=<ruleType> target=<库.表> [fields=<col,...>] [metricRef=<metricCode>]`（只允许 `type/target/fields/metricRef` 四键；`target` 必须出现在 FROM/JOIN；`METRIC_CONSISTENCY` 必填 `metricRef` 且与 2.4 一致；SELECT 恰好输出一列，别名只能是 `abnormal_cnt/abnormal_rate/pass_rate` 且与验收标准指标一致）。
+- **2.4 是质检规则业务字段的唯一权威**（`meaning / severity / handling / trigger / acceptance / metricRef / owner / remark`）；规则类型 `ruleType` 只在 2.8.2 承载（不写 2.4，也不能经 upsert 条目字段提交，只能经 `operation=design` 的 `qualityMappings[].ruleType` 提交，否则报 `E_DESIGN_DOC_FIELD_NOT_ALLOWED`）。
 
 ### 9.4 2.5 值域定义（固定 8 列）
 
@@ -733,7 +755,18 @@ dw_batch_id
 - 2.6 固定 3 列：`子字段 | 父字段 | 备注`；子/父字段均写「库.表.列」，子字段单父、可跨表、不得自环或成环，同一子字段重复声明不同父字段报错。
 - 2.7 固定 3 列：`字段 | 字段别名 | 备注`；字段写「库.表.列」，别名用「、」分隔，单条 2–64 码点、≤20 条、同表归一唯一、不得与同表字段 name 或其他字段别名冲突。
 
-### 9.6 ETL / 质检 SQL 锚点协议
+### 9.6 2.8 物理实现映射（说明性章节，投影托管）
+
+> 设计期权威：清洗/质检的物理落点在设计文档 2.8 声明；实现期元数据（`action / params / version`、规则参数等）由 SQL 锚点（`-- @cleaning` / `-- @quality`）承接并做交叉校验。
+
+- 2.8.1 清洗物理映射（`#### 2.8.1 清洗物理映射`）：固定 3 列 `规则编码 | 源表 | 目标表`。
+  - `ruleCode` 必填且必须存在于 2.3；源表为「库.表」列表（「、」分隔，可留空）；目标表为不带库前缀的裸表名。
+- 2.8.2 质检物理映射（`#### 2.8.2 质检物理映射`）：固定 4 列 `规则编码 | 规则类型 | 目标表 | 目标字段`。
+  - `ruleCode` 必填且必须存在于 2.4；规则类型取封闭词表（`NOT_NULL` / `PRIMARY_KEY_UNIQUE` / `VALUE_RANGE` / `ROW_COUNT_FLUCTUATION` / `ROW_COUNT_MOM` / `UPSTREAM_DOWNSTREAM_RECON` / `METRIC_CONSISTENCY` / `VALUE_DOMAIN_CONFORM` / `UNIQUE_KEY` / `FOREIGN_KEY` / `REGEX_FORMAT`）；目标表为裸表名；目标字段为裸列名（单字段规则如 `NOT_NULL` / `VALUE_RANGE` 必填）。
+- **`ruleCode` 是映射唯一键**：一条规则只允许一行映射（重复报 `duplicate-cleaning-mapping` / `duplicate-quality-mapping`）；映射不再有独立编码（`mapping.code` 已删除）。**`targetLayer` 不落文档**：解析时由 `targetTable` 反查 2.1 物理表映射得到（查不到为空串）。
+- 一张映射表为空时输出占位符 `（暂无清洗物理映射）` / `（暂无质检物理映射）`。
+
+### 9.7 ETL / 质检 SQL 锚点协议
 
 文件头（首条 SQL 语句之前）：
 

@@ -1,9 +1,8 @@
 /**
- * 版本化需求事实模型。
+ * 版本化需求事实模型（内存视图，不落盘）。
  *
  * `fields` 使用需求字段字典的规范 key（code 除外），值统一为可投影到
- * Markdown 的字符串；复杂 params/extra 保留结构化 JSON。code 是稳定主键，
- * assetId/proposedId 是身份绑定，不得随表格行序变化。
+ * Markdown 的字符串；code 是稳定主键，不得随表格行序变化。
  */
 export const DESIGN_DOC_SCHEMA_VERSION = 'design-doc/v1';
 
@@ -14,20 +13,11 @@ export type DesignDocCollection =
   | 'acceptanceItems'
   | 'deliveryObjects';
 
-export type DesignDocChangeStatus = 'added' | 'changed' | 'removed' | 'unchanged';
-
 export interface DesignDocItem {
   code: string;
   name?: string;
-  assetId?: string;
-  proposedId?: string;
-  docRef?: string;
   /** 规范字段 key → 字符串值；params 等 JSON 单元格也保存在这里。 */
   fields: Record<string, string>;
-  extra?: Record<string, unknown>;
-  changeStatus?: DesignDocChangeStatus;
-  /** 由 Node store 根据 code/name/fields/extra 计算。 */
-  contentHash?: string;
 }
 
 export interface DesignDocOpenQuestion {
@@ -72,48 +62,49 @@ export interface WarehouseDesignTableMapping {
   sources?: string[];
 }
 
-/** 清洗规则 → 物理目标元数据（设计侧）；ruleCode 对应 cleaningRules.code。 */
+/**
+ * 清洗规则 → 物理目标元数据（设计侧，2.8.1）；ruleCode 对应 cleaningRules.code。
+ *
+ * 文档持久字段仅 ruleCode / sourceTable? / targetTable?；其余字段为解析阶段从
+ * 2.1 物理表映射与 2.3 清洗规则派生的内存字段（不落文档、不参与 round-trip）。
+ */
 export interface WarehouseDesignCleaningMapping {
-  code: string;
   ruleCode: string;
-  /** 源物理表（库.表 或表名）。 */
+  /** 源物理表（库.表 列表，可留空）。 */
   sourceTable?: string;
-  /** 目标物理表名（不带层前缀）。 */
+  /** 目标物理表名（裸表名，不带库前缀）。 */
   targetTable?: string;
-  /** 目标物理层，须在 design.layers 中声明。 */
+  /** 派生：目标表在 2.1 tableMappings 中对应的层。 */
   targetLayer?: string;
-  engine?: string;
-  targetFields?: string;
-  targetLevel?: string;
-  params?: string;
-  exception?: string;
+  /** 派生：2.3 清洗规则业务含义。 */
   meaning?: string;
+  /** 派生：2.3 清洗规则异常处理说明。 */
+  exception?: string;
+  /** 派生：2.3 清洗规则负责人。 */
   owner?: string;
-  priority?: string;
-  executionOrder?: string;
-  version?: string;
 }
 
-/** 质检规则 → 物理检测目标元数据（设计侧）；ruleCode 对应 qualityRules.code。 */
+/**
+ * 质检规则 → 物理检测目标元数据（设计侧，2.8.2）；ruleCode 对应 qualityRules.code。
+ *
+ * 文档持久字段仅 ruleCode / ruleType? / targetTable? / targetField?；其余字段为解析阶段
+ * 从 2.4 质检规则派生的内存字段（不落文档、不参与 round-trip）。
+ */
 export interface WarehouseDesignQualityMapping {
-  code: string;
   ruleCode: string;
-  /** 检测目标物理表，如 dwd_order_detail。 */
   targetTable?: string;
-  /** 检测字段。 */
   targetField?: string;
   ruleType?: string;
-  params?: string;
-  threshold?: string;
-  /** 2.4 验收标准（如 abnormal_cnt <= 0）。 */
+  /** 派生：2.4 验收标准（如 abnormal_cnt <= 0）。 */
   acceptance?: string;
-  /** 2.4 metricRef：METRIC_CONSISTENCY 必填，UPSTREAM_DOWNSTREAM_RECON 可选。 */
+  /** 派生：2.4 metricRef：METRIC_CONSISTENCY 必填，UPSTREAM_DOWNSTREAM_RECON 可选。 */
   metricRef?: string;
   meaning?: string;
   owner?: string;
   severity?: string;
   handling?: string;
   trigger?: string;
+  threshold?: string;
 }
 
 /** 项目级粒度词典：只声明自动推导不出来的语义（行类型上卷、实体列）。 */
@@ -122,14 +113,11 @@ export interface WarehouseDesignGrainVocabulary {
   rollups?: Array<{ from: string; to: string; keyColumns: string[] }>;
 }
 
-/** 共享值域（ValueDomain）枚举值条目；结构对齐语义规约 v1.29 payload.values[]。 */
+/** 共享值域（ValueDomain）枚举值条目；仅支持 `code=label（序号:n）` 三项。 */
 export interface WarehouseDesignValueDomainValue {
   code: string;
   label?: string;
-  description?: string;
-  aliases?: string[];
   ordinal?: number;
-  parentCode?: string;
 }
 
 /**
@@ -259,17 +247,14 @@ export interface WarehouseDesign {
 
 export interface DesignDocModel {
   schemaVersion: typeof DESIGN_DOC_SCHEMA_VERSION;
-  /** 投影后的完整 Markdown sha256（不带 sha256: 前缀）。 */
-  documentHash: string;
   indicators: DesignDocItem[];
   cleaningRules: DesignDocItem[];
   qualityRules: DesignDocItem[];
   acceptanceItems: DesignDocItem[];
   deliveryObjects: DesignDocItem[];
   openQuestions: DesignDocOpenQuestion[];
-  /** 数仓设计段；旧模型读取时自动从 deliveryObjects 物理字段迁移。 */
+  /** 数仓设计段（含 2.1 分层/物理表映射、2.8 物理实现映射等）。 */
   design?: WarehouseDesign;
-  extra?: Record<string, unknown>;
 }
 
 export type DesignDocIssueCode =
@@ -277,13 +262,7 @@ export type DesignDocIssueCode =
   | 'E_DESIGN_DOC_VERSION'
   | 'E_DESIGN_DOC_CODE'
   | 'E_DESIGN_DOC_DUPLICATE'
-  | 'E_DESIGN_DOC_ID_IMMUTABLE'
-  | 'E_DESIGN_DOC_DOC_HASH'
-  | 'E_DESIGN_DOC_PROJECTION_MISMATCH'
-  | 'E_VERSION_MISSING'
-  | 'E_VERSION_FORMAT'
-  | 'E_VERSION_NOT_BUMPED'
-  | 'E_PREDECESSOR_MISSING'
+  | 'caliber-silent-change'
   | 'E_GRAIN_INVALID'
   | 'E_GRAIN_UNSUPPORTED_INDICATOR'
   | 'E_GRAIN_UNSUPPORTED_DELIVERY'
@@ -297,17 +276,16 @@ export interface DesignDocIssue {
   itemRef?: string;
   field?: string;
   message: string;
+  /** 不阻断的告警（如相对上一快照的静默变更提示）；缺省视为错误。 */
+  severity?: 'error' | 'warning';
 }
 
 export interface DesignDocVerification {
   ok: boolean;
   issues: DesignDocIssue[];
-  actualDocumentHash?: string;
-  expectedDocumentHash?: string;
 }
 
 export interface DesignDocPathInfo {
   docPath: string;
-  modelPath: string;
   domain: string;
 }

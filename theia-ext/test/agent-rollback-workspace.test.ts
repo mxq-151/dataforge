@@ -14,7 +14,8 @@ import {
   putBlob,
   restoreWorkspaceFile,
   snapshotIndexState,
-  WorkspaceHashCache
+  WorkspaceHashCache,
+  type FileState
 } from '../src/node/agent/rollback/workspace-checkpoint.js';
 import { IndexRestoreSession, restoreVdsFilesForArtifact } from '../src/node/agent/rollback/vds-state.js';
 import {
@@ -61,7 +62,8 @@ test('captureWorkspaceState：CAS 去重、受管目录与 .vds 状态采集、a
       // Windows 权限不足时忽略
     }
     write(workspace, '.vds/versions/sql__hive__a.sql/v1.json', JSON.stringify({ version: 1, text: '-- sql v1\n' }));
-    write(workspace, '.vds/design-docs/dom.json', JSON.stringify({ schemaVersion: 1, documentHash: 'h1' }));
+    // `.vds/design-docs` 已废弃：磁盘残留的旧 JSON 不再纳入检查点
+    write(workspace, '.vds/design-docs/dom.json', JSON.stringify({ schemaVersion: 1 }));
     write(workspace, '.vds/index.json', JSON.stringify({ versions: {}, anchors: [], frozen: [] }));
     write(workspace, '.vds/rollback/ignore.txt', 'not captured');
 
@@ -76,7 +78,7 @@ test('captureWorkspaceState：CAS 去重、受管目录与 .vds 状态采集、a
     assert.equal(pre.files['docs/link.txt'], undefined, '符号链接不得进入检查点');
     assert.equal(pre.files['.vds/rollback/ignore.txt'], undefined, '回滚内部目录不得进入检查点');
     assert.ok(pre.vds.files['.vds/versions/sql__hive__a.sql/v1.json']);
-    assert.ok(pre.vds.files['.vds/design-docs/dom.json']);
+    assert.equal(pre.vds.files['.vds/design-docs/dom.json'], undefined, '.vds/design-docs 不再纳入检查点');
     assert.equal(pre.vds.index?.backend, 'json');
     assert.ok(pre.vds.index?.snapshot);
 
@@ -86,15 +88,22 @@ test('captureWorkspaceState：CAS 去重、受管目录与 .vds 状态采集、a
     assert.equal(dupState.sha256, dupState2.sha256);
     assert.equal(fs.existsSync(path.join(blobs, dupState.sha256.slice(0, 2), dupState.sha256)), true);
 
-    // 修改：docs 文档、新增 sql、新增版本快照、修改设计文档模型
+    // 仅改动旧 `.vds/design-docs/*.json` 不再映射为设计文档变更
+    write(workspace, '.vds/design-docs/dom.json', JSON.stringify({ schemaVersion: 1, changed: true }));
+    const onlyLegacyModel = captureWorkspaceStateReadOnly(workspace, { cache });
+    assert.deepEqual(
+      computeAgentChangedPaths(pre.files, onlyLegacyModel.files, pre.vds.files, onlyLegacyModel.vdsFiles),
+      [],
+      '旧 design-docs 模型变化不得再映射为设计文档变更'
+    );
+
+    // 修改：docs 文档、新增 sql、新增版本快照
     write(workspace, 'docs/dom/dom_数仓设计.md', '# doc v2\n');
     write(workspace, 'sql/hive/new.sql', '-- new sql\n');
     write(workspace, '.vds/versions/sql__hive__a.sql/v2.json', JSON.stringify({ version: 2, text: '-- sql v2\n' }));
-    write(workspace, '.vds/design-docs/dom.json', JSON.stringify({ schemaVersion: 1, documentHash: 'h2' }));
     const post = captureWorkspaceStateReadOnly(workspace, { cache });
     const changed = computeAgentChangedPaths(pre.files, post.files, pre.vds.files, post.vdsFiles);
-    assert.ok(changed.includes('docs/dom/dom_数仓设计.md'));
-    assert.ok(changed.includes('docs/dom/dom_数仓设计.md'));
+    assert.ok(changed.includes('docs/dom/dom_数仓设计.md'), '设计文档按普通产物文件跟踪');
     assert.ok(changed.includes('sql/hive/new.sql'));
     assert.ok(changed.includes('sql/hive/a.sql'), '版本快照变化应反推所属 artifact');
     assert.equal(changed.includes('ddl/hive/a.sql'), false, '未变化文件不得纳入');
@@ -288,23 +297,24 @@ test('SQLite 索引选择性回滚：仅替换受影响 artifact rows，未受�
   }
 });
 
-test('restoreVdsFilesForArtifact：恢复版本快照与设计文档模型、删除区间新增文件', async () => {
+test('restoreVdsFilesForArtifact：恢复版本快照、删除区间新增文件，并容忍旧 manifest 的 .vds/design-docs 键', async () => {
   const workspace = makeWorkspace();
   try {
     ensureRollbackDirs(workspace);
     const blobs = blobsDir(workspace);
+    write(workspace, 'docs/dom/dom_数仓设计.md', '# 设计 v1\n');
     write(workspace, '.vds/versions/sql__hive__a.sql/v1.json', '{"version":1,"text":"A1"}');
     write(workspace, '.vds/versions/sql__hive__b.sql/v1.json', '{"version":1,"text":"B1"}');
-    write(workspace, '.vds/design-docs/dom.json', '{"documentHash":"h1"}');
-    write(workspace, '.vds/design-docs/dom.issues.json', '{"items":[]}');
+    write(workspace, '.vds/versions/docs__dom__dom_数仓设计.md/v1.json', '{"version":1,"text":"design-v1"}');
     const pre = await captureWorkspaceState(workspace, blobs);
     const targetVdsFiles = pre.vds.files;
+    const designDocState = pre.files['docs/dom/dom_数仓设计.md'];
+    assert.ok(designDocState);
 
+    write(workspace, 'docs/dom/dom_数仓设计.md', '# 设计 v2\n');
     write(workspace, '.vds/versions/sql__hive__a.sql/v2.json', '{"version":2,"text":"A2"}');
     write(workspace, '.vds/versions/sql__hive__b.sql/v2.json', '{"version":2,"text":"B2"}');
-    write(workspace, '.vds/design-docs/dom.json', '{"documentHash":"h2"}');
-    write(workspace, '.vds/design-docs/dom.issues.json', '{"items":[1]}');
-    write(workspace, '.vds/design-docs/other.json', '{"documentHash":"o1"}');
+    write(workspace, '.vds/versions/docs__dom__dom_数仓设计.md/v2.json', '{"version":2,"text":"design-v2"}');
 
     const touched = restoreVdsFilesForArtifact({
       workspace,
@@ -317,15 +327,28 @@ test('restoreVdsFilesForArtifact：恢复版本快照与设计文档模型、删
     assert.equal(fs.existsSync(path.join(workspace, '.vds/versions/sql__hive__a.sql/v1.json')), true);
     assert.equal(fs.existsSync(path.join(workspace, '.vds/versions/sql__hive__b.sql/v2.json')), true, '其它 artifact 的版本快照不动');
 
-    restoreVdsFilesForArtifact({
+    // 旧 manifest 声明了已废弃的 `.vds/design-docs/*` 键：当前工作区无该目录时容忍跳过、不报错、不重建旧 JSON
+    const legacyTargetVdsFiles: Record<string, FileState> = {
+      ...targetVdsFiles,
+      '.vds/design-docs/dom.json': { sha256: '1'.repeat(64), size: 21, mode: 0o644 },
+      '.vds/design-docs/dom.issues.json': { sha256: '2'.repeat(64), size: 11, mode: 0o644 }
+    };
+    const designTouched = restoreVdsFilesForArtifact({
       workspace,
       blobsDir: blobs,
       artifact: 'docs/dom/dom_数仓设计.md',
-      targetVdsFiles
+      targetVdsFiles: legacyTargetVdsFiles
     });
-    assert.equal(fs.readFileSync(path.join(workspace, '.vds/design-docs/dom.json'), 'utf8'), '{"documentHash":"h1"}');
-    assert.equal(fs.readFileSync(path.join(workspace, '.vds/design-docs/dom.issues.json'), 'utf8'), '{"items":[]}');
-    assert.equal(fs.existsSync(path.join(workspace, '.vds/design-docs/other.json')), true);
+    assert.deepEqual(designTouched, ['.vds/versions/docs__dom__dom_数仓设计.md/v2.json']);
+    assert.equal(fs.existsSync(path.join(workspace, '.vds/design-docs/dom.json')), false, '不得重建旧设计文档模型 JSON');
+    assert.equal(fs.existsSync(path.join(workspace, '.vds/design-docs/dom.issues.json')), false);
+    assert.equal(fs.existsSync(path.join(workspace, '.vds/versions/docs__dom__dom_数仓设计.md/v2.json')), false);
+    assert.equal(fs.existsSync(path.join(workspace, '.vds/versions/docs__dom__dom_数仓设计.md/v1.json')), true);
+
+    // 设计文档本体按普通产物恢复（Markdown 单一事实源）
+    const restored = restoreWorkspaceFile(workspace, blobs, 'docs/dom/dom_数仓设计.md', designDocState);
+    assert.equal(restored.action, 'restored');
+    assert.equal(fs.readFileSync(path.join(workspace, 'docs/dom/dom_数仓设计.md'), 'utf8'), '# 设计 v1\n');
   } finally {
     fs.rmSync(workspace, { recursive: true, force: true });
   }

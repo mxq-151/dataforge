@@ -107,11 +107,9 @@ describe("design-spec issue.backendCode", () => {
   function specModel(fields: Record<string, string>): DesignDocModel {
     return {
       schemaVersion: DESIGN_DOC_SCHEMA_VERSION,
-      documentHash: "a".repeat(64),
       indicators: [{
         code: "m01_gmv",
         name: "GMV",
-        proposedId: "metric:m01_gmv",
         fields: {
           definition: "成交总额",
           unit: "元",

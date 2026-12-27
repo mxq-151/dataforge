@@ -23,8 +23,12 @@ export const MANAGED_ARTIFACT_ROOTS = [
   'sandbox/fixtures'
 ] as const;
 
-/** `.vds` 内部参与检查点的目录：版本快照与结构化设计文档模型。 */
-export const VDS_TRACKED_DIRS = ['.vds/versions', '.vds/design-docs'] as const;
+/**
+ * `.vds` 内部参与检查点的目录：仅版本快照。
+ * `.vds/design-docs` 已随 Markdown 单一事实源移除，不再跟踪；旧检查点 manifest
+ * 中残留的该目录键在恢复阶段按缺失容忍跳过。
+ */
+export const VDS_TRACKED_DIRS = ['.vds/versions'] as const;
 
 export interface FileState {
   sha256: string;
@@ -402,19 +406,13 @@ export function safeArtifactName(artifact: string): string {
   return artifact.replaceAll('/', '__');
 }
 
-function designDocArtifactForModelPath(relPath: string): string | null {
-  const issuesMatch = /^\.vds\/design-docs\/(.+)\.issues\.json$/.exec(relPath);
-  const plainMatch = issuesMatch ? null : /^\.vds\/design-docs\/(.+)\.json$/.exec(relPath);
-  const domain = issuesMatch?.[1] ?? plainMatch?.[1];
-  if (!domain || domain.includes('/')) return null;
-  return `docs/${domain}/${domain}_数仓设计.md`;
-}
-
 /**
  * 计算本轮 agent 实际改动（或影响）的产物路径：
  * - 产物文件 hash 变化（新增/修改/删除）
  * - `.vds/versions/<safeArtifact>` 变化对应的产物
- * - `.vds/design-docs/<域>.json(.issues.json)` 变化对应的设计文档
+ *
+ * 设计文档（`docs/<域>/<域>_数仓设计.md`）作为普通产物文件按自身 hash 变化跟踪；
+ * 不再通过 `.vds/design-docs/*.json` 映射。
  */
 export function computeAgentChangedPaths(
   preFiles: Record<string, FileState>,
@@ -440,12 +438,6 @@ export function computeAgentChangedPaths(
     const versionMatch = /^\.vds\/versions\/([^/]+)\//.exec(key);
     if (versionMatch) {
       for (const artifact of artifactBySafe.get(versionMatch[1]) ?? []) changed.add(artifact);
-      continue;
-    }
-    const designArtifact = designDocArtifactForModelPath(key);
-    if (designArtifact) {
-      changed.add(designArtifact);
-      continue;
     }
   }
   return [...changed].sort();

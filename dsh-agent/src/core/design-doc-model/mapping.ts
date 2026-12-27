@@ -30,9 +30,10 @@ function structuredFieldText(key: string, value: unknown): string {
   return text(value)
 }
 
-const ITEM_IDENTITY_KEYS = new Set([
-  "code", "name", "assetId", "proposedId", "docRef", "fields", "extra",
-  "changeStatus", "contentHash", "schemaVersion",
+/** 条目顶层元数据键：不进入 fields。旧字段（assetId/proposedId/docRef/extra 等）忽略而不落为 fields。 */
+const ITEM_NON_FIELD_KEYS = new Set([
+  "code", "name", "fields", "schemaVersion",
+  "assetId", "proposedId", "docRef", "extra", "changeStatus", "contentHash",
 ])
 
 /**
@@ -43,7 +44,7 @@ export function normalizeModelItemInput(item: DesignDocItem | Record<string, unk
   const raw = item as Record<string, unknown>
   const fields: Record<string, string> = {}
   for (const [key, value] of Object.entries(raw)) {
-    if (ITEM_IDENTITY_KEYS.has(key) || value === undefined || value === null || value === "") continue
+    if (ITEM_NON_FIELD_KEYS.has(key) || value === undefined || value === null || value === "") continue
     if (typeof value === "object") {
       if (STRUCTURED_FIELD_KEYS.has(key)) fields[key] = structuredFieldText(key, value)
       continue
@@ -64,7 +65,6 @@ export function normalizeModelItemInput(item: DesignDocItem | Record<string, unk
     }
   }
   const aliases: Record<string, string[]> = {
-    type: ["ruleType", "qualityType"],
     sourceTable: ["source", "dataSource", "dataSourceTable"],
     sourceField: ["sourceFields", "sourceColumn"],
     time: ["timeDimension", "timeField", "timeDim"],
@@ -86,7 +86,6 @@ export function normalizeModelItemInput(item: DesignDocItem | Record<string, unk
   }
 
   return {
-    ...(raw as unknown as DesignDocItem),
     code: String(raw.code ?? ""),
     ...(raw.name !== undefined ? { name: String(raw.name) } : {}),
     fields,
@@ -107,7 +106,6 @@ export function migrateLegacyDeliveryToDesign(model: DesignDocModel): DesignDocM
   const layerCodes = new Set<string>()
   let index = 0
   for (const item of model.deliveryObjects) {
-    if (item.changeStatus === "removed") continue
     const fields = item.fields ?? {}
     const delivered = String(fields.deliveredTable ?? "")
     const layer = String(fields.layer ?? (delivered.includes(".") ? delivered.split(".")[0] : ""))
@@ -146,45 +144,43 @@ export function migrateLegacyDeliveryToDesign(model: DesignDocModel): DesignDocM
   }
 }
 
+/** 条目身份键：code 与 fields.ruleCode/metricCode/qualityCode 别名。 */
+function itemIdentityKeys(item: DesignDocItem): string[] {
+  const keys: string[] = []
+  const code = String(item.code ?? "").trim().toLowerCase()
+  if (code) keys.push(`code:${code}`)
+  const fields = item.fields ?? {}
+  const alias = String(fields.ruleCode ?? fields.metricCode ?? fields.qualityCode ?? "").trim().toLowerCase()
+  if (alias) keys.push(`alias:${alias}`)
+  return keys
+}
+
 export function mergeModelItems(current: DesignDocItem[], incoming: DesignDocItem[]): DesignDocItem[] {
-  /** 归并身份：优先 proposedId/assetId，其次 ruleCode/metricCode 别名，最后回落 code。 */
-  const identityOf = (item: DesignDocItem): string =>
-    designDocItemIdentity(item) || `code:${item.code.trim().toLowerCase()}`;
-  const byCode = new Map(current.map(item => [item.code.toUpperCase(), item]));
-  const codeByIdentity = new Map<string, string>();
-  for (const item of current) codeByIdentity.set(identityOf(item), item.code.toUpperCase());
-  for (const rawItem of incoming) {
-    const item = normalizeModelItemInput(rawItem);
-    // 同一实体重新提交时可能换用 code 别名（C01 → cln_zip_prefix_lpad）；
-    // 只按 code 归并会把它写成第二条规则。命中已登记身份时归并到既有条目。
-    const targetCode = codeByIdentity.get(identityOf(item)) ?? item.code.toUpperCase();
-    const previous = byCode.get(targetCode);
-    // SQL 校验回执只能来自此前已落盘的旧条目，绝不能采信工具入参里的
-    // extra.sqlRuleValidation：否则调用方可以伪造 READY 回执绕过后端 parse。
-    const incomingExtra = { ...(item.extra ?? {}) };
-    delete incomingExtra.sqlRuleValidation;
-    const merged: DesignDocItem = {
-      ...previous,
-      ...item,
-      // 既有条目的文档侧稳定 code 不能被别名覆盖（否则 C01 会被改名为 cln_*）。
-      code: previous?.code ?? item.code,
-      fields: { ...previous?.fields, ...item.fields },
-      ...(previous || item.extra
-        ? {
-            extra: {
-              ...(item.extra ? incomingExtra : previous?.extra),
-              ...(previous?.extra?.sqlRuleValidation
-                ? { sqlRuleValidation: previous.extra.sqlRuleValidation }
-                : {}),
-            },
-          }
-        : {}),
-      ...(previous?.assetId && !item.assetId ? { assetId: previous.assetId } : {}),
-      ...(previous?.proposedId && !item.proposedId ? { proposedId: previous.proposedId } : {}),
-      ...(previous?.docRef && !item.docRef ? { docRef: previous.docRef } : {}),
-    };
-    byCode.set(targetCode, merged);
-    codeByIdentity.set(identityOf(merged), targetCode);
+  const byCode = new Map(current.map(item => [item.code.toUpperCase(), item]))
+  const codeByIdentity = new Map<string, string>()
+  const register = (item: DesignDocItem): void => {
+    const target = item.code.toUpperCase()
+    for (const key of itemIdentityKeys(item)) {
+      if (!codeByIdentity.has(key)) codeByIdentity.set(key, target)
+    }
+    // 纯 code 身份也登记（去掉 code: 前缀），供别名命中后回落。
+    const codeKey = designDocItemIdentity(item)
+    if (codeKey) codeByIdentity.set(`alias:${codeKey}`, codeByIdentity.get(`alias:${codeKey}`) ?? target)
   }
-  return [...byCode.values()];
+  for (const item of current) register(item)
+  for (const rawItem of incoming) {
+    const item = normalizeModelItemInput(rawItem)
+    const keys = itemIdentityKeys(item)
+    const matched = keys.map(key => codeByIdentity.get(key)).find(Boolean)
+    const targetCode = matched ?? item.code.toUpperCase()
+    const previous = byCode.get(targetCode)
+    const merged: DesignDocItem = {
+      code: previous?.code ?? item.code,
+      ...(item.name !== undefined ? { name: item.name } : previous?.name !== undefined ? { name: previous.name } : {}),
+      fields: { ...previous?.fields, ...item.fields },
+    }
+    byCode.set(targetCode, merged)
+    register(merged)
+  }
+  return [...byCode.values()]
 }

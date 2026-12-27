@@ -77,10 +77,6 @@ function itemLabel(item: DesignDocItem): string {
   return item.name || item.fields.name || item.code;
 }
 
-function activeItems(items: DesignDocItem[]): DesignDocItem[] {
-  return items.filter(item => item.changeStatus !== 'removed');
-}
-
 function itemValue(item: DesignDocItem, ...keys: string[]): string {
   for (const key of keys) {
     const value = item.fields?.[key];
@@ -165,7 +161,7 @@ const ANALYSIS_COLUMNS: Record<DocItemKind, AnalysisColumn[]> = {
     { label: '清洗规则说明', value: item => naturalCell(itemValue(item, 'expression')) },
     { label: '执行时机', value: item => naturalCell(itemValue(item, 'phase')) },
     { label: '优先级', value: item => naturalCell(itemValue(item, 'priority')) },
-    { label: '生效版本', value: item => naturalCell(itemValue(item, 'cleaningVersion', 'version')) },
+    { label: '生效版本', value: item => naturalCell(itemValue(item, 'version')) },
   ],
   quality: [
     { label: '规则名称', value: item => itemLabel(item) },
@@ -200,8 +196,6 @@ function tableFor(items: DesignDocItem[], kind: DocItemKind): string {
     `| ${columns.map(() => '---').join(' | ')} |`,
   ];
   for (const item of items) {
-    // removed 是保留身份/审计的墓碑，不应继续出现在可评审的正式表格中。
-    if (item.changeStatus === 'removed') continue;
     lines.push(`| ${columns.map((column) => escapeCell(column.value(item))).join(' | ')} |`);
   }
   return lines.join('\n');
@@ -247,10 +241,10 @@ function splitChapters(document: string): Array<{ no: number; start: number; end
 }
 
 function deliveryBlock(model: DesignDocModel): string {
-  const acceptance = model.acceptanceItems.filter(item => item.changeStatus !== 'removed').map((item) =>
+  const acceptance = model.acceptanceItems.map((item) =>
     `- ${item.code}：${itemLabel(item)}${item.fields.criteria ? `；验收标准=${item.fields.criteria}` : ''}`,
   );
-  const objects = model.deliveryObjects.filter(item => item.changeStatus !== 'removed').map((item) => {
+  const objects = model.deliveryObjects.map((item) => {
     // 物理表/分层属数仓设计侧（design.tableMappings）；需求部分只保留业务语义。
     const parts = [
       item.fields.grain ? `粒度=${item.fields.grain}` : '',
@@ -282,7 +276,7 @@ function replaceDeliveryBlock(chapter: string, block: string): string {
 // ── 合并文档：第 1 部分（分析需求）────────────────────────────────
 
 function usageBlock(model: DesignDocModel): string {
-  const objects = activeItems(model.deliveryObjects).map((item) => {
+  const objects = model.deliveryObjects.map((item) => {
     // 粒度/承载指标/面向对象/场景都走结构化字段：写进 name 的自由文本无法被
     // 1.7 ↔ 2.5 范围校验读取，也会和表格里的字段打架。
     const parts = [
@@ -297,7 +291,7 @@ function usageBlock(model: DesignDocModel): string {
 }
 
 function acceptanceBlock(model: DesignDocModel): string {
-  const items = activeItems(model.acceptanceItems).map((item) =>
+  const items = model.acceptanceItems.map((item) =>
     `- ${item.code}：${itemLabel(item)}${item.fields.criteria ? `；验收标准=${item.fields.criteria}` : ''}`,
   );
   return ['#### 验收项', '', ...(items.length ? items : ['- 暂无'])].join('\n');
@@ -389,12 +383,33 @@ function renderDesignSection(model: DesignDocModel, no: string): string {
       ];
     });
     const lines = [tableText(specHeaders('layers'), rows)];
+    const grainEntities = model.design?.grainVocabulary?.entities ?? [];
+    const grainRollups = model.design?.grainVocabulary?.rollups ?? [];
+    if (grainEntities.length > 0 || grainRollups.length > 0) {
+      const vocabulary = {
+        ...(grainEntities.length > 0 ? { entities: grainEntities } : {}),
+        ...(grainRollups.length > 0 ? { rollups: grainRollups } : {}),
+      };
+      lines.push('', '#### 粒度词典', '', '```json', JSON.stringify(vocabulary, null, 2), '```');
+    }
+    lines.push('', '#### 物理表映射', '');
+    const mappingRows = [...mappings].sort(compareDesignMappings).map(mapping => [
+      mapping.code,
+      mapping.deliveryCode ?? '',
+      mapping.layer,
+      canonicalTableRef(mapping.database || mapping.layer, mapping.table),
+      mapping.grain ?? '',
+      mapping.engine ?? '',
+      (mapping.materializes ?? []).join(DESIGN_LIST_SEPARATOR),
+      (mapping.sources ?? []).join(DESIGN_LIST_SEPARATOR),
+    ]);
+    lines.push(mappingRows.length ? tableText(specHeaders('physicalTableMappings'), mappingRows) : '（暂无物理表映射）');
     lines.push('', '通用设计与覆盖原则：', '', ...WAREHOUSE_DESIGN_PRINCIPLES.map((principle, index) => `${index + 1}. ${principle}`));
     return lines.join('\n');
   }
 
   if (no === '2.2') {
-    const metrics = activeItems(model.indicators);
+    const metrics = model.indicators;
     if (metrics.length === 0) return '（暂无指标定义）';
     const layerIndex = buildTableLayerIndex(model);
     const databaseIndex = buildTableDatabaseIndex(model);
@@ -444,40 +459,36 @@ function renderDesignSection(model: DesignDocModel, no: string): string {
   }
 
   if (no === '2.3') {
-    const items = activeItems(model.cleaningRules);
+    // 2.3 清洗规则条目是业务字段唯一权威；mapping 仅承载物理落点，不再回退。
+    const items = model.cleaningRules;
     if (items.length === 0) return '（暂无清洗规则）';
-    const byRule = new Map((model.design?.cleaningMappings ?? []).map(mapping => [mapping.ruleCode, mapping]));
-    const rows = items.map((item) => {
-      const mapping = byRule.get(item.code);
-      return [
-        backendCell(item.code),
-        backendCell(itemLabel(item)),
-        backendCell(itemValue(item, 'meaning', 'businessMeaning', 'description') || String(mapping?.meaning ?? '').trim()),
-        backendCell(mapping?.exception?.trim() || itemValue(item, 'exception', 'exceptionHandling', 'onError')),
-        backendCell(itemValue(item, 'owner') || String(mapping?.owner ?? '').trim()),
-        backendCell(itemValue(item, 'remark')),
-      ];
-    });
+    const rows = items.map((item) => [
+      backendCell(item.code),
+      backendCell(itemLabel(item)),
+      backendCell(itemValue(item, 'meaning', 'businessMeaning', 'description')),
+      backendCell(itemValue(item, 'exception', 'exceptionHandling', 'onError')),
+      backendCell(itemValue(item, 'owner')),
+      backendCell(itemValue(item, 'remark')),
+    ]);
     return tableText(specHeaders('cleaning'), rows);
   }
 
   if (no === '2.4') {
-    const items = activeItems(model.qualityRules);
+    // 2.4 质检规则条目是业务字段唯一权威；ruleType 不在 2.4 输出。
+    const items = model.qualityRules;
     if (items.length === 0) return '（暂无质检规则）';
-    const byRule = new Map((model.design?.qualityMappings ?? []).map(mapping => [mapping.ruleCode, mapping]));
     const rows = items.map((item) => {
-      const mapping = byRule.get(item.code);
-      const resolved = resolveQualityDesignFields(item, mapping);
+      const resolved = resolveQualityDesignFields(item);
       return [
         backendCell(item.code),
         backendCell(itemLabel(item)),
-        backendCell(itemValue(item, 'meaning', 'businessMeaning', 'description') || String(mapping?.meaning ?? '').trim()),
+        backendCell(itemValue(item, 'meaning', 'businessMeaning', 'description')),
         backendCell(resolved.severity),
         backendCell(resolved.handling),
         backendCell(resolved.trigger),
-        backendCell(resolveQualityAcceptance(item, mapping)),
-        backendCell(itemValue(item, 'metricRef') || String(mapping?.metricRef ?? '').trim()),
-        backendCell(itemValue(item, 'owner') || String(mapping?.owner ?? '').trim()),
+        backendCell(resolveQualityAcceptance(item)),
+        backendCell(itemValue(item, 'metricRef')),
+        backendCell(itemValue(item, 'owner')),
         backendCell(itemValue(item, 'remark')),
       ];
     });
@@ -529,6 +540,42 @@ function renderDesignSection(model: DesignDocModel, no: string): string {
         backendCell(alias.remark),
       ]));
     return tableText(specHeaders('fieldAliases'), rows);
+  }
+
+  if (no === '2.8') {
+    const cleaningMappings = model.design?.cleaningMappings ?? [];
+    const cleaningRows = cleaningMappings.map(mapping => ([
+      mapping.ruleCode || '',
+      mapping.sourceTable ?? '',
+      mapping.targetTable ?? '',
+    ]));
+    const cleaningText = cleaningRows.length
+      ? tableText(specHeaders('cleaningPhysicalMappings'), cleaningRows)
+      : '（暂无清洗物理映射）';
+    const qualityMappings = model.design?.qualityMappings ?? [];
+    const qualityRuleByCode = new Map(model.qualityRules.map(item => [item.code, item]));
+    const qualityRows = qualityMappings.map((mapping) => {
+      const rule = qualityRuleByCode.get(mapping.ruleCode);
+      const ruleType = (rule ? resolveQualityDesignFields(rule, mapping).ruleType : '') || mapping.ruleType || '';
+      return [
+        mapping.ruleCode || '',
+        ruleType,
+        mapping.targetTable ?? '',
+        mapping.targetField ?? '',
+      ];
+    });
+    const qualityText = qualityRows.length
+      ? tableText(specHeaders('qualityPhysicalMappings'), qualityRows)
+      : '（暂无质检物理映射）';
+    return [
+      '#### 2.8.1 清洗物理映射',
+      '',
+      cleaningText,
+      '',
+      '#### 2.8.2 质检物理映射',
+      '',
+      qualityText,
+    ].join('\n');
   }
 
   return '';

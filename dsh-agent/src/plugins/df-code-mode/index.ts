@@ -18,11 +18,16 @@ import type { DshContext, DshPlugin } from "../../sdk/types"
 import { sessionConfig, sessionGateway, sessionStore, workspaceForCurrentCall } from "../../runtime/session-runtime"
 import { isQualitySqlPath, layerPrefixOfTable, normalizeLayerCode, type Engine } from "../../sdk/workspace"
 import { ErrCodes, ToolFailure } from "../../shared/errors"
-import { designDocModelPathForDoc } from "@dataforge/contracts/design-doc-model/path"
+import { designDocPathInfo } from "@dataforge/contracts/design-doc-model/path"
 import { isCodeAgent } from "../../sdk/mode"
 import { hasDataForgeRuntime, sessionContextForAgent } from "../../sdk/session-context"
 import { resolveInsideWorkspace } from "../../shared/workspace-paths"
-import { loadVerifiedDesignDocModel } from "../../core/design-doc-model/store"
+import {
+  DesignDocModelError,
+  loadPreviousDesignDocModel,
+  readDesignDocDocument,
+} from "../../core/design-doc-model/store"
+import type { DesignDocModel, WarehouseDesign } from "@dataforge/contracts"
 import { runtimeFor } from "../../runtime/session-runtime"
 import fs from "node:fs"
 
@@ -97,12 +102,8 @@ export function apply(ctx: DshContext, config?: Record<string, unknown>): void {
         if (hasDataForgeRuntime() && !args.designDoc) {
           throw new Error("E_DESIGN_DOC_REQUIRED: code 任务必须提供工作区相对 docs/<域>/<域>_数仓设计.md 路径")
         }
-        const verified = args.designDoc
-          ? loadVerifiedDesignDocModel({ workspace: root, docPath: args.designDoc })
-          : undefined
-        if (verified && (!verified.ok || !verified.model)) {
-          throw new Error(`${verified.code ?? "E_DESIGN_DOC_INVALID"}: ${verified.message ?? "设计文档模型未通过校验"}`)
-        }
+        const designSource = args.designDoc ? loadDesignDoc(root, args.designDoc) : undefined
+        const designDocModel = designSource?.model
         const runtime = runtimeFor(config)
         // 首次解析后由会话 pin 钉定；后续轮次的模型参数不能切换开发基线。
         const publishVersion = runtime.publishVersion
@@ -120,12 +121,15 @@ export function apply(ctx: DshContext, config?: Record<string, unknown>): void {
           currentPublishVersion: publishVersion,
         })
         runtime.publishVersion = pack.baseline.publishVersion
-        const modelDesign = verified?.model?.design
-        const hasDeliveries = (verified?.model?.deliveryObjects ?? []).some(item => item.changeStatus !== "removed")
-        if (verified?.ok && hasDeliveries && !(modelDesign?.tableMappings?.length)) {
+        const modelDesign = designOfModel(designDocModel)
+        const hasDeliveries = (designDocModel?.deliveryObjects ?? []).length > 0
+        if (designDocModel && hasDeliveries && !(modelDesign?.tableMappings?.length)) {
           throw new Error("E_DESIGN_MISSING: 设计文档模型有交付对象但缺少 design.tableMappings；请先在 docs 轮执行 docs_designDoc operation=design 定义分层与物理表映射")
         }
-        const delta = buildDesignDelta(verified?.model)
+        const previousModel = designSource
+          ? loadPreviousDesignDocModel(store, args.designDoc!, designSource.document)
+          : null
+        const delta = buildDesignDelta(designDocModel ?? null, previousModel)
         const tableIdBare = args.tableId ? bareTableOf(args.tableId) : ""
         const mappedEngine = tableIdBare
           ? modelDesign?.tableMappings?.find((mapping) =>
@@ -142,7 +146,7 @@ export function apply(ctx: DshContext, config?: Record<string, unknown>): void {
         return ok({
           ...pack,
           warnings,
-          designDocModel: verified?.model,
+          designDocModel,
           design: modelDesign,
           delta,
           ...(engineGuidance ? { engineGuidance } : {}),
@@ -164,11 +168,7 @@ export function apply(ctx: DshContext, config?: Record<string, unknown>): void {
       execute: async (args, exec) => {
         const root = workspaceForCurrentCall(config)
         if (hasDataForgeRuntime() && !args.designDoc) throw new Error("E_DESIGN_DOC_REQUIRED: code_scaffold 需要已验证的 designDoc")
-        let verified: ReturnType<typeof loadVerifiedDesignDocModel> | undefined
-        if (args.designDoc) {
-          verified = loadVerifiedDesignDocModel({ workspace: root, docPath: args.designDoc })
-          if (!verified.ok) throw new Error(`${verified.code}: ${verified.message}`)
-        }
+        const designDocModel = args.designDoc ? loadDesignDoc(root, args.designDoc).model : undefined
         const runtime = runtimeFor(config)
         const publishVersion = runtime.publishVersion
         if (publishVersion !== undefined && args.baseline !== undefined && args.baseline !== publishVersion) {
@@ -188,7 +188,7 @@ export function apply(ctx: DshContext, config?: Record<string, unknown>): void {
         const metric = args.metricId
           ? pack.entities.metrics.find((m) => m.entityId === args.metricId)
           : undefined
-        const modelDesign = verified?.model?.design
+        const modelDesign = designOfModel(designDocModel)
         const bareTarget = args.targetTable.includes(".")
           ? args.targetTable.slice(args.targetTable.lastIndexOf(".") + 1)
           : args.targetTable
@@ -224,7 +224,7 @@ export function apply(ctx: DshContext, config?: Record<string, unknown>): void {
         }
         const metricCode = metric?.entityId.replace(/^metric:/i, "")
         const indicatorItem = metricCode
-          ? verified?.model?.indicators?.find((item) => item.code === metricCode || item.proposedId === `metric:${metricCode}`)
+          ? designDocModel?.indicators?.find((item) => item.code === metricCode)
           : undefined
         const scaffoldWarnings: string[] = []
         // 引擎一致性：目标表 SourceEntity.payload.engine 与 scaffold engine 不一致直接拒绝
@@ -430,9 +430,9 @@ export function apply(ctx: DshContext, config?: Record<string, unknown>): void {
           for (const mapping of modelDesign?.qualityMappings ?? []) {
             const mappedTable = bareTableOf(mapping.targetTable ?? "")
             if (mappedTable && mappedTable !== bareTableOf(bareTarget)) continue
-            const code = String(mapping.ruleCode ?? mapping.code ?? "").trim()
+            const code = String(mapping.ruleCode ?? "").trim()
             if (!code || expectedQuality.some((item) => item.code.toLowerCase() === code.toLowerCase())) continue
-            const qualityItem = verified?.model?.qualityRules?.find(item => item.code === code)
+            const qualityItem = designDocModel?.qualityRules?.find(item => item.code === code)
             expectedQuality.push({
               code,
               ...(mapping.ruleType ? { type: String(mapping.ruleType).toUpperCase().replace(/[-\s]+/g, "_") } : {}),
@@ -546,7 +546,7 @@ export function apply(ctx: DshContext, config?: Record<string, unknown>): void {
       concurrencySafe: true,
       execute: (args) => {
         const file = String(args.designDoc ?? "").replaceAll("\\", "/").replace(/^\.\//, "")
-        if (!designDocModelPathForDoc(file)) {
+        if (!designDocPathInfo(file)) {
           throw new ToolFailure(ErrCodes.E_TOOL_FORBIDDEN, `E_TOOL_FORBIDDEN: code_readDesignDoc 仅允许读取 docs/<域>/<域>_数仓设计.md，拒绝访问: ${args.designDoc}`)
         }
         const lines = store.readArtifact(file).split("\n")
@@ -563,6 +563,46 @@ export function apply(ctx: DshContext, config?: Record<string, unknown>): void {
 
 function ok(data: unknown) {
   return { ok: true as const, data }
+}
+
+/** 解析器始终返回空 design 骨架；无任何设计内容时对 code 侧保持旧形状（undefined）。 */
+function designOfModel(model?: DesignDocModel): WarehouseDesign | undefined {
+  const design = model?.design
+  if (!design) return undefined
+  const hasContent = design.layers.length > 0
+    || design.tableMappings.length > 0
+    || (design.cleaningMappings ?? []).length > 0
+    || (design.qualityMappings ?? []).length > 0
+    || (design.valueDomains ?? []).length > 0
+    || (design.metricDrills ?? []).length > 0
+    || (design.fieldHierarchies ?? []).length > 0
+    || (design.fieldAliases ?? []).length > 0
+    || Boolean(design.grainVocabulary && ((design.grainVocabulary.entities ?? []).length > 0 || (design.grainVocabulary.rollups ?? []).length > 0))
+  return hasContent ? design : undefined
+}
+
+/** 读取并解析设计文档 Markdown：非 merged-v2 或存在 error 级解析问题时抛带码错误。 */
+function loadDesignDoc(root: string, docPath: string): { document: string; model: DesignDocModel } {
+  let source: ReturnType<typeof readDesignDocDocument>
+  try {
+    source = readDesignDocDocument(root, docPath)
+  } catch (error) {
+    if (error instanceof DesignDocModelError) throw new Error(`${error.code}: ${error.message}`)
+    throw error
+  }
+  const { document, parsed } = source
+  if (parsed.layout === "legacy") {
+    throw new Error(`E_DESIGN_DOC_INVALID: 设计文档为旧布局（9 章或 merged-v1），请先迁移为 merged-v2: ${docPath}`)
+  }
+  if (parsed.layout !== "merged-v2") {
+    throw new Error(`E_DESIGN_DOC_INVALID: 无法识别设计文档布局（需要 merged-v2）: ${docPath}`)
+  }
+  const errors = parsed.issues.filter((issue) => issue.severity === "error")
+  if (errors.length > 0) {
+    const first = errors[0]!
+    throw new Error(`E_DESIGN_DOC_PARSE_FAILED: 设计文档解析失败：${first.message}${first.line !== undefined ? `（第 ${first.line} 行）` : ""}`)
+  }
+  return { document, model: parsed.model }
 }
 
 const plugin: DshPlugin = { name, inject, apply }

@@ -15,9 +15,10 @@ import { apply as applyCompiler } from "../../src/plugins/df-protocol-compiler"
 import { apply as applyCodeMode } from "../../src/plugins/df-code-mode"
 import { staticLint } from "../../src/core/code/sandbox"
 import { fingerprint } from "../../src/core/vds/fingerprint"
-import type { VdsStore } from "../../src/core/vds/store"
-import { emptyDesignDocModel, normalizeDesignDocModel, sha256Text, writeDesignDocModel } from "../../src/core/design-doc-model/store"
-import { projectDesignDocModel } from "@dataforge/contracts"
+import { VdsStore } from "../../src/core/vds/store"
+import { workspaceLayout } from "../../src/sdk/workspace"
+import { emptyDesignDocModel } from "../../src/core/design-doc-model/store"
+import { createDocumentFromDesignDocModel } from "@dataforge/contracts"
 import { DDL_NAMING_RULES } from "../../src/shared/naming-rules"
 import { sessionContextFileName } from "@dataforge/contracts/agent/dsh-session-context"
 
@@ -445,29 +446,34 @@ describe("DataForge designDoc 输入门禁", () => {
     else process.env.DATAFORGE_DSH_BRIDGE_TOKEN = previousToken
   })
 
-  it("有效模型可组包；省略/缺失/过期/投影篡改均拒绝", async () => {
+  it("有效模型可组包（手改无 stale 阻断）；省略/缺失/坏格式/旧布局均拒绝；有/无快照 delta", async () => {
     const codeAgent = { id: acpId, session: { id: acpId, header: { id: acpId, cwd: root } } }
     const docPath = "docs/ORDER/ORDER_数仓设计.md"
     const absolute = path.join(root, docPath)
     fs.mkdirSync(path.dirname(absolute), { recursive: true })
-    const base = [
-      "## 1. 文档信息", "", "业务域：ORDER",
-      "## 2. 背景与目标", "", "（待补充）",
-      "## 3. 范围与边界", "", "（待补充）",
-      "## 4. 数据源与指标体系", "", "（待补充）",
-      "## 5. 指标定义", "", "（由结构化设计文档模型投影）",
-      "## 6. 数据清洗规则", "", "（由结构化设计文档模型投影）",
-      "## 7. 数据质量规则", "", "（由结构化设计文档模型投影）",
-      "## 8. 时效、口径与假设", "", "（待补充）",
-      "## 9. 验收与交付", "", "（由结构化设计文档模型投影）",
-    ].join("\n\n")
-    let model = emptyDesignDocModel()
-    model.indicators = [{ code: "order_count", name: "订单量", proposedId: "metric:order_count", fields: { caliber: "COUNT(DISTINCT order_id)", sourceTable: "olist_orders", unit: "单", grain: "订单", caliberVersion: "v1", dependsOnCleaning: "-" } }]
-    const document = projectDesignDocModel(model, base)
-    model = normalizeDesignDocModel(model, { documentHash: sha256Text(document) })
-    const finalDocument = projectDesignDocModel(model, document)
+    const baseModel = emptyDesignDocModel()
+    const baseDocument = createDocumentFromDesignDocModel(baseModel, "ORDER")
+    // v1 快照：空模型基线（供 delta 对比）
+    fs.writeFileSync(absolute, baseDocument, "utf8")
+    const seedStore = new VdsStore({ layout: workspaceLayout(root) })
+    seedStore.ensureVersioned(docPath)
+    seedStore.index.close()
+
+    const model = emptyDesignDocModel()
+    model.indicators = [{
+      code: "order_count",
+      name: "订单量",
+      fields: {
+        definition: "订单量：按订单去重计数（COUNT(DISTINCT order_id)）",
+        unit: "件",
+        metricGrain: "订单",
+        sourceTable: "olist_ods.olist_orders",
+        additivity: "additive",
+        remark: "订单量指标备注",
+      },
+    }]
+    const finalDocument = createDocumentFromDesignDocModel(model, "ORDER")
     fs.writeFileSync(absolute, finalDocument, "utf8")
-    writeDesignDocModel(root, docPath, model)
 
     const omitted = await host.call("code_taskPackage", { task: "省略文档" }, codeAgent) as { error?: { message?: string } }
     expect(omitted).toMatchObject({ ok: false })
@@ -476,7 +482,7 @@ describe("DataForge designDoc 输入门禁", () => {
     const valid = await host.call("code_taskPackage", { task: "文档输入", designDoc: docPath }, codeAgent) as {
       ok: boolean
       data?: {
-        designDocModel?: { schemaVersion: string }
+        designDocModel?: { schemaVersion: string; indicators: Array<{ code: string }> }
         baseline: { publishVersion: number }
         design?: unknown
         delta?: { hasChanges: boolean; metrics: Array<{ code: string; status: string }> }
@@ -486,30 +492,51 @@ describe("DataForge designDoc 输入门禁", () => {
     if (!valid.ok) console.log('VALID_TASKPACK_ERROR', JSON.stringify(valid))
     expect(valid.ok).toBe(true)
     expect(valid.data?.designDocModel?.schemaVersion).toBe("design-doc/v1")
+    expect(valid.data?.designDocModel?.indicators[0]?.code).toBe("order_count")
     expect(valid.data?.baseline.publishVersion).toBe(12)
     expect(valid.data?.delta?.hasChanges).toBe(true)
     expect(valid.data?.delta?.metrics).toEqual(expect.arrayContaining([expect.objectContaining({ code: "order_count", status: "added" })]))
     expect(valid.data?.engineGuidance?.engine).toBe("hive")
-    // 不再生成第二份设计文档；输入文档即唯一落盘产物，无交付对象时 design 段可为空
-    expect(fs.existsSync(path.join(root, "docs/ORDER/ORDER_数仓设计.md"))).toBe(true)
+    // 不再生成第二份设计文档 / JSON；无交付对象时 design 段可为空
+    expect(fs.existsSync(absolute)).toBe(true)
+    expect(fs.existsSync(path.join(root, ".vds/design-docs"))).toBe(false)
     expect(valid.data?.design).toBeUndefined()
 
     const missing = await host.call("code_taskPackage", { task: "缺失", designDoc: "docs/NONE/NONE_数仓设计.md" }, codeAgent)
     expect(missing).toMatchObject({ ok: false })
 
-    fs.appendFileSync(absolute, "\n外部修改")
-    const stale = await host.call("code_taskPackage", { task: "过期", designDoc: docPath }, codeAgent)
-    expect(stale).toMatchObject({ ok: false })
+    // 手改 Markdown 自由章节不再 stale 阻断
+    const handEdited = finalDocument.replace("请描述业务背景、目标和范围边界。", "用户手写背景。")
+    fs.writeFileSync(absolute, handEdited, "utf8")
+    const edited = await host.call("code_taskPackage", { task: "手改后", designDoc: docPath }, codeAgent) as { ok: boolean }
+    expect(edited.ok).toBe(true)
+
+    // 坏列头：解析 error → 带码拒绝
+    const badHeader = handEdited.replace("| 指标编码 | 指标名称 |", "| 指标代码 | 指标名称 |")
+    fs.writeFileSync(absolute, badHeader, "utf8")
+    const broken = await host.call("code_taskPackage", { task: "坏格式", designDoc: docPath }, codeAgent) as { ok: boolean; error?: { message?: string } }
+    expect(broken).toMatchObject({ ok: false })
+    expect(broken.error?.message).toContain("E_DESIGN_DOC_PARSE_FAILED")
     fs.writeFileSync(absolute, finalDocument, "utf8")
 
-    const modelPath = path.join(root, ".vds/design-docs/ORDER.json")
-    const originalModel = fs.readFileSync(modelPath, "utf8")
-    const raw = JSON.parse(originalModel)
-    raw.indicators.push({ code: "X", name: "X", fields: {} })
-    fs.writeFileSync(modelPath, JSON.stringify(raw), "utf8")
-    const tampered = await host.call("code_taskPackage", { task: "篡改", designDoc: docPath }, codeAgent)
-    expect(tampered).toMatchObject({ ok: false })
-    fs.writeFileSync(modelPath, originalModel, "utf8")
+    // 旧布局（9 章）拒绝
+    const legacyPath = "docs/LEGACY/LEGACY_数仓设计.md"
+    fs.mkdirSync(path.dirname(path.join(root, legacyPath)), { recursive: true })
+    fs.writeFileSync(path.join(root, legacyPath), "## 1. 文档信息\n\n## 5. 指标定义\n\n旧\n", "utf8")
+    const legacy = await host.call("code_taskPackage", { task: "旧布局", designDoc: legacyPath }, codeAgent) as { ok: boolean; error?: { message?: string } }
+    expect(legacy).toMatchObject({ ok: false })
+    expect(legacy.error?.message).toContain("E_DESIGN_DOC_INVALID")
+
+    // 无基线快照 → delta 为空
+    const noBaselinePath = "docs/NOBASE/NOBASE_数仓设计.md"
+    fs.mkdirSync(path.dirname(path.join(root, noBaselinePath)), { recursive: true })
+    fs.writeFileSync(path.join(root, noBaselinePath), finalDocument, "utf8")
+    const noBase = await host.call("code_taskPackage", { task: "无快照", designDoc: noBaselinePath }, codeAgent) as {
+      ok: boolean
+      data?: { delta?: { hasChanges: boolean; metrics: unknown[] } }
+    }
+    expect(noBase.ok).toBe(true)
+    expect(noBase.data?.delta).toMatchObject({ hasChanges: false, metrics: [] })
   })
 
   it("code_scaffold：args.datasource 空白回退会话数据源；引擎缺失报 E_ENGINE_REQUIRED", async () => {
@@ -549,24 +576,55 @@ describe("DataForge designDoc 输入门禁", () => {
     expect(engineMismatch).toMatchObject({ ok: false, error: { code: "E_ENGINE_MISMATCH" } })
   })
 
+  it("code_scaffold incrementalPlan 读取 design.qualityMappings.ruleCode（无 mapping.code 字段）", async () => {
+    const codeAgent = { id: acpId, session: { id: acpId, header: { id: acpId, cwd: root } } }
+    const docPath = "docs/QMAP/QMAP_数仓设计.md"
+    const absolute = path.join(root, docPath)
+    fs.mkdirSync(path.dirname(absolute), { recursive: true })
+    const model = emptyDesignDocModel()
+    model.qualityRules = [{
+      code: "q_map_rule",
+      name: "映射规则",
+      fields: { meaning: "订单号非空", severity: "P0", handling: "reject", trigger: "on-load", acceptance: "abnormal_cnt <= 0", remark: "映射规则备注" },
+    }]
+    model.design = {
+      layers: [],
+      tableMappings: [],
+      qualityMappings: [{ ruleCode: "q_map_rule", ruleType: "NOT_NULL", targetTable: "dwd_order", targetField: "order_id" }],
+    }
+    fs.writeFileSync(absolute, createDocumentFromDesignDocModel(model, "QMAP"), "utf8")
+    // 首次 scaffold 落骨架（或已存在），第二次携带 designDoc 返回 incrementalPlan
+    await host.call("code_scaffold", {
+      templateId: "dq-job-hive",
+      engine: "hive",
+      targetTable: "olist_dwd.dwd_order",
+      designDoc: docPath,
+      datasource: "olist_hive_prod",
+    }, codeAgent)
+    const scaffold = await host.call("code_scaffold", {
+      templateId: "dq-job-hive",
+      engine: "hive",
+      targetTable: "olist_dwd.dwd_order",
+      designDoc: docPath,
+      datasource: "olist_hive_prod",
+    }, codeAgent) as {
+      ok: boolean
+      data?: { existed?: boolean; incrementalPlan?: { expected: { qualityRules: string[] }; missing: { qualityRules: string[] } } }
+      error?: { message?: string }
+    }
+    expect(scaffold.ok, JSON.stringify(scaffold)).toBe(true)
+    expect(scaffold.data?.existed).toBe(true)
+    expect(scaffold.data?.incrementalPlan?.expected.qualityRules).toEqual(expect.arrayContaining(["q_map_rule"]))
+    expect(scaffold.data?.incrementalPlan?.missing.qualityRules).toEqual(expect.arrayContaining(["q_map_rule"]))
+  })
+
   it("code_scaffold：design.tableMappings.engine 与目标表 payload.engine 不一致报 E_ENGINE_MISMATCH", async () => {
     const codeAgent = { id: acpId, session: { id: acpId, header: { id: acpId, cwd: root } } }
     const domain = "ENGINE"
     const docPath = `docs/${domain}/${domain}_数仓设计.md`
     const absolute = path.join(root, docPath)
     fs.mkdirSync(path.dirname(absolute), { recursive: true })
-    const base = [
-      "## 1. 文档信息", "", `业务域：${domain}`,
-      "## 2. 背景与目标", "", "（待补充）",
-      "## 3. 范围与边界", "", "（待补充）",
-      "## 4. 数据源与指标体系", "", "（待补充）",
-      "## 5. 指标定义", "", "（由结构化设计文档模型投影）",
-      "## 6. 数据清洗规则", "", "（由结构化设计文档模型投影）",
-      "## 7. 数据质量规则", "", "（由结构化设计文档模型投影）",
-      "## 8. 时效、口径与假设", "", "（待补充）",
-      "## 9. 验收与交付", "", "（由结构化设计文档模型投影）",
-    ].join("\n\n")
-    let model = emptyDesignDocModel()
+    const model = emptyDesignDocModel()
     model.design = {
       layers: [{ code: "dwd" }],
       tableMappings: [{
@@ -578,11 +636,7 @@ describe("DataForge designDoc 输入门禁", () => {
         materializes: [],
       }],
     }
-    const document = projectDesignDocModel(model, base)
-    model = normalizeDesignDocModel(model, { documentHash: sha256Text(document) })
-    const finalDocument = projectDesignDocModel(model, document)
-    fs.writeFileSync(absolute, finalDocument, "utf8")
-    writeDesignDocModel(root, docPath, model)
+    fs.writeFileSync(absolute, createDocumentFromDesignDocModel(model, domain), "utf8")
 
     const conflict = await host.call("code_scaffold", {
       templateId: "etl-dwd-hive-sql",

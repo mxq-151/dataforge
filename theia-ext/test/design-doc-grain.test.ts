@@ -19,18 +19,15 @@ function model(input: {
 } = {}): DesignDocModel {
   return {
     schemaVersion: DESIGN_DOC_SCHEMA_VERSION,
-    documentHash: 'a'.repeat(64),
     indicators: [{
       code: 'olist_m01_gmv',
-      proposedId: 'metric:olist_m01_gmv',
-      fields: { caliber: 'SUM(x)', grain: input.indicatorGrain ?? '订单商品行', caliberVersion: 'v1' },
+      fields: { grain: input.indicatorGrain ?? '订单商品行' },
     }],
     cleaningRules: [],
     qualityRules: [],
     acceptanceItems: [],
     deliveryObjects: [{
       code: 'dlv_sales_overview',
-      proposedId: 'delivery:olist/dlv_sales_overview',
       fields: { grain: input.deliveryGrain ?? '下单日 × 客户州' },
     }],
     openQuestions: [],
@@ -111,18 +108,15 @@ function supportModel(input: {
 } = {}): DesignDocModel {
   return {
     schemaVersion: DESIGN_DOC_SCHEMA_VERSION,
-    documentHash: 'a'.repeat(64),
     indicators: [{
       code: 'm',
-      proposedId: 'metric:m',
-      fields: { caliber: 'COUNT(*)', grain: input.indicatorGrain ?? '订单', caliberVersion: 'v1' },
+      fields: { grain: input.indicatorGrain ?? '订单' },
     }],
     cleaningRules: [],
     qualityRules: [],
     acceptanceItems: [],
     deliveryObjects: [{
       code: 'd',
-      proposedId: 'delivery:d',
       fields: { grain: input.deliveryGrain ?? '下单日' },
     }],
     openQuestions: [],

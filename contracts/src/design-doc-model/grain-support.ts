@@ -147,8 +147,9 @@ export function designDocGrainSupportIssues(
 
   // ── A 指标可算 ────────────────────────────────────────────────
   for (const indicator of model.indicators) {
-    if (indicator.changeStatus === 'removed') continue;
-    const atoms = parseGrain(indicator.fields?.grain ?? indicator.fields?.granularity).filter(Boolean);
+    const atoms = parseGrain(
+      indicator.fields?.grain ?? indicator.fields?.granularity ?? indicator.fields?.metricGrain,
+    ).filter(Boolean);
     if (atoms.length === 0) continue;
     const anchoringRows = mappings.filter(mapping => mapping.materializes.includes(indicator.code));
     if (anchoringRows.length === 0) continue;
@@ -203,7 +204,6 @@ export function designDocGrainSupportIssues(
 
   // ── B 交付可上卷 / C 时间方向 ──────────────────────────────────
   for (const delivery of model.deliveryObjects) {
-    if (delivery.changeStatus === 'removed') continue;
     const atoms = parseGrain(delivery.fields?.grain).filter(Boolean);
     if (atoms.length === 0) continue;
     const tables = mappings.filter(mapping => mapping.deliveryCode === delivery.code);

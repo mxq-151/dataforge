@@ -12,21 +12,10 @@ import { DataforgeService } from '../../dataforge-service';
 import { MarkdownDocumentService } from '../editor/markdown-document-service';
 import type { FileOpResult } from '../explorer/file-operations';
 import { isPathUnder, toRelativePath, getBaseName } from '../utils/pathUtils';
-import {
-  designDocModelPathForDoc,
-  designDocModelSchema,
-  verifyDesignDocModel,
-  type DesignDocModel,
-} from '@dataforge/contracts';
+import { designDocPathInfo } from '@dataforge/contracts';
 import { storageBindingCorpusApi, type StorageBindingCorpusFile } from '../api/storageBindingCorpus';
 
 const asMessage = (error: unknown): string => (error instanceof Error ? error.message : String(error));
-
-async function sha256(text: string): Promise<string> {
-  const bytes = new TextEncoder().encode(text);
-  const digest = await globalThis.crypto.subtle.digest('SHA-256', bytes);
-  return [...new Uint8Array(digest)].map(value => value.toString(16).padStart(2, '0')).join('');
-}
 
 export interface AssetsProposalPreview {
   ok: true;
@@ -58,14 +47,14 @@ export class AssetsProposalService {
   @inject(DataforgeService)
   protected readonly dataforge: DataforgeService;
 
-  /** 右键后只做只读模型/保存态检查，不写任何资产。 */
+  /** 右键后只做路径/保存态检查，不写任何资产。 */
   async preview(path: string): Promise<AssetsProposalPreview | { ok: false; error: string }> {
     try {
-      const loaded = await this.loadVerifiedModel(path);
-      if (!loaded.ok) return loaded;
-      const batchId = this.batchIdFor(loaded.docPath);
+      const resolved = await this.resolveDesignDocPath(path);
+      if (!resolved.ok) return resolved;
+      const batchId = this.batchIdFor(resolved.docPath);
       if (!batchId.ok) return batchId;
-      return { ok: true, batchId: batchId.value, docPath: loaded.docPath };
+      return { ok: true, batchId: batchId.value, docPath: resolved.docPath };
     } catch (error) {
       return { ok: false, error: asMessage(error) };
     }
@@ -82,9 +71,9 @@ export class AssetsProposalService {
 
   async submit(path: string): Promise<AssetsProposalResult> {
     try {
-      const loaded = await this.loadVerifiedModel(path);
-      if (!loaded.ok) return loaded;
-      const batchId = this.batchIdFor(loaded.docPath);
+      const resolved = await this.resolveDesignDocPath(path);
+      if (!resolved.ok) return resolved;
+      const batchId = this.batchIdFor(resolved.docPath);
       if (!batchId.ok) return batchId;
       const resolvedBatchId = batchId.value;
       const root = this.dataforge.projectWorkspaceRoot ?? this.dataforge.workspaceRoot;
@@ -94,7 +83,7 @@ export class AssetsProposalService {
         return { ok: false, error: '工作区未找到 docs/**/*.md、sql/{engine}/**/*.sql 或 ddl/{engine}/**/*.sql' };
       }
       // 只上传语料快照；后端解析设计文档/ETL SQL/DDL 并直接写入语义规约资产草稿与 StorageBinding 语料。
-      const uploaded = await storageBindingCorpusApi.upload({ files, designDocPath: loaded.docPath, batchId: resolvedBatchId });
+      const uploaded = await storageBindingCorpusApi.upload({ files, designDocPath: resolved.docPath, batchId: resolvedBatchId });
       return {
         ok: true,
         path,
@@ -150,47 +139,15 @@ export class AssetsProposalService {
     return out;
   }
 
-  protected async loadVerifiedModel(path: string): Promise<
-    { ok: true; model: DesignDocModel; docPath: string } | { ok: false; error: string }
+  /** 设计文档路径解析（docs/<域>/<域>_数仓设计.md）+ 编辑器脏检查；文档即唯一事实源，不读取 JSON 模型。 */
+  protected async resolveDesignDocPath(path: string): Promise<
+    { ok: true; docPath: string } | { ok: false; error: string }
   > {
     const docPathResult = this.relativeDocPath(path);
     if (!docPathResult.ok) return docPathResult;
-    const { docPath } = docPathResult;
     const dirty = this.dirtyReason(path);
     if (dirty) return { ok: false, error: dirty };
-
-    let document: string;
-    try {
-      document = (await this.fileService.read(URI.fromFilePath(path))).value;
-    } catch (error) {
-      return { ok: false, error: `读取设计文档失败：${asMessage(error)}` };
-    }
-
-    const pathInfo = designDocModelPathForDoc(docPath);
-    if (!pathInfo) {
-      return { ok: false, error: '只有 docs/<域>/<域>_数仓设计.md 可以提交回写语义规约' };
-    }
-    let model: DesignDocModel;
-    try {
-      const modelUri = this.modelUri(pathInfo.modelPath);
-      const raw = JSON.parse((await this.fileService.read(modelUri)).value) as unknown;
-      model = designDocModelSchema.parse(raw) as DesignDocModel;
-    } catch (error) {
-      return {
-        ok: false,
-        error: `读取结构化设计模型失败：${asMessage(error)}。请先由 docs-agent 通过 docs_designDoc 生成并定稿。`,
-      };
-    }
-
-    const actualDocumentHash = await sha256(document);
-    const verification = verifyDesignDocModel({ model, document, actualDocumentHash });
-    if (!verification.ok) {
-      return {
-        ok: false,
-        error: `设计文档模型未通过一致性校验：${verification.issues.map(issue => issue.message).join('；')}`,
-      };
-    }
-    return { ok: true, model, docPath };
+    return { ok: true, docPath: docPathResult.docPath };
   }
 
   protected relativeDocPath(path: string): { ok: true; docPath: string } | { ok: false; error: string } {
@@ -199,19 +156,10 @@ export class AssetsProposalService {
       return { ok: false, error: '设计文档必须位于当前项目工作区内' };
     }
     const docPath = toRelativePath(path, root);
-    if (!designDocModelPathForDoc(docPath)) {
+    if (!designDocPathInfo(docPath)) {
       return { ok: false, error: '只有 docs/<域>/<域>_数仓设计.md 可以提交回写语义规约' };
     }
     return { ok: true, docPath };
-  }
-
-  /** 模型与文档同属一个项目根；浏览器 FileService 使用 file URI 读取。 */
-  protected modelUri(modelRelativePath: string): URI {
-    const root = this.dataforge.projectWorkspaceRoot ?? this.dataforge.workspaceRoot;
-    if (!root) throw new Error('缺少当前项目工作区');
-    const base = root.replace(/[\\/]+$/, '');
-    const relative = modelRelativePath.replace(/\\/g, '/');
-    return URI.fromFilePath(`${base}/${relative}`);
   }
 
   protected dirtyReason(path: string): string | undefined {

@@ -71,7 +71,6 @@ export function buildMetricLineageGraph(model: DesignDocModel): MetricLineageGra
   };
 
   for (const item of model.indicators) {
-    if (item.changeStatus === 'removed') continue;
     const fields = item.fields ?? {};
     const sourceSpec = metricSourceSpecOf(item);
     const combine = sourceSpec?.combine ?? 'SINGLE';

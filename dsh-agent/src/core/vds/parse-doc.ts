@@ -1,9 +1,11 @@
 /** markdown 文档 → 模块/块树解析（00 §5.1 块模型；边界标记定位，非正则解析内容）。
  *
- * 模块：二级标题 `## <moduleId> <标题>`（REQ M0..M4 / DW N0..N6）。
+ * 模块：普通文档为二级标题 `## <moduleId> <标题>`（REQ M0..M4 / DW N0..N6）；
+ * merged-v2 设计文档按章节三级标题 `### n.m <标题>` 视为模块（1.1..1.7 / 2.1..2.8）。
  * 块：table-row（表格数据行）、fence（```df-entity EntityType entityId 围栏，
  * 含 info 行）、prose（空行定界段落）。行号 1 基闭区间。
  */
+import { isMergedDesignDoc } from "@dataforge/contracts"
 import type { Block, ModuleOutline } from "../../shared/model"
 import { fingerprint } from "./fingerprint"
 
@@ -19,6 +21,7 @@ export function parseDoc(artifact: string, content: string): ParsedDoc {
   const lines = content.split("\n")
   const blocks: Block[] = []
   const modules: ModuleOutline[] = []
+  const mergedDesign = isMergedDesignDoc(content)
 
   let currentModule: ModuleOutline | undefined
   let counters = new Map<string, number>()
@@ -36,20 +39,46 @@ export function parseDoc(artifact: string, content: string): ParsedDoc {
     const lineNo = i + 1
     const line = lines[i] ?? ""
 
-    // 二级标题 → 新模块
-    const heading = /^##\s+(\S+)\s*(.*)$/.exec(line)
-    if (heading) {
-      flushModule(lineNo - 1)
-      currentModule = {
-        moduleId: heading[1]!,
-        title: (heading[2] ?? "").trim(),
-        lineStart: lineNo,
-        lineEnd: lineNo,
-        blocks: [],
+    // merged-v2 设计文档：### n.m 标题 → 新模块
+    if (mergedDesign) {
+      const section = /^###\s+(\d+\.\d+)\s*(.*)$/.exec(line)
+      if (section) {
+        flushModule(lineNo - 1)
+        currentModule = {
+          moduleId: section[1]!,
+          title: (section[2] ?? "").trim(),
+          lineStart: lineNo,
+          lineEnd: lineNo,
+          blocks: [],
+        }
+        counters = new Map()
+        i += 1
+        continue
       }
-      counters = new Map()
-      i += 1
-      continue
+      // 部分标题 `## 1. 分析需求` / `## 2. 数仓设计`：结束上一章节，不单独成模块。
+      if (/^##\s/.test(line)) {
+        flushModule(lineNo - 1)
+        currentModule = undefined
+        counters = new Map()
+        i += 1
+        continue
+      }
+    } else {
+      // 二级标题 → 新模块
+      const heading = /^##\s+(\S+)\s*(.*)$/.exec(line)
+      if (heading) {
+        flushModule(lineNo - 1)
+        currentModule = {
+          moduleId: heading[1]!,
+          title: (heading[2] ?? "").trim(),
+          lineStart: lineNo,
+          lineEnd: lineNo,
+          blocks: [],
+        }
+        counters = new Map()
+        i += 1
+        continue
+      }
     }
 
     // fence 起始
@@ -172,8 +201,9 @@ export function parseDoc(artifact: string, content: string): ParsedDoc {
 
     // prose：空行定界
     if (line.trim() !== "") {
+      const headingPattern = mergedDesign ? /^#{2,3}\s/ : /^##\s/
       let j = i
-      while (j < lines.length && (lines[j] ?? "").trim() !== "" && !/^```/.test(lines[j] ?? "") && !/^##\s/.test(lines[j] ?? "") && !/^\s*\|/.test(lines[j] ?? "")) {
+      while (j < lines.length && (lines[j] ?? "").trim() !== "" && !/^```/.test(lines[j] ?? "") && !headingPattern.test(lines[j] ?? "") && !/^\s*\|/.test(lines[j] ?? "")) {
         j += 1
       }
       const block: Block = {

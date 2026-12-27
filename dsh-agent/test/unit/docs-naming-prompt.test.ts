@@ -28,9 +28,9 @@ afterAll(() => {
   fs.rmSync(root, { recursive: true, force: true })
 })
 
-/** 仅取「命名与版本契约」段，避免把自检 / 表格规范混入长度断言。 */
+/** 仅取「命名契约」段，避免把自检 / 表格规范混入长度断言。 */
 function namingContractBlock(): string {
-  const start = prompt.indexOf("# 命名与版本契约")
+  const start = prompt.indexOf("# 命名契约")
   const end = prompt.indexOf("# 提交前自检")
   expect(start).toBeGreaterThanOrEqual(0)
   expect(end).toBeGreaterThan(start)
@@ -38,14 +38,32 @@ function namingContractBlock(): string {
 }
 
 describe("docs-agent 系统提示词命名契约（精简版）", () => {
-  it("保留基础命名与版本契约 a~d", () => {
-    expect(prompt).toContain("# 命名与版本契约")
+  it("保留基础命名契约 a~c，删除版本号字段与升版纪律", () => {
+    expect(prompt).toContain("# 命名契约")
     expect(prompt).toContain("a. 条目编码 = 语义规约资产 ID 末段")
     expect(prompt).toContain("{分层}_{业务域}_{维度}_{指标主题}[_{周期}]")
     expect(prompt).toContain("d/h/w/m/y/r/f")
     expect(prompt).toContain("ods 保留源表名")
-    expect(prompt).toContain("c. 升版纪律")
-    expect(prompt).toContain("d. 粒度书写")
+    expect(prompt).toContain("c. 粒度书写")
+    expect(prompt).not.toContain("c. 升版纪律")
+    expect(prompt).not.toContain("caliberVersion")
+    expect(prompt).not.toContain("cleaningVersion")
+    expect(prompt).not.toContain("predecessorCleaning")
+    expect(prompt).not.toContain("assetId/proposedId")
+  })
+
+  it("提示词体现 Markdown 单一事实源与 2.1/2.8 物理映射归属", () => {
+    expect(prompt).toContain("Markdown 是设计与结构化模型的唯一事实源")
+    expect(prompt).not.toContain("禁止手改托管表格")
+    expect(prompt).not.toContain("托管章节禁止手改")
+    expect(prompt).not.toContain(".vds/design-docs/")
+    expect(prompt).toContain("2.8 物理实现映射")
+    expect(prompt).toContain("qualityMappings[].ruleType")
+    expect(prompt).toContain("E_DESIGN_DOC_FIELD_NOT_ALLOWED")
+    expect(prompt).toContain("2.1 与 2.8 为说明性章节，后端不解析")
+    expect(prompt).toContain("caliber-silent-change")
+    expect(prompt).toContain("operation=rebuild")
+    expect(prompt).toContain("删除行即删除条目")
   })
 
   it("不再内嵌 DDL 阶段的库表字段命名硬约束（避免系统提示词膨胀）", () => {
@@ -62,7 +80,7 @@ describe("docs-agent 系统提示词命名契约（精简版）", () => {
 
   it("命名契约段保持精简", () => {
     const block = namingContractBlock()
-    expect(block.length).toBeGreaterThan(600)
+    expect(block.length).toBeGreaterThan(500)
     expect(block.length).toBeLessThan(1600)
   })
 
@@ -123,7 +141,7 @@ describe("docs-agent 系统提示词命名契约（精简版）", () => {
   })
 
   it("包含值域与设计内容的真实证据反编造约束", () => {
-    expect(prompt).toContain("值域枚举（code/label/序号/父值/别名）必须来自真实证据")
+    expect(prompt).toContain("值域枚举（code/label/序号）必须来自真实证据")
     expect(prompt).toContain("禁止凭模型常识、地名/行业知识或经验补全码表")
     expect(prompt).toContain("无真实证据时不得登记该 ValueDomain")
     expect(prompt).toContain("value-domain-unused 会阻断")

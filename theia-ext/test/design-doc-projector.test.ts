@@ -11,7 +11,6 @@ import {
 function model(): DesignDocModel {
   return {
     schemaVersion: DESIGN_DOC_SCHEMA_VERSION,
-    documentHash: 'a'.repeat(64),
     indicators: [
       {
         code: 'olist_m01_gmv',
@@ -69,13 +68,6 @@ function model(): DesignDocModel {
           meaning: '按客户最新记录去重，保留最近一次有效记录',
           exception: '保留最新',
           owner: '数据组',
-          action: 'dedupe',
-          cleaningVersion: 'v4',
-          executionOrder: '1',
-          targetTable: 'olist_dwd.dwd_olist_order_fact_d',
-          targetFields: 'order_id',
-          targetLevel: 'row',
-          params: '{"keys":["order_id"],"keep":"last"}',
           remark: '客户去重备注',
         },
       },
@@ -85,10 +77,6 @@ function model(): DesignDocModel {
         fields: {
           meaning: '城市名称去空白并统一大小写',
           exception: '异常入质检清单',
-          action: 'trim',
-          cleaningVersion: 'v4',
-          targetLevel: 'field',
-          targetFields: 'customer_city',
           remark: '城市标准化备注',
         },
       },
@@ -99,8 +87,6 @@ function model(): DesignDocModel {
         name: '订单标识非空且唯一',
         fields: {
           meaning: '检查订单事实表 order_id 唯一',
-          type: 'PRIMARY_KEY_UNIQUE',
-          params: '{"keyColumns":["order_id"]}',
           acceptance: 'abnormal_cnt <= 0',
           severity: 'P0',
           handling: 'reject',
@@ -114,7 +100,6 @@ function model(): DesignDocModel {
         name: '有效订单指标一致性',
         fields: {
           meaning: '有效订单标记与有效订单指标口径一致',
-          type: 'METRIC_CONSISTENCY',
           acceptance: 'abnormal_cnt <= 0',
           metricRef: 'olist_m01_gmv',
           severity: 'P0',
@@ -155,7 +140,7 @@ function model(): DesignDocModel {
         valueType: 'string',
         source: '内嵌枚举',
         values: [
-          { code: 'INIT', label: '待支付', aliases: ['未支付'], ordinal: 10 },
+          { code: 'INIT', label: '待支付', ordinal: 10 },
           { code: 'PAID', label: '已支付' },
         ],
         usedBy: ['table:hive/olist_dwd/dwd_olist_order_fact_d/order_status'],
@@ -303,7 +288,7 @@ describe('设计文档后端解析对齐规范（merged-v2）', () => {
       source: '内嵌枚举',
       values: [
         { code: 'reg_n', label: '北部大区', ordinal: 1 },
-        { code: 'AC', label: '阿克里', parentCode: 'reg_n', aliases: ['Acre'], description: '州' },
+        { code: 'AC', label: '阿克里' },
       ],
       usedBy: ['table:hive/olist_dim/dim_olist_customer/customer_state'],
     }, {

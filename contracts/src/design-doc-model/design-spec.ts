@@ -86,8 +86,6 @@ export const VALUE_DOMAIN_LIMITS = {
   maxSharedValues: 5000,
   maxCodeLength: 128,
   maxLabelLength: 256,
-  maxDescriptionLength: 1024,
-  maxAliasesPerValue: 20,
 } as const;
 
 const col = (key: string, label: string, rule: string, required = true): DesignTableColumnSpec => ({
@@ -206,6 +204,45 @@ export const WAREHOUSE_DESIGN_TABLE_SPECS: DesignTableSpec[] = [
       col('remark', '备注', '别名用途/口径说明；未填写留空', false),
     ],
     rowRule: '一个字段一行，按字段「库.表.列」排序；2.7 只允许这一张表；仅标准维度字段/度量字段补充业务别名（如 product_category_en → 商品品类、品类、类目）；业务维度别名写入标准字段，通用对象同义词/查询词保留在 askdata 语义词典 YAML，不写入 2.7；可选单元格未声明留空，禁止写「—」。',
+  },
+  {
+    id: 'physicalTableMappings',
+    section: '2.1',
+    title: '物理表映射',
+    columns: [
+      col('code', '映射编码', '映射唯一编码（^[A-Za-z0-9][A-Za-z0-9_.:-]*$），一条映射一行'),
+      col('deliveryCode', '交付对象', '对应 1.4 deliveryObjects.code；ads 表必填，中间层可为空', false),
+      col('layer', '分层', 'ods/dwd/dws/ads/dim/dqc/tmp 之一，须已在 2.1 分层表声明（ods 除外）'),
+      col('physicalTable', '物理表（库.表）', '规范「库.表」（真实数据库名.物理表名），如 olist_dws.dws_olist_order_d'),
+      col('grain', '粒度', '一行代表的业务粒度；未声明留空', false),
+      col('engine', '引擎', '计算引擎（如 hive）；未声明留空，同时作为 2.5/2.6/2.7 字段引用 canonical 化的引擎来源（缺省 hive）', false),
+      col('materializes', '物化指标', '物化的指标编码列表，用「、」分隔；默认留空', false),
+      col('sources', '来源', '上游表「库.表」列表，用「、」分隔；未声明留空', false),
+    ],
+    rowRule: '一张物理表一行，按层顺序 ods→dwd→dws→ads→dim→dqc→tmp、同层按表名字典序排序；由 docs_designDoc operation=design 维护。',
+  },
+  {
+    id: 'cleaningPhysicalMappings',
+    section: '2.8',
+    title: '清洗物理映射',
+    columns: [
+      col('ruleCode', '规则编码', '必须存在于 2.3 清洗规则；一条规则只允许一条映射'),
+      col('sourceTable', '源表', '「库.表」列表，用「、」分隔；可留空', false),
+      col('targetTable', '目标表', '不带库前缀的裸表名（模型 targetTable 原值）'),
+    ],
+    rowRule: '一条清洗规则一行，按 cleaningMappings 数组顺序；目标表写裸表名，带库前缀由设计规范告警。',
+  },
+  {
+    id: 'qualityPhysicalMappings',
+    section: '2.8',
+    title: '质检物理映射',
+    columns: [
+      col('ruleCode', '规则编码', '必须存在于 2.4 质检规则；一条规则只允许一条映射'),
+      col('ruleType', '规则类型', '封闭词表：NOT_NULL / PRIMARY_KEY_UNIQUE / VALUE_RANGE / ROW_COUNT_FLUCTUATION / ROW_COUNT_MOM / UPSTREAM_DOWNSTREAM_RECON / METRIC_CONSISTENCY / VALUE_DOMAIN_CONFORM / UNIQUE_KEY / FOREIGN_KEY / REGEX_FORMAT'),
+      col('targetTable', '目标表', '不带库前缀的裸表名'),
+      col('targetField', '目标字段', '不带表前缀的裸列名；单字段规则（NOT_NULL/VALUE_RANGE）必填', false),
+    ],
+    rowRule: '一条质检规则一行，按 qualityMappings 数组顺序；规则类型只在 2.8.2 承载（2.4 无规则类型列）。',
   },
 ];
 
@@ -381,8 +418,7 @@ export function valueDomainAssetId(name: string): string {
 
 /**
  * 2.5 枚举值列渲染（对齐后端 DesignDocContractParser）：
- * 条目用「；」分隔，单条仅支持 `code=label（序号:n）`；后端只解析 code/label/ordinal，
- * aliases/description/parentCode 不进入文档枚举值单元格，避免污染 label 或触发拆分错误。
+ * 条目用「；」分隔，单条仅支持 `code=label（序号:n）`（模型仅承载 code/label/ordinal）。
  */
 export function formatValueDomainValues(values: readonly WarehouseDesignValueDomainValue[]): string {
   const rows = (values ?? []).map((value) => {
@@ -625,7 +661,7 @@ export interface ResolvedQualityDesignFields {
   trigger: string;
 }
 
-/** 2.4 质检规则各列的有效值：mapping 覆盖需求侧声明，再归一为规范词表。 */
+/** 2.4 质检规则各列的有效值：ruleType 优先取 2.8.2 映射（2.4 无规则类型列），业务字段以 2.4 规则条目为权威。 */
 export function resolveQualityDesignFields(
   item: DesignDocItem,
   mapping?: WarehouseDesignQualityMapping,
@@ -634,12 +670,12 @@ export function resolveQualityDesignFields(
   const text = (value: unknown): string => String(value ?? '').trim();
   const ruleTypeRaw = text(mapping?.ruleType) || text(fields.type ?? fields.ruleType);
   const ruleType = normalizeQualityRuleType(ruleTypeRaw) || ruleTypeRaw;
-  const severityRaw = text(mapping?.severity) || text(fields.severity);
+  const severityRaw = text(fields.severity) || text(mapping?.severity);
   const normalizedSeverity = normalizeQualitySeverity(severityRaw);
   const severity = /^P[0-2]$/.test(normalizedSeverity) ? normalizedSeverity : severityRaw;
-  const handlingRaw = text(mapping?.handling) || text(fields.handling ?? fields.remediation);
+  const handlingRaw = text(fields.handling ?? fields.remediation) || text(mapping?.handling);
   const handling = normalizeQualityHandling(handlingRaw) || handlingRaw;
-  const triggerRaw = text(mapping?.trigger) || text(fields.trigger);
+  const triggerRaw = text(fields.trigger) || text(mapping?.trigger);
   const trigger = normalizeQualityTrigger(triggerRaw) || triggerRaw || 'on-load';
   return { ruleTypeRaw, ruleType, severityRaw, severity, handlingRaw, handling, triggerRaw, trigger };
 }
@@ -658,10 +694,6 @@ const VALUE_DOMAIN_NAME_PATTERN = VALUE_DOMAIN_CODE_PATTERN;
 const DECIMAL_PATTERN = /^(0(\.\d+)?|[1-9]\d*(\.\d+)?|-([1-9]\d*(\.\d+)?|0\.\d*[1-9]\d*))$/;
 const INTEGER_PATTERN = /^-?\d+$/;
 const DATE_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
-
-function normalizeMatchTerm(raw: unknown): string {
-  return String(raw ?? '').normalize('NFKC').trim().replace(/\s+/g, ' ').toLowerCase();
-}
 
 function isValidDateString(value: string): boolean {
   if (!DATE_PATTERN.test(value)) return false;
@@ -1643,7 +1675,6 @@ export function metricSemspecSpecIssues(model: DesignDocModel): WarehouseDesignS
   const mappingByBareTable = new Map(tableMappings.map(mapping => [normalizeDesignTableName(mapping.table), mapping]));
 
   for (const indicator of model.indicators) {
-    if (indicator.changeStatus === 'removed') continue;
     const code = indicator.code;
     const fields = indicator.fields ?? {};
     const text = (key: string): string => String(fields[key] ?? '').trim();
@@ -1899,7 +1930,7 @@ function parseRawAliasInput(raw: unknown, add: (code: string, message: string) =
 /** 指标别名（Metric.payload.aliases / R-A1）设计规范校验。 */
 export function aliasSpecIssues(model: DesignDocModel): WarehouseDesignSpecIssue[] {
   const issues: WarehouseDesignSpecIssue[] = [];
-  const activeIndicators = model.indicators.filter(item => item.changeStatus !== 'removed');
+  const activeIndicators = model.indicators;
   const nameOwners = new Map<string, string>();
   for (const indicator of activeIndicators) {
     const normalized = normalizeAliasTerm(designDocItemDisplayName(indicator));
@@ -2056,8 +2087,6 @@ export function valueDomainSpecIssues(model: DesignDocModel): WarehouseDesignSpe
     }
     const exactCodes = new Set<string>();
     const numericKeys = new Set<string>();
-    const termOwner = new Map<string, string>();
-    const parentByCode = new Map<string, string>();
     for (const value of values) {
       const code = String(value.code ?? '').trim();
       if (!code) {
@@ -2094,77 +2123,8 @@ export function valueDomainSpecIssues(model: DesignDocModel): WarehouseDesignSpe
       if (label !== undefined && /[;；\r\n]/.test(label)) {
         add('invalid-value-domain-value-label', ref, `值域 ${rawName} 的 values[].label 不得包含「；」或换行（后端按「；」分隔枚举项）：${code}`);
       }
-      const description = value.description === undefined ? undefined : String(value.description);
-      if (description !== undefined && description.length > VALUE_DOMAIN_LIMITS.maxDescriptionLength) {
-        add('invalid-value-domain-value-description', ref, `值域 ${rawName} 的 values[].description 长度超过上限 ${VALUE_DOMAIN_LIMITS.maxDescriptionLength}：${code}`);
-      }
       if (value.ordinal !== undefined && value.ordinal !== null && !Number.isInteger(value.ordinal)) {
         add('invalid-value-domain-value-ordinal', ref, `值域 ${rawName} 的 values[].ordinal 必须是整数：${code}`);
-      }
-      const aliases: string[] = [];
-      if (value.aliases !== undefined) {
-        if (!Array.isArray(value.aliases)) {
-          add('invalid-value-domain-value-aliases', ref, `值域 ${rawName} 的 values[].aliases 必须是字符串数组：${code}`);
-        } else {
-          if (value.aliases.length > VALUE_DOMAIN_LIMITS.maxAliasesPerValue) {
-            add('invalid-value-domain-value-aliases', ref, `值域 ${rawName} 的 values[].aliases 个数超过上限 ${VALUE_DOMAIN_LIMITS.maxAliasesPerValue}：${code}`);
-          }
-          for (const alias of value.aliases) {
-            const aliasText = String(alias ?? '');
-            if (!aliasText.trim()) {
-              add('invalid-value-domain-value-aliases', ref, `值域 ${rawName} 的 aliases 元素必须是非空字符串：${code}`);
-              continue;
-            }
-            if (aliasText.length > VALUE_DOMAIN_LIMITS.maxLabelLength) {
-              add('invalid-value-domain-value-aliases', ref, `值域 ${rawName} 的 alias 长度超过上限 ${VALUE_DOMAIN_LIMITS.maxLabelLength}：${aliasText}`);
-            }
-            aliases.push(aliasText);
-          }
-        }
-      }
-      if (value.parentCode !== undefined) {
-        const parentCode = String(value.parentCode ?? '').trim();
-        if (!parentCode) {
-          add('invalid-value-domain-parent', ref, `值域 ${rawName} 的 values[].parentCode 必须是非空字符串：${code}`);
-        } else {
-          parentByCode.set(code, parentCode);
-        }
-      }
-      const terms = [
-        code,
-        ...(label !== undefined && label.trim() ? [label] : []),
-        ...aliases,
-      ];
-      for (const term of terms) {
-        const normalized = normalizeMatchTerm(term);
-        if (!normalized) continue;
-        const owner = termOwner.get(normalized);
-        if (owner && owner !== code) {
-          add('value-domain-term-conflict', ref, `值域 ${rawName} 归一化冲突："${term}" 同时映射到 ${owner} 与 ${code}`);
-        } else if (!owner) {
-          termOwner.set(normalized, code);
-        }
-      }
-    }
-    for (const [child, parent] of parentByCode) {
-      if (child === parent) {
-        add('value-domain-parent-self', ref, `值域 ${rawName} 的 parentCode 不得指向自身：${child}`);
-        continue;
-      }
-      if (!exactCodes.has(parent)) {
-        add('value-domain-parent-missing', ref, `值域 ${rawName} 的 parentCode 不存在于 values：${child} -> ${parent}`);
-      }
-    }
-    for (const start of parentByCode.keys()) {
-      const seen = new Set<string>();
-      let current: string | undefined = start;
-      while (current) {
-        if (seen.has(current)) {
-          add('value-domain-parent-cycle', ref, `值域 ${rawName} 的 parentCode 存在环：${start}`);
-          break;
-        }
-        seen.add(current);
-        current = parentByCode.get(current);
       }
     }
     const usedBySeen = new Set<string>();
@@ -2214,7 +2174,7 @@ export function metricDrillSpecIssues(model: DesignDocModel): WarehouseDesignSpe
   const add = (code: string, itemRef: string, message: string, itemType = 'metricDrills') => {
     issues.push({ code, ...issueBackendCodeFields(code), itemType, itemRef, severity: 'error', message });
   };
-  const activeIndicators = model.indicators.filter(item => item.changeStatus !== 'removed');
+  const activeIndicators = model.indicators;
   const indicatorCodes = new Set(activeIndicators.map(item => item.code));
   const seenMetrics = new Set<string>();
   const drills = model.design?.metricDrills ?? [];
@@ -2338,16 +2298,14 @@ export interface WarehouseDesignSpecIssue {
 
 const QUALITY_ACCEPTANCE_PATTERN = /^(abnormal_cnt|abnormal_rate|pass_rate)\s*(<=|>=|=|<|>)\s*-?\d+(?:\.\d+)?%?$/;
 
-/** 2.4 验收标准：优先 acceptance，兼容旧模型 threshold/acceptanceCriteria。 */
-export function resolveQualityAcceptance(item: DesignDocItem, mapping?: WarehouseDesignQualityMapping): string {
+/** 2.4 验收标准：以 2.4 规则条目字段为唯一权威（不再读 2.8 映射的 acceptance/threshold 兜底）。 */
+export function resolveQualityAcceptance(item: DesignDocItem, _mapping?: WarehouseDesignQualityMapping): string {
   const fields = item.fields ?? {};
   const text = (value: unknown): string => String(value ?? '').trim();
   return text(fields.acceptance)
     || text(fields.acceptanceCriteria)
     || text(fields.criteria)
-    || text(mapping?.acceptance)
-    || text(fields.threshold)
-    || text(mapping?.threshold);
+    || text(fields.threshold);
 }
 
 /** 2.3 / 2.4 新规范列校验：编码格式、业务含义、验收标准、metricRef 条件必填与 2.2 引用。 */
@@ -2356,13 +2314,12 @@ export function designRuleColumnSpecIssues(model: DesignDocModel): WarehouseDesi
   const push = (code: string, itemType: string, itemRef: string, message: string) => {
     issues.push({ code, ...issueBackendCodeFields(code), itemType, itemRef, severity: 'error', message });
   };
-  const activeIndicators = model.indicators.filter(item => item.changeStatus !== 'removed');
+  const activeIndicators = model.indicators;
   const indicatorCodes = new Set(activeIndicators.map(item => item.code));
   const qualityMappingByRule = new Map(
     (model.design?.qualityMappings ?? []).map(mapping => [String(mapping.ruleCode ?? '').trim(), mapping]),
   );
   for (const rule of model.cleaningRules) {
-    if (rule.changeStatus === 'removed') continue;
     if (!METRIC_CODE_PATTERN.test(rule.code)) {
       push('cleaning-code-invalid', 'cleaningRules', rule.code, `清洗规则编码 ${rule.code} 非法：必须匹配 ^[a-z][a-z0-9_]*$`);
     }
@@ -2376,7 +2333,6 @@ export function designRuleColumnSpecIssues(model: DesignDocModel): WarehouseDesi
     }
   }
   for (const rule of model.qualityRules) {
-    if (rule.changeStatus === 'removed') continue;
     const mapping = qualityMappingByRule.get(String(rule.code ?? '').trim());
     const fields = rule.fields ?? {};
     if (!METRIC_CODE_PATTERN.test(rule.code)) {
@@ -2450,7 +2406,6 @@ export function warehouseDesignSpecIssues(model: DesignDocModel): WarehouseDesig
   ] as const) {
     const collectionLabel = collection === 'indicators' ? '指标' : collection === 'cleaningRules' ? '清洗规则' : '质检规则';
     for (const item of items) {
-      if (item.changeStatus === 'removed') continue;
       const declaredName = String(item.name ?? '').trim();
       const fieldName = String(item.fields?.name ?? '').trim();
       if (declaredName && fieldName && declaredName !== fieldName) {
@@ -2469,7 +2424,6 @@ export function warehouseDesignSpecIssues(model: DesignDocModel): WarehouseDesig
     }
   }
   for (const item of model.indicators) {
-    if (item.changeStatus === 'removed') continue;
     const freshnessRaw = String(item.fields?.refresh ?? item.fields?.updateFrequency ?? '').trim();
     if (freshnessRaw && !normalizeMetricFreshness(freshnessRaw)) {
       push(
@@ -2564,9 +2518,7 @@ export function warehouseDesignSpecIssues(model: DesignDocModel): WarehouseDesig
     }
   }
 
-  const activeCleaning = new Map(
-    model.cleaningRules.filter(item => item.changeStatus !== 'removed').map(item => [item.code, item]),
-  );
+  const activeCleaning = new Map(model.cleaningRules.map(item => [item.code, item]));
   const seenCleaning = new Set<string>();
   for (const mapping of design.cleaningMappings ?? []) {
     const ruleCode = String(mapping.ruleCode ?? '').trim();
@@ -2582,7 +2534,7 @@ export function warehouseDesignSpecIssues(model: DesignDocModel): WarehouseDesig
     if (!rule) {
       push(
         'error', 'unknown-cleaning-rule', 'cleaningMappings', ruleCode,
-        `清洗映射 ${mapping.code} 的 ruleCode ${ruleCode} 不在设计文档模型的清洗规则中`,
+        `清洗映射 ${ruleCode} 的 ruleCode 不在设计文档模型的清洗规则中`,
       );
     } else {
       const rawLevel = String(rule.fields?.targetLevel ?? '').trim().toLowerCase();
@@ -2603,32 +2555,6 @@ export function warehouseDesignSpecIssues(model: DesignDocModel): WarehouseDesig
       push(
         'warning', 'noncanonical-table-ref', 'cleaningMappings', ruleCode,
         `清洗规则 ${ruleCode} 的目标表 "${targetTableRaw}" 不是规范写法，应只写不带库前缀的表名 ${normalizeDesignTableName(targetTableRaw)}`,
-      );
-    }
-    const targetLayer = String(mapping.targetLayer ?? '').trim().toLowerCase();
-    if (!targetLayer) {
-      push(
-        'error', 'cleaning-target-layer-missing', 'cleaningMappings', ruleCode,
-        `清洗规则 ${ruleCode} 的物理实现映射缺少目标层 targetLayer`,
-      );
-    } else if (!isDesignLayerCode(targetLayer)) {
-      push(
-        'error', 'invalid-mapping-layer', 'cleaningMappings', ruleCode,
-        `清洗规则 ${ruleCode} 的目标层库前缀 ${targetLayer} 非法（只允许 ${WAREHOUSE_LAYER_ORDER.join('/')}）`,
-      );
-    } else if (declaredLayers.size > 0 && !declaredLayers.has(targetLayer)) {
-      push(
-        'error', 'cleaning-target-layer-undeclared', 'cleaningMappings', ruleCode,
-        `清洗规则 ${ruleCode} 的目标层 ${targetLayer} 未在 layers 中声明`,
-      );
-    }
-    const cleaningTargetTable = targetTableRaw ? normalizeDesignTableName(targetTableRaw) : '';
-    const cleaningTargetDb = tableDatabaseIndex.get(cleaningTargetTable) || targetLayer;
-    const cleaningTargetRef = canonicalTableRef(cleaningTargetDb, cleaningTargetTable);
-    if (targetLayer && targetTableRaw && !isCanonicalTableReference(cleaningTargetRef)) {
-      push(
-        'error', 'invalid-table-ref-format', 'cleaningMappings', ruleCode,
-        `清洗规则 ${ruleCode} 的物理目标 "${cleaningTargetRef}" 不是规范「库.表」格式（库=真实数据库名，表=小写字母/数字/下划线）`,
       );
     }
     if (mapping.sourceTable) {
@@ -2654,9 +2580,7 @@ export function warehouseDesignSpecIssues(model: DesignDocModel): WarehouseDesig
     // 2.3 仅保留规则元数据；实现表达式 SQL 由 ETL SQL 的 @cleaning 锚点承接。
   }
 
-  const activeQuality = new Map(
-    model.qualityRules.filter(item => item.changeStatus !== 'removed').map(item => [item.code, item]),
-  );
+  const activeQuality = new Map(model.qualityRules.map(item => [item.code, item]));
   const seenQuality = new Set<string>();
   for (const mapping of design.qualityMappings ?? []) {
     const ruleCode = String(mapping.ruleCode ?? '').trim();
@@ -2672,7 +2596,7 @@ export function warehouseDesignSpecIssues(model: DesignDocModel): WarehouseDesig
     if (!rule) {
       push(
         'error', 'unknown-quality-rule', 'qualityMappings', ruleCode,
-        `质检映射 ${mapping.code} 的 ruleCode ${ruleCode} 不在设计文档模型的质检规则中`,
+        `质检映射 ${ruleCode} 的 ruleCode 不在设计文档模型的质检规则中`,
       );
       continue;
     }
@@ -2748,9 +2672,12 @@ export function warehouseDesignSpecIssues(model: DesignDocModel): WarehouseDesig
     }
     // 2.4 仅保留规则元数据；检查 SQL 由 sql/hive/quality/*.sql 的 @quality 锚点承接。
   }
-  // 质检规则词表校验覆盖所有活跃规则（不依赖是否存在 qualityMappings）。
+  // 质检规则词表校验覆盖所有活跃规则（ruleType 由 2.8.2 质检物理映射承载，缺失映射时按规则字段兜底）。
+  const qualityMappingByRule = new Map(
+    (design.qualityMappings ?? []).map(mapping => [String(mapping.ruleCode ?? '').trim(), mapping]),
+  );
   for (const rule of activeQuality.values()) {
-    const resolved = resolveQualityDesignFields(rule);
+    const resolved = resolveQualityDesignFields(rule, qualityMappingByRule.get(rule.code));
     if (!normalizeQualityRuleType(resolved.ruleTypeRaw)) {
       push(
         'error', 'invalid-quality-rule-type', 'qualityRules', rule.code,

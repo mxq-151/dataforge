@@ -47,6 +47,7 @@ export const DESIGN_SECTIONS: MergedDocumentSection[] = [
   { no: '2.5', title: '值域定义', managed: true, placeholder: '（待设计轮定义）' },
   { no: '2.6', title: '字段层级', managed: true, placeholder: '（待设计轮定义）' },
   { no: '2.7', title: '字段别名', managed: true, placeholder: '（待设计轮定义）' },
+  { no: '2.8', title: '物理实现映射', managed: true, placeholder: '（暂无物理实现映射）' },
 ]
 
 export const MERGED_DOCUMENT_PARTS: MergedDocumentPart[] = [
@@ -58,6 +59,7 @@ export const MERGED_DOCUMENT_INTRO = [
   '> 本文档合并两部分：**1. 分析需求**用业务语言描述要做什么（面向业务方评审）；',
   '> **2. 数仓设计**用技术语言描述如何实现（面向数据工程）。',
   '> 指标定义、数据清洗、质检规则、值域定义、字段层级、字段别名只在第 2 部分各保留唯一一张表，',
-  '> 供后端语料解析；第 1 部分不再重复建表。业务条目经 docs_designDoc upsert/finalize 维护，',
-  '> 分层与物理表映射经 docs_designDoc operation=design 维护；请勿手改托管表格。',
+  '> 物理实现映射统一在 2.8 承载；列头与单元格格式按 2.1~2.8 规范固定（2.2~2.7 供后端语料解析），',
+  '> 第 1 部分不再重复建表。本文档是设计与结构化模型的唯一事实源：可按模块审阅、行级修订，',
+  '> 写入前由 docs_designDoc validate 校验列头/单元格格式与引用闭合。',
 ].join('\n')

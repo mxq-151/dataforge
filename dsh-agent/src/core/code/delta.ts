@@ -27,16 +27,34 @@ export interface CodeTaskDelta {
   affectedTables: AffectedTableDelta[]
 }
 
-function deltaItems(items: DesignDocItem[] | undefined): DesignDeltaItem[] {
+function codeKey(value: string): string {
+  return String(value ?? "").trim().toLowerCase()
+}
+
+function itemChanged(before: DesignDocItem, current: DesignDocItem): boolean {
+  return JSON.stringify({ name: before.name, fields: before.fields ?? {} })
+    !== JSON.stringify({ name: current.name, fields: current.fields ?? {} })
+}
+
+function deltaItems(current: DesignDocItem[] | undefined, baseline: DesignDocItem[] | undefined): DesignDeltaItem[] {
   const out: DesignDeltaItem[] = []
-  for (const item of items ?? []) {
-    const status = item.changeStatus
-    if (status !== "added" && status !== "changed" && status !== "removed") continue
-    out.push({
-      code: item.code,
-      ...(item.name ? { name: item.name } : {}),
-      status,
-    })
+  const currentItems = current ?? []
+  const baseItems = baseline ?? []
+  const baseByCode = new Map(baseItems.map(item => [codeKey(item.code), item]))
+  const currentCodes = new Set(currentItems.map(item => codeKey(item.code)))
+  for (const item of currentItems) {
+    const before = baseByCode.get(codeKey(item.code))
+    if (!before) {
+      out.push({ code: item.code, ...(item.name ? { name: item.name } : {}), status: "added" })
+      continue
+    }
+    if (itemChanged(before, item)) {
+      out.push({ code: item.code, ...(item.name ? { name: item.name } : {}), status: "changed" })
+    }
+  }
+  for (const item of baseItems) {
+    if (currentCodes.has(codeKey(item.code))) continue
+    out.push({ code: item.code, ...(item.name ? { name: item.name } : {}), status: "removed" })
   }
   return out
 }
@@ -48,13 +66,25 @@ function bareTable(value: string | undefined): string {
   return last.trim().toLowerCase()
 }
 
-/** 汇总设计模型里相对上一版的增量项，并映射到受影响的目标表映射。 */
-export function buildDesignDelta(model?: DesignDocModel | null): CodeTaskDelta {
-  const metrics = deltaItems(model?.indicators)
-  const cleaningRules = deltaItems(model?.cleaningRules)
-  const qualityRules = deltaItems(model?.qualityRules)
-  const deliveryObjects = deltaItems(model?.deliveryObjects)
-  const mappings = model?.design?.tableMappings ?? []
+/** 汇总当前设计模型相对基线快照的增量项，并映射到受影响的目标表映射。 */
+export function buildDesignDelta(
+  current?: DesignDocModel | null,
+  baseline?: DesignDocModel | null,
+): CodeTaskDelta {
+  const empty: CodeTaskDelta = {
+    hasChanges: false,
+    metrics: [],
+    cleaningRules: [],
+    qualityRules: [],
+    deliveryObjects: [],
+    affectedTables: [],
+  }
+  if (!current || !baseline) return empty
+  const metrics = deltaItems(current.indicators, baseline.indicators)
+  const cleaningRules = deltaItems(current.cleaningRules, baseline.cleaningRules)
+  const qualityRules = deltaItems(current.qualityRules, baseline.qualityRules)
+  const deliveryObjects = deltaItems(current.deliveryObjects, baseline.deliveryObjects)
+  const mappings = current.design?.tableMappings ?? []
 
   const affected = new Map<string, AffectedTableDelta>()
   const addMapping = (mapping: WarehouseDesignTableMapping | undefined, reason: string) => {
@@ -93,16 +123,12 @@ export function buildDesignDelta(model?: DesignDocModel | null): CodeTaskDelta {
   }
   for (const rule of cleaningRules) {
     const reason = `cleaning:${rule.code}`
-    const hit = (model?.design?.cleaningMappings ?? []).find((mapping) =>
-      mapping.ruleCode === rule.code || mapping.code === rule.code,
-    )
+    const hit = (current.design?.cleaningMappings ?? []).find((mapping) => mapping.ruleCode === rule.code)
     if (hit) addMapping(findTableMapping(hit.targetTable, hit.targetLayer), reason)
   }
   for (const rule of qualityRules) {
     const reason = `quality:${rule.code}`
-    const hit = (model?.design?.qualityMappings ?? []).find((mapping) =>
-      mapping.ruleCode === rule.code || mapping.code === rule.code,
-    )
+    const hit = (current.design?.qualityMappings ?? []).find((mapping) => mapping.ruleCode === rule.code)
     if (hit) addMapping(findTableMapping(hit.targetTable, undefined), reason)
   }
 

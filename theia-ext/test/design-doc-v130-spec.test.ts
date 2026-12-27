@@ -22,7 +22,6 @@ function metric(overrides: Partial<DesignDocItem> = {}, fields: Record<string, s
   return {
     code: 'm01_gmv',
     name: 'GMV',
-    proposedId: 'metric:m01_gmv',
     fields: {
       remark: 'GMV 备注',
       grain: '订单',
@@ -35,7 +34,6 @@ function metric(overrides: Partial<DesignDocItem> = {}, fields: Record<string, s
       direction: 'higher_better',
       rounding: '2',
       owner: '数据组',
-      caliberVersion: 'v1',
       ...fields,
     },
     ...overrides,
@@ -46,13 +44,11 @@ function model(indicators?: DesignDocItem[], designOverrides: Record<string, unk
   const activeIndicators = indicators ?? [metric()];
   return {
     schemaVersion: DESIGN_DOC_SCHEMA_VERSION,
-    documentHash: 'a'.repeat(64),
     indicators: activeIndicators,
     cleaningRules: [{
       code: 'cln_a',
       name: '金额清洗',
-      proposedId: 'cleaning:dw/cln_a',
-      fields: { meaning: '金额缺失按 0 填充', action: 'fill-missing', cleaningVersion: 'v2', targetLevel: 'field', targetFields: 'pay_amt', remark: '清洗备注' },
+      fields: { meaning: '金额缺失按 0 填充', remark: '清洗备注' },
     }],
     qualityRules: [],
     acceptanceItems: [],
@@ -66,10 +62,10 @@ function model(indicators?: DesignDocItem[], designOverrides: Record<string, unk
         database: 'olist_dws',
         table: 'dws_order_d',
         engine: 'hive',
-        materializes: activeIndicators.filter(item => item.changeStatus !== 'removed').map(item => item.code),
+        materializes: activeIndicators.map(item => item.code),
         sources: ['olist_dwd.dwd_order'],
       }],
-      metricDrills: activeIndicators.filter(item => item.changeStatus !== 'removed').map(item => ({
+      metricDrills: activeIndicators.map(item => ({
         metricCode: item.code,
         sliceableBy: ['olist_dim.dim_customer.customer_state'],
       })),
@@ -160,7 +156,7 @@ describe('2.3/2.4 规则列校验（design-spec）', () => {
 
     const missingAcceptance = model();
     missingAcceptance.qualityRules = [{
-      code: 'q01', name: '非空', proposedId: 'quality:q01',
+      code: 'q01', name: '非空',
       fields: { meaning: '非空检查', type: 'NOT_NULL', severity: 'P0', handling: 'reject', trigger: 'on-load', remark: '备注' },
     }];
     assert.ok(specCodes(missingAcceptance).includes('quality-acceptance-missing'));
@@ -169,7 +165,7 @@ describe('2.3/2.4 规则列校验（design-spec）', () => {
 
     const metricConsistency = model();
     metricConsistency.qualityRules = [{
-      code: 'q02', name: '指标一致', proposedId: 'quality:q02',
+      code: 'q02', name: '指标一致',
       fields: { meaning: '指标一致性', type: 'METRIC_CONSISTENCY', acceptance: 'abnormal_cnt <= 0', severity: 'P0', handling: 'quarantine', trigger: 'periodic', remark: '备注' },
     }];
     assert.ok(specCodes(metricConsistency).includes('quality-metric-ref-missing'));
@@ -180,7 +176,7 @@ describe('2.3/2.4 规则列校验（design-spec）', () => {
 
     const notAllowed = model();
     notAllowed.qualityRules = [{
-      code: 'q03', name: '非空', proposedId: 'quality:q03',
+      code: 'q03', name: '非空',
       fields: { meaning: '非空', type: 'NOT_NULL', acceptance: 'abnormal_cnt <= 0', metricRef: 'm01_gmv', severity: 'P0', handling: 'reject', trigger: 'on-load', remark: '备注' },
     }];
     assert.ok(specCodes(notAllowed).includes('quality-metric-ref-not-allowed'));
@@ -194,11 +190,11 @@ describe('别名规范校验（design-spec）', () => {
     assert.ok(specCodes(model([metric({}, { aliases: '["交易额","交易额"]' })])).includes('metric-alias-duplicate'));
     assert.ok(specCodes(model([
       metric(),
-      metric({ code: 'm02', name: '成交额', proposedId: 'metric:m02' }, { aliases: '["GMV"]' }),
+      metric({ code: 'm02', name: '成交额' }, { aliases: '["GMV"]' }),
     ])).includes('metric-alias-name-conflict'));
     assert.ok(specCodes(model([
       metric({}, { aliases: '["交易额"]' }),
-      metric({ code: 'm02', name: '订单数', proposedId: 'metric:m02' }, { aliases: '["交易额"]' }),
+      metric({ code: 'm02', name: '订单数' }, { aliases: '["交易额"]' }),
     ])).includes('metric-alias-cross-conflict'));
   });
 

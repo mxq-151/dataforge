@@ -2,8 +2,6 @@
 import { z } from 'zod';
 import { DESIGN_DOC_SCHEMA_VERSION } from './types';
 
-const hashSchema = z.string().regex(/^(?:sha256:)?[a-fA-F0-9]{64}$/, '必须是 sha256 十六进制摘要');
-
 const metricSourceTablePattern = /^[a-z][a-z0-9_]*\.[a-z0-9_]+$/;
 const metricSourceTimeFieldPattern = /^[A-Za-z_][A-Za-z0-9_]*$/;
 const metricSourceDrillableFieldPattern = /^[A-Za-z_][A-Za-z0-9_]*\.[A-Za-z_][A-Za-z0-9_]*\.[A-Za-z_][A-Za-z0-9_]*$/;
@@ -60,13 +58,7 @@ export const metricWindowSpecSchema = z.object({
 export const designDocItemSchema = z.object({
   code: z.string().trim().min(1).max(160),
   name: z.string().optional(),
-  assetId: z.string().optional(),
-  proposedId: z.string().optional(),
-  docRef: z.string().optional(),
   fields: z.record(z.string(), z.string()).default({}),
-  extra: z.record(z.string(), z.unknown()).optional(),
-  changeStatus: z.enum(['added', 'changed', 'removed', 'unchanged']).optional(),
-  contentHash: z.string().optional(),
 }).passthrough();
 
 export const designDocOpenQuestionSchema = z.object({
@@ -96,30 +88,20 @@ export const warehouseDesignTableMappingSchema = z.object({
 }).passthrough();
 
 export const warehouseDesignCleaningMappingSchema = z.object({
-  code: z.string().trim().min(1).max(160),
   ruleCode: z.string().trim().min(1),
   sourceTable: z.string().optional(),
   targetTable: z.string().optional(),
   targetLayer: z.string().optional(),
-  engine: z.string().optional(),
-  targetFields: z.string().optional(),
-  targetLevel: z.string().optional(),
-  params: z.string().optional(),
-  exception: z.string().optional(),
   meaning: z.string().optional(),
+  exception: z.string().optional(),
   owner: z.string().optional(),
-  priority: z.string().optional(),
-  executionOrder: z.string().optional(),
-  version: z.string().optional(),
 }).passthrough();
 
 export const warehouseDesignQualityMappingSchema = z.object({
-  code: z.string().trim().min(1).max(160),
   ruleCode: z.string().trim().min(1),
   targetTable: z.string().optional(),
   targetField: z.string().optional(),
   ruleType: z.string().optional(),
-  params: z.string().optional(),
   threshold: z.string().optional(),
   acceptance: z.string().optional(),
   metricRef: z.string().optional(),
@@ -145,10 +127,7 @@ export const warehouseDesignGrainVocabularySchema = z.object({
 export const warehouseDesignValueDomainValueSchema = z.object({
   code: z.string().trim().min(1).max(128),
   label: z.string().optional(),
-  description: z.string().optional(),
-  aliases: z.array(z.string().trim().min(1)).optional(),
   ordinal: z.number().int().optional(),
-  parentCode: z.string().optional(),
 }).strict();
 
 export const warehouseDesignValueDomainSchema = z.object({
@@ -193,7 +172,6 @@ export const warehouseDesignSchema = z.object({
 
 export const designDocModelSchema = z.object({
   schemaVersion: z.literal(DESIGN_DOC_SCHEMA_VERSION),
-  documentHash: hashSchema,
   indicators: z.array(designDocItemSchema).default([]),
   cleaningRules: z.array(designDocItemSchema).default([]),
   qualityRules: z.array(designDocItemSchema).default([]),
@@ -201,5 +179,4 @@ export const designDocModelSchema = z.object({
   deliveryObjects: z.array(designDocItemSchema).default([]),
   openQuestions: z.array(designDocOpenQuestionSchema).default([]),
   design: warehouseDesignSchema.optional(),
-  extra: z.record(z.string(), z.unknown()).optional(),
 }).passthrough();

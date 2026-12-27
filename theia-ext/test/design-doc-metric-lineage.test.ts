@@ -10,7 +10,6 @@ import { metricLineageToMarquezLineage } from '../src/browser/dataforge/views/da
 function lineageModel(): DesignDocModel {
   return {
     schemaVersion: DESIGN_DOC_SCHEMA_VERSION,
-    documentHash: 'a'.repeat(64),
     indicators: [
       {
         code: 'm01_union_gmv',
@@ -41,15 +40,6 @@ function lineageModel(): DesignDocModel {
           }),
         },
       },
-      {
-        code: 'm03_removed',
-        name: '已移除指标',
-        changeStatus: 'removed',
-        fields: {
-          sourceTable: 'olist_dwd.dwd_order_fact_d',
-          targetTable: 'olist_dws.dws_trade_d',
-        },
-      },
     ],
     cleaningRules: [],
     qualityRules: [],
@@ -77,8 +67,6 @@ describe('指标血缘图数据投影（多来源 / 窗口派生）', () => {
     assert.equal(sourceEdges.length, 2);
     assert.ok(sourceEdges.every(edge => edge.combine === 'FULL_OUTER' && edge.label === 'FULL_OUTER'));
     assert.equal(graph.edges.filter(edge => edge.kind === 'metric_to_target' && edge.source === 'metric:m01_union_gmv').length, 1);
-    // removed 指标不进入投影
-    assert.ok(!graph.nodes.some(node => node.code === 'm03_removed'));
   });
 
   test('窗口派生指标节点标注 derivation=WINDOW 与窗口规格摘要', () => {

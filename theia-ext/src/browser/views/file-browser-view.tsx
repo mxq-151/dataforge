@@ -9,7 +9,7 @@ import type { ChainLabelSegment } from '../dataforge/explorer/package-label';
 import { renameFieldError, renameSelectionOf, renameValueOf } from '../dataforge/explorer/inline-rename';
 import { packageRenameFieldError } from '../dataforge/explorer/package-rename';
 import type { AssetsProposalPreview, AssetsProposalResult } from '../dataforge/assets/assets-proposal-service';
-import { designDocModelPathForDoc } from '@dataforge/contracts/design-doc-model/path';
+import { designDocPathInfo } from '@dataforge/contracts/design-doc-model/path';
 import { toRelativePath } from '../dataforge/utils/pathUtils';
 import {
   TREE_DRAG_MIME,
@@ -1267,7 +1267,7 @@ export const FileBrowserView: React.FC<FileBrowserViewProps> = ({
             删除
           </button>
           <div className="df-tree-menu__separator" />
-          {menuNode && menuNode.type === 'file' && designDocModelPathForDoc(toRelativePath(menuNode.path, rootPath)) && (
+          {menuNode && menuNode.type === 'file' && designDocPathInfo(toRelativePath(menuNode.path, rootPath)) && (
             <button
               className="df-tree-menu__item"
               disabled={busy || !onPreviewAssets || !onSubmitAssets}

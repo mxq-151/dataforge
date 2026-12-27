@@ -1,24 +1,32 @@
 #!/usr/bin/env node
 /**
- * 提交结构化设计模型中的共享 ValueDomain 资产与 SourceField 关系补丁
+ * 提交设计文档模型中的共享 ValueDomain 资产与 SourceField 关系补丁
  * （usesValueDomain / parentField）。
+ *
+ * 设计文档已去 JSON 化（Markdown 单一事实源）：模型由 `docs/<域>/<域>_数仓设计.md`
+ * 经 contracts 的 `parseDesignDocModel` 当次解析得到，`.vds/design-docs/*.json` 已废弃。
+ * `--model <json>` 仅为显式兼容旧调用保留（直接读取指定 JSON 模型文件，不推荐）。
  *
  * 原「解析设计文档受控表 → 后端 /semspec/sql/parse 校验 → 提交规则资产」流程
  * 已随 /semspec/sql/parse 下线而移除；设计文档与语料改为由前端「回写语义规约」
  * 上传语料快照，由后端统一解析并生成草稿。
  *
- * 用法：
+ * 用法（解析 Markdown 需先构建 contracts：`npm run build --prefix contracts`）：
  *   node scripts/design-doc-to-semspec.mjs \
- *     --doc <数仓设计.md> [--model <olist.json>] [--host http://localhost:8082] \
- *     [--project test_project] [--batch-id <batchId>]
+ *     --doc <数仓设计.md> [--model <旧JSON模型.json>] [--host http://localhost:8082] \
+ *     [--project test_project] [--batchId <batchId>]
  */
 import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
 import crypto from 'node:crypto';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import smCrypto from 'sm-crypto';
 
 const { sm2, sm4 } = smCrypto;
+
+const SCRIPT_DIR = path.dirname(fileURLToPath(import.meta.url));
+const CONTRACTS_LIB = path.resolve(SCRIPT_DIR, '../contracts/lib/index.js');
 
 function parseArgs(argv) {
   const args = {};
@@ -37,9 +45,7 @@ function parseArgs(argv) {
 const args = parseArgs(process.argv);
 const DEFAULT_DOC = path.join(os.homedir(), '.dataforge/localhost_8082/warehouse/test_project/docs/olist/olist_数仓设计.md');
 const docPath = path.resolve(args.doc || DEFAULT_DOC);
-const modelPath = args.model
-  ? path.resolve(args.model)
-  : path.resolve(path.dirname(docPath), '../../.vds/design-docs', `${path.basename(path.dirname(docPath))}.json`);
+const explicitModelPath = typeof args.model === 'string' ? path.resolve(args.model) : undefined;
 const host = (args.host || process.env.DF_HOST || 'http://localhost:8082').replace(/\/$/, '');
 const batchId = args.batchId || `${args.project || inferProjectName(docPath)}_${path.basename(docPath)}`;
 
@@ -105,6 +111,69 @@ function normalizeValueDomainName(raw) {
   return String(raw ?? '').normalize('NFC').trim().toLowerCase();
 }
 
+/**
+ * 加载 contracts 构建产物（与 migrate-design-doc-single-source.mjs 相同兜底）：
+ * tsc 产物使用 bundler 风格的无扩展名相对导入，Node ESM 无法直接解析；先尝试直接 import，
+ * 失败时用 esbuild（仓库根 devDependency）把产物打包到临时 ESM 文件后再 import。
+ */
+async function loadContracts() {
+  try {
+    return await import(pathToFileURL(CONTRACTS_LIB).href);
+  } catch (directError) {
+    let esbuild;
+    try {
+      esbuild = await import('esbuild');
+    } catch {
+      throw new Error(
+        `无法直接 import ${CONTRACTS_LIB}（${directError instanceof Error ? directError.message : String(directError)}），且未找到 esbuild 兜底打包`,
+      );
+    }
+    const result = await esbuild.build({
+      entryPoints: [CONTRACTS_LIB],
+      bundle: true,
+      format: 'esm',
+      platform: 'node',
+      write: false,
+      logLevel: 'silent',
+    });
+    const bundled = result.outputFiles?.[0]?.text;
+    if (!bundled) throw new Error('esbuild 打包 contracts 构建产物失败（无输出）');
+    const tempFile = path.join(os.tmpdir(), `dataforge-contracts-${process.pid}-${Date.now()}.mjs`);
+    fs.writeFileSync(tempFile, bundled, 'utf8');
+    try {
+      return await import(pathToFileURL(tempFile).href);
+    } finally {
+      try { fs.rmSync(tempFile, { force: true }); } catch { /* ignore */ }
+    }
+  }
+}
+
+/** 从 Markdown（Markdown 单一事实源）解析设计文档模型。 */
+async function loadModelFromMarkdown(docFile) {
+  if (!fs.existsSync(CONTRACTS_LIB)) {
+    throw new Error(`未找到 contracts 构建产物：${CONTRACTS_LIB}\n请先运行：npm run build --prefix contracts`);
+  }
+  const contracts = await loadContracts();
+  const { parseDesignDocModel } = contracts;
+  if (typeof parseDesignDocModel !== 'function') {
+    throw new Error('contracts 构建产物缺少 parseDesignDocModel，请重新构建 contracts');
+  }
+  const document = fs.readFileSync(docFile, 'utf8');
+  const parsed = parseDesignDocModel(document);
+  if (parsed.layout !== 'merged-v2') {
+    throw new Error(`设计文档布局不受支持：${parsed.layout}（仅支持 merged-v2，请先迁移/重建文档）`);
+  }
+  const errorIssues = parsed.issues.filter(issue => issue.severity === 'error');
+  if (errorIssues.length > 0) {
+    const detail = errorIssues
+      .slice(0, 5)
+      .map(issue => `${issue.code}${issue.section ? `@${issue.section}` : ''}${issue.line ? `:${issue.line}` : ''} ${issue.message}`)
+      .join('；');
+    throw new Error(`设计文档解析存在 ${errorIssues.length} 个 error 级 issue：${detail}`);
+  }
+  return parsed.model;
+}
+
 async function commitValueDomainsAndFieldRelations(model, batchId) {
   const failures = [];
   const valueDomains = model?.design?.valueDomains ?? [];
@@ -112,19 +181,15 @@ async function commitValueDomainsAndFieldRelations(model, batchId) {
   for (const valueDomain of valueDomains) {
     const name = String(valueDomain?.name ?? '').trim();
     if (!name) continue;
+    // 值域枚举值仅支持 code / label / ordinal（description / aliases / parentCode 已移除）
     const values = (valueDomain.values ?? []).map((value) => {
       const code = String(value?.code ?? '').trim();
       if (!code) return undefined;
       const label = String(value?.label ?? '').trim();
-      const description = String(value?.description ?? '').trim();
-      const aliases = (value?.aliases ?? []).map(alias => String(alias ?? '').trim()).filter(Boolean);
       return {
         code,
         ...(label ? { label } : {}),
-        ...(description ? { description } : {}),
-        ...(aliases.length ? { aliases } : {}),
         ...(typeof value?.ordinal === 'number' && Number.isInteger(value.ordinal) ? { ordinal: value.ordinal } : {}),
-        ...(String(value?.parentCode ?? '').trim() ? { parentCode: String(value.parentCode).trim() } : {}),
       };
     }).filter(Boolean);
     const label = String(valueDomain.label ?? '').trim();
@@ -187,8 +252,23 @@ async function commitValueDomainsAndFieldRelations(model, batchId) {
 }
 
 async function main() {
-  const model = fs.existsSync(modelPath) ? JSON.parse(fs.readFileSync(modelPath, 'utf8')) : undefined;
-  console.log(`model=${fs.existsSync(modelPath) ? modelPath : '(missing, 无 ValueDomain/SourceField 补丁可提交)'}`);
+  let model;
+  let sourceLabel;
+  if (explicitModelPath) {
+    // 兼容旧调用：显式 --model <json> 仍读取该 JSON 模型文件（已废弃，仅作离线兜底）
+    if (!fs.existsSync(explicitModelPath)) {
+      throw new Error(`--model 指定的模型文件不存在：${explicitModelPath}`);
+    }
+    model = JSON.parse(fs.readFileSync(explicitModelPath, 'utf8'));
+    sourceLabel = `${explicitModelPath}（旧 JSON 模型兼容模式，已不推荐；建议移除 --model 直接解析 Markdown）`;
+  } else {
+    if (!fs.existsSync(docPath)) {
+      throw new Error(`设计文档不存在：${docPath}`);
+    }
+    model = await loadModelFromMarkdown(docPath);
+    sourceLabel = docPath;
+  }
+  console.log(`model=${sourceLabel}`);
   console.log(`batchId=${batchId}`);
   const failures = await commitValueDomainsAndFieldRelations(model, batchId);
   if (failures.length > 0) {

@@ -2,111 +2,209 @@ import { describe, test } from 'node:test';
 import * as assert from 'node:assert/strict';
 import {
   DESIGN_DOC_SCHEMA_VERSION,
-  designDocVersionIssues,
-  type DesignDocItem,
+  designDocChangeWarnings,
   type DesignDocModel,
 } from '@dataforge/contracts';
 
-function indicator(overrides: Partial<DesignDocItem> = {}, fields: Record<string, string> = {}): DesignDocItem {
-  return {
-    code: 'olist_m01_gmv',
-    proposedId: 'metric:olist_m01_gmv',
-    fields: {
-      caliber: 'SUM(item_amount + freight)', logicalExpression: 'SUM(t.item_amount) + SUM(t.freight_value)',
-      filterPredicate: 't.is_valid_order = 1', sourceTable: 'dwd_olist_order_item_fact_d',
-      metricGrain: '订单商品行', grain: '订单商品行', unit: 'BRL', caliberVersion: 'v1', ...fields,
-    },
-    ...overrides,
-  };
-}
-
-function cleaning(overrides: Partial<DesignDocItem> = {}, fields: Record<string, string> = {}): DesignDocItem {
-  return {
-    code: 'cln_city_normalize',
-    proposedId: 'cleaning:cln_city_normalize',
-    fields: { action: 'normalize-format', params: '{"strategy":"trim"}', targetFields: 'customer_city', targetLevel: 'field', cleaningVersion: 'v1', ...fields },
-    ...overrides,
-  };
-}
-
-function model(input: { indicators?: DesignDocItem[]; cleaningRules?: DesignDocItem[] } = {}): DesignDocModel {
+function modell(): DesignDocModel {
   return {
     schemaVersion: DESIGN_DOC_SCHEMA_VERSION,
-    documentHash: 'a'.repeat(64),
-    indicators: input.indicators ?? [indicator()],
-    cleaningRules: input.cleaningRules ?? [cleaning()],
-    qualityRules: [],
+    indicators: [{
+      code: 'olist_m01_gmv',
+      name: 'GMV',
+      fields: {
+        definition: '平台成交金额与运费之和',
+        unit: '元',
+        metricGrain: '订单商品行',
+        sourceTable: 'olist_dwd.dwd_olist_order_item_fact_d',
+        targetTable: 'olist_dws.dws_olist_order_d',
+        additivity: 'additive',
+        direction: 'higher_better',
+        rounding: '2',
+        owner: '数据组',
+        remark: 'GMV 备注',
+      },
+    }],
+    cleaningRules: [{
+      code: 'cln_city_normalize',
+      name: '城市标准化',
+      fields: {
+        meaning: '城市名称去空白并统一大小写',
+        exception: '异常入质检清单',
+        owner: '数据组',
+        remark: '城市标准化备注',
+      },
+    }],
+    qualityRules: [{
+      code: 'q01_order_pk',
+      name: '订单主键唯一',
+      fields: {
+        meaning: '检查 order_id 唯一',
+        severity: 'P0',
+        handling: 'reject',
+        trigger: 'periodic',
+        acceptance: 'abnormal_cnt <= 0',
+        owner: '数据组',
+        remark: '订单主键唯一',
+      },
+    }],
     acceptanceItems: [],
     deliveryObjects: [],
     openQuestions: [],
+    design: {
+      layers: [{ code: 'dwd' }, { code: 'dws' }],
+      tableMappings: [
+        {
+          code: 'TM_DWD_ORDER', layer: 'dwd', database: 'olist_dwd', table: 'dwd_olist_order_fact_d',
+          materializes: ['olist_m01_gmv'],
+        },
+        {
+          code: 'TM_DWS_ORDER', layer: 'dws', database: 'olist_dws', table: 'dws_olist_order_d',
+          materializes: ['olist_m01_gmv'],
+        },
+      ],
+      cleaningMappings: [{
+        ruleCode: 'cln_city_normalize',
+        sourceTable: 'olist_dwd.dwd_olist_order_fact_d',
+        targetTable: 'dwd_olist_order_fact_d',
+      }],
+      qualityMappings: [{
+        ruleCode: 'q01_order_pk',
+        ruleType: 'PRIMARY_KEY_UNIQUE',
+        targetTable: 'dwd_olist_order_fact_d',
+        targetField: 'order_id',
+      }],
+      metricDrills: [{
+        metricCode: 'olist_m01_gmv',
+        sliceableBy: ['table:hive/olist_dim/dim_olist_customer/customer_state'],
+      }],
+    },
   };
 }
 
-const codes = (issues: Array<{ code: string }>) => issues.map(issue => issue.code);
-
-describe('升版纪律：版本字段必备与格式', () => {
-  test('缺 caliberVersion / cleaningVersion 阻断', () => {
-    const missing = designDocVersionIssues(model({
-      indicators: [indicator({ fields: { caliber: 'SUM(x)' } })],
-      cleaningRules: [cleaning({ fields: { action: 'dedupe' } })],
-    }));
-    assert.deepEqual(codes(missing), ['E_VERSION_MISSING', 'E_VERSION_MISSING']);
+describe('模型级变更告警：无变更不告警', () => {
+  test('前后模型完全一致 → 无 warning', () => {
+    assert.deepEqual(designDocChangeWarnings(modell(), modell()), []);
   });
 
-  test('版本号必须是 vN / vN.M', () => {
-    const issues = designDocVersionIssues(model({
-      indicators: [indicator({}, { caliberVersion: '1.0' })],
-    }));
-    assert.deepEqual(codes(issues), ['E_VERSION_FORMAT']);
+  test('仅名称变化 → 不告警（展示名不改变口径）', () => {
+    const current = modell();
+    current.indicators[0]!.name = '交易总额（GMV）';
+    current.cleaningRules[0]!.name = '城市标准化（新）';
+    current.qualityRules[0]!.name = '订单主键唯一（新）';
+    assert.deepEqual(designDocChangeWarnings(modell(), current), []);
   });
 
-  test('合法 v1 模型无问题', () => {
-    assert.deepEqual(designDocVersionIssues(model()), []);
+  test('仅存在于一侧的 code 不告警（新增/删除由 delta 处理）', () => {
+    const current = modell();
+    current.indicators = [{
+      code: 'olist_m99_new',
+      name: '新指标',
+      fields: { definition: '新增指标定义', unit: '元' },
+    }];
+    current.cleaningRules = [];
+    current.qualityRules = [...current.qualityRules, {
+      code: 'q99_new', name: '新规则', fields: { meaning: '新规则含义' },
+    }];
+    assert.deepEqual(designDocChangeWarnings(modell(), current), []);
   });
 });
 
-describe('升版纪律：改口径/逻辑契约必须递增版本', () => {
-  const previous = model();
+describe('模型级变更告警：指标静默改口径', () => {
+  const metricKeys = [
+    'definition', 'unit', 'metricGrain', 'sourceTable', 'sourceSpec', 'targetTable',
+    'additivity', 'direction', 'rounding', 'derivation', 'windowSpec', 'drillPaths',
+  ] as const;
 
-  test('逻辑表达式/过滤谓词变化但版本未递增 → E_VERSION_NOT_BUMPED', () => {
-    for (const change of [
-      { logicalExpression: 'SUM(t.item_amount)' },
-      { filterPredicate: 't.is_valid_order = 1 AND t.order_purchase_date IS NOT NULL' },
-      { sourceTable: 'dwd_olist_order_fact_d' },
-    ]) {
-      const current = model({ indicators: [indicator({}, change)] });
-      const issues = designDocVersionIssues(current, previous);
-      assert.deepEqual(codes(issues), ['E_VERSION_NOT_BUMPED'], JSON.stringify(change));
-      assert.match(issues[0]!.message, /v1 → v1/);
+  test('2.2 各投影字段变化均输出 warning', () => {
+    for (const key of metricKeys) {
+      const current = modell();
+      current.indicators[0]!.fields[key] = `变更后的${key}`;
+      const issues = designDocChangeWarnings(modell(), current);
+      assert.equal(issues.length, 1, key);
+      assert.equal(issues[0]!.code, 'caliber-silent-change', key);
+      assert.equal(issues[0]!.severity, 'warning', key);
+      assert.equal(issues[0]!.collection, 'indicators', key);
+      assert.equal(issues[0]!.itemRef, 'olist_m01_gmv', key);
+      assert.equal(issues[0]!.field, key, key);
+      assert.match(issues[0]!.message, /已变更但无版本声明/, key);
     }
   });
 
-  test('口径变更且升到 v2 → 通过', () => {
-    const current = model({ indicators: [indicator({}, { logicalExpression: 'SUM(t.item_amount)', caliberVersion: 'v2' })] });
-    assert.deepEqual(designDocVersionIssues(current, previous), []);
+  test('design.metricDrills[code].sliceableBy 变化输出 warning', () => {
+    const current = modell();
+    current.design!.metricDrills = [{
+      metricCode: 'olist_m01_gmv',
+      sliceableBy: [
+        'table:hive/olist_dim/dim_olist_customer/customer_state',
+        'table:hive/olist_dim/dim_olist_customer/customer_city',
+      ],
+    }];
+    const issues = designDocChangeWarnings(modell(), current);
+    assert.equal(issues.length, 1);
+    assert.equal(issues[0]!.severity, 'warning');
+    assert.equal(issues[0]!.collection, 'indicators');
+    assert.equal(issues[0]!.field, 'metricDrills.sliceableBy');
   });
 
-  test('版本回退且口径变更 → 阻断', () => {
-    const v2 = model({ indicators: [indicator({}, { caliberVersion: 'v2', logicalExpression: 'SUM(a)' })] });
-    const back = model({ indicators: [indicator({}, { caliberVersion: 'v1', logicalExpression: 'SUM(b)' })] });
-    assert.deepEqual(codes(designDocVersionIssues(back, v2)), ['E_VERSION_NOT_BUMPED']);
+  test('同一条目多个字段变化合并为一条 warning，message 列出变更键', () => {
+    const current = modell();
+    current.indicators[0]!.fields.definition = '新定义';
+    current.indicators[0]!.fields.unit = '万元';
+    const issues = designDocChangeWarnings(modell(), current);
+    assert.equal(issues.length, 1);
+    assert.equal(issues[0]!.field, undefined);
+    assert.match(issues[0]!.message, /definition/);
+    assert.match(issues[0]!.message, /unit/);
+  });
+});
+
+describe('模型级变更告警：清洗/质检元数据静默变更', () => {
+  test('2.3 字段变化输出 warning', () => {
+    for (const key of ['meaning', 'exception', 'owner', 'remark'] as const) {
+      const current = modell();
+      current.cleaningRules[0]!.fields[key] = `变更后的${key}`;
+      const issues = designDocChangeWarnings(modell(), current);
+      assert.equal(issues.length, 1, key);
+      assert.equal(issues[0]!.severity, 'warning', key);
+      assert.equal(issues[0]!.collection, 'cleaningRules', key);
+      assert.equal(issues[0]!.itemRef, 'cln_city_normalize', key);
+      assert.equal(issues[0]!.field, key, key);
+    }
   });
 
-  test('不影响口径的字段（展示名）变化不要求升版', () => {
-    const current = model({ indicators: [indicator({ name: 'GMV（新名称）' })] });
-    assert.deepEqual(designDocVersionIssues(current, previous), []);
+  test('2.8.1 清洗物理映射 sourceTable/targetTable 变化输出 warning', () => {
+    for (const key of ['sourceTable', 'targetTable'] as const) {
+      const current = modell();
+      current.design!.cleaningMappings![0]![key] = 'changed_table';
+      const issues = designDocChangeWarnings(modell(), current);
+      assert.equal(issues.length, 1, key);
+      assert.equal(issues[0]!.collection, 'cleaningRules', key);
+      assert.equal(issues[0]!.field, `cleaningMapping.${key}`, key);
+    }
   });
 
-  test('清洗元数据变更未升版 → 阻断；升到 v2 需 predecessorCleaning', () => {
-    const changed = model({ cleaningRules: [cleaning({}, { params: '{"strategy":"upper"}' })] });
-    assert.deepEqual(codes(designDocVersionIssues(changed, previous)), ['E_VERSION_NOT_BUMPED']);
+  test('2.4 字段变化输出 warning', () => {
+    for (const key of ['meaning', 'severity', 'handling', 'trigger', 'acceptance', 'metricRef', 'owner', 'remark'] as const) {
+      const current = modell();
+      current.qualityRules[0]!.fields[key] = `变更后的${key}`;
+      const issues = designDocChangeWarnings(modell(), current);
+      assert.equal(issues.length, 1, key);
+      assert.equal(issues[0]!.severity, 'warning', key);
+      assert.equal(issues[0]!.collection, 'qualityRules', key);
+      assert.equal(issues[0]!.itemRef, 'q01_order_pk', key);
+      assert.equal(issues[0]!.field, key, key);
+    }
+  });
 
-    const bumped = model({ cleaningRules: [cleaning({}, { params: '{"strategy":"upper"}', cleaningVersion: 'v2' })] });
-    assert.deepEqual(codes(designDocVersionIssues(bumped, previous)), ['E_PREDECESSOR_MISSING']);
-
-    const withPredecessor = model({
-      cleaningRules: [cleaning({}, { params: '{"strategy":"upper"}', cleaningVersion: 'v2', predecessorCleaning: 'v1' })],
-    });
-    assert.deepEqual(designDocVersionIssues(withPredecessor, previous), []);
+  test('2.8.2 质检物理映射 ruleType/targetTable/targetField 变化输出 warning', () => {
+    for (const key of ['ruleType', 'targetTable', 'targetField'] as const) {
+      const current = modell();
+      current.design!.qualityMappings![0]![key] = 'changed_value';
+      const issues = designDocChangeWarnings(modell(), current);
+      assert.equal(issues.length, 1, key);
+      assert.equal(issues[0]!.collection, 'qualityRules', key);
+      assert.equal(issues[0]!.field, `qualityMapping.${key}`, key);
+    }
   });
 });

@@ -104,14 +104,7 @@ export const LOCAL_TO_BACKEND_CODE: Record<string, string> = {
   'duplicate-value-domain-code': 'VALUE_DOMAIN_INVALID',
   'value-domain-code-type-mismatch': 'VALUE_DOMAIN_INVALID',
   'invalid-value-domain-value-label': 'VALUE_DOMAIN_INVALID',
-  'invalid-value-domain-value-description': 'VALUE_DOMAIN_INVALID',
   'invalid-value-domain-value-ordinal': 'VALUE_DOMAIN_INVALID',
-  'invalid-value-domain-value-aliases': 'VALUE_DOMAIN_INVALID',
-  'invalid-value-domain-parent': 'VALUE_DOMAIN_INVALID',
-  'value-domain-term-conflict': 'VALUE_DOMAIN_INVALID',
-  'value-domain-parent-self': 'VALUE_DOMAIN_INVALID',
-  'value-domain-parent-missing': 'VALUE_DOMAIN_INVALID',
-  'value-domain-parent-cycle': 'VALUE_DOMAIN_INVALID',
   'value-domain-unused': 'VALUE_DOMAIN_INVALID',
   'value-domain-parent-column-missing': 'VALUE_DOMAIN_INVALID',
   'duplicate-source-field-ref': 'VALUE_DOMAIN_INVALID',
@@ -318,9 +311,7 @@ export const BACKEND_TO_LOCAL_CODE_ALIASES: Record<string, readonly string[]> = 
     'invalid-value-domain-reference-table', 'value-domain-reference-values-not-empty',
     'empty-value-domain-values', 'invalid-value-domain-code', 'duplicate-value-domain-code',
     'value-domain-code-type-mismatch', 'invalid-value-domain-value-label',
-    'invalid-value-domain-value-description', 'invalid-value-domain-value-ordinal',
-    'invalid-value-domain-value-aliases', 'invalid-value-domain-parent', 'value-domain-term-conflict',
-    'value-domain-parent-self', 'value-domain-parent-missing', 'value-domain-parent-cycle',
+    'invalid-value-domain-value-ordinal',
     'value-domain-unused', 'value-domain-parent-column-missing', 'duplicate-source-field-ref',
     'value-domain-type-incompatible', 'value-domain-constraint-incompatible',
   ],
@@ -438,3 +429,23 @@ export function mapBackendDiagnosticToLocalIssue(
 ): MappedLocalIssue | undefined {
   return mapBackendDiagnosticsToLocalIssues([diagnostic])[0];
 }
+
+/**
+ * Markdown 反解析（parser.ts）产生的解析诊断码列表。
+ * 这些码只用于解析定位（section/line），不映射到后端诊断码（见 LOCAL_TO_BACKEND_CODE）。
+ */
+export const DESIGN_DOC_PARSE_DIAGNOSTIC_CODES = [
+  'E_DESIGN_DOC_LAYOUT_LEGACY',
+  'E_DESIGN_DOC_LAYOUT_UNKNOWN',
+  'E_DESIGN_DOC_SECTION_MISSING',
+  'E_DESIGN_DOC_SECTION_UNKNOWN',
+  'E_DESIGN_DOC_SECTION_TITLE_MISMATCH',
+  'E_DESIGN_DOC_TABLE_HEADER_INVALID',
+  'E_DESIGN_DOC_TABLE_ROW_INVALID',
+  'E_DESIGN_DOC_CELL_INVALID',
+  'E_DESIGN_DOC_ENTRY_INVALID',
+  'E_DESIGN_DOC_DUPLICATE',
+  'E_DESIGN_DOC_MAPPING_DUPLICATE',
+  'E_DESIGN_DOC_MAPPING_UNKNOWN_RULE',
+  'E_DESIGN_DOC_GRAIN_VOCAB_INVALID',
+] as const;

@@ -38,8 +38,6 @@ import { openIndexStore, type EntityAnchorRecord, type IndexStore, type VersionR
 import { evaluateCodeCommitGate, type VerificationRecord } from "../code/verification"
 import { computeCorpusWorkspaceHash, type CorpusPrecheckReceipt } from "../code/corpus-precheck"
 import { staticLint, type SandboxIssue } from "../code/sandbox"
-import { isMergedDesignDoc, MERGED_DOCUMENT_PARTS } from "@dataforge/contracts"
-import { rebaseAgentDesignDocModel, sha256Text } from "../design-doc-model/store"
 
 export interface StagedEdit {
   runId?: string
@@ -408,47 +406,6 @@ export class VdsStore {
     const blockById = new Map(parsed.blocks.map((b) => [b.blockId, b]))
     const prov = this.lineAuthors(artifact, lines.length)
 
-    // 现有设计文档的托管章节由 docs_designDoc 确定性投影；
-    // 行级工具不能绕过 hash/投影校验直接改写托管表格或验收/交付块。
-    if (/^docs\/[^/]+\/[^/]+_数仓设计\.md$/.test(artifact)) {
-      const managedSections = new Map<string, { start: number; end: number }>()
-      if (isMergedDesignDoc(content)) {
-        // 单文档格式：托管 H3 小节（1.4/1.5/1.7、2.1~2.7）。
-        const managedNos = new Set(MERGED_DOCUMENT_PARTS.flatMap(part => part.sections.filter(section => section.managed).map(section => section.no)))
-        const headings = [...content.matchAll(/^###\s+(\d+)\.(\d+)\s+/gm)]
-        for (let index = 0; index < headings.length; index += 1) {
-          const no = `${headings[index]![1]}.${headings[index]![2]}`
-          if (!managedNos.has(no)) continue
-          const startLine = content.slice(0, headings[index]!.index).split("\n").length
-          const endIndex = headings[index + 1]?.index ?? content.length
-          const endLine = content.slice(0, endIndex).split("\n").length
-          managedSections.set(no, { start: startLine, end: endLine })
-        }
-      } else {
-        // 旧 9 章格式：托管第 5/6/7/9 章。
-        const headings = [...content.matchAll(/^##\s+(\d+)\./gm)]
-        for (let index = 0; index < headings.length; index += 1) {
-          const no = String(Number(headings[index]?.[1]))
-          if (![5, 6, 7, 9].map(String).includes(no)) continue
-          const startLine = content.slice(0, headings[index]!.index).split("\n").length
-          const endIndex = headings[index + 1]?.index ?? content.length
-          const endLine = content.slice(0, endIndex).split("\n").length
-          managedSections.set(no, { start: startLine, end: endLine })
-        }
-      }
-      for (const patch of patches) {
-        const start = patch.lineStart
-        const end = patch.op === "insert" ? Math.max(patch.lineStart, 1) : patch.lineEnd
-        for (const [section, range] of managedSections) {
-          if (start <= range.end && end >= range.start) {
-            throw new ToolFailure(ErrCodes.E_TOOL_FORBIDDEN, `第 ${section} 节由结构化设计文档模型托管，禁止行级 patch；请使用 docs_designDoc upsert`, {
-              details: { artifact, section, lineStart: start, lineEnd: end },
-            })
-          }
-        }
-      }
-    }
-
     // 1. 全量校验（坐标以批次应用前的文件状态为基准）
     for (const patch of patches) {
       this.validatePatch(artifact, patch, blockById, lines, prov)
@@ -479,7 +436,6 @@ export class VdsStore {
     this.writeFileAtomic(this.abs(artifact), nextContent)
     // 内容已变更：旧验证记录不再对应当前文件 hash
     this.verificationLog.delete(artifact)
-    this.rebaseDesignDocModelAfterAgentWrite(artifact, content)
 
     // 3. 入 run 暂存区（保持调用顺序），commitVersion 时落版本
     const staged = this.staging.get(artifact) ?? { runId: ctx?.runId, patches: [], blocksChanged: [] }
@@ -617,7 +573,6 @@ export class VdsStore {
     this.noteSelfWrite(artifact, nextContent)
     this.writeFileAtomic(this.abs(artifact), nextContent)
     this.verificationLog.delete(artifact)
-    this.rebaseDesignDocModelAfterAgentWrite(artifact, content)
     const staged = this.staging.get(artifact) ?? { runId: ctx?.runId, patches: [], blocksChanged: [] }
     this.staging.set(artifact, staged)
     staged.patches.push(...patches)
@@ -625,14 +580,79 @@ export class VdsStore {
     for (const patch of patches) this.emit(Events.vdsBlockPatched, { artifact, blockId: patch.blockId, op: patch.op })
   }
 
-  /** 受管 Agent 写作后推进设计文档模型全文基线；不满足条件时保持 stale 让后续校验拦截。 */
-  private rebaseDesignDocModelAfterAgentWrite(artifact: string, reviewedContent: string): void {
-    if (!/^docs\/[^/]+\/[^/]+_数仓设计\.md$/.test(artifact)) return
-    rebaseAgentDesignDocModel({
-      workspace: this.root,
-      docPath: artifact,
-      reviewedDocumentHash: sha256Text(reviewedContent),
+  /** 该 artifact 是否存在未提交的 run 暂存 patch。 */
+  hasStagedPatches(artifact: string): boolean {
+    return (this.staging.get(artifact)?.patches.length ?? 0) > 0
+  }
+
+  /**
+   * 受管文档写入（如 docs_designDoc 投影）追加版本节点：按文本 diff 生成 patches。
+   * 禁止非首版本写 patches=[]（否则 provenance 重放不会更新行作者，user 行保护坐标会错位）。
+   * 两文本相同或 patches 为空时不追加；返回值缺省表示未产生新版本。
+   */
+  appendManagedDocVersion(
+    artifact: string,
+    previousText: string,
+    nextText: string,
+    meta?: { author?: VersionAuthor; runId?: string },
+  ): VersionNode | undefined {
+    if (previousText === nextText) return undefined
+    // 尚无版本链时先以写入前文本建立 v1 基线，保证后续 diff 坐标以旧文本为基准。
+    if (!this.index.latestVersion(artifact)) {
+      this.writeSnapshot(artifact, 1, previousText, {
+        artifact,
+        version: 1,
+        parent: 0,
+        author: "platform",
+        patches: [],
+        blocksChanged: [],
+        entitiesCommitted: [],
+        contentHash: fingerprint(previousText),
+        timestamp: now(),
+      })
+    }
+    const ops = diffLines(previousText, nextText)
+    const patches = diffToPatches(previousText, ops)
+    if (patches.length === 0) return undefined
+    const oldLines = previousText.split("\n")
+    for (const patch of patches) {
+      if (patch.op !== "insert" && !patch.oldFingerprint) {
+        patch.oldFingerprint = fingerprint(oldLines[patch.lineStart - 1] ?? "")
+      }
+    }
+    const parsed = this.parse(artifact, nextText)
+    const blocksChanged = unique(
+      patches.flatMap((patch) =>
+        parsed.blocks
+          .filter((block) => {
+            const delta = (patch.newContent?.length ?? 0) - (patch.op === "insert" ? 0 : patch.lineEnd - patch.lineStart + 1)
+            const oldEnd = patch.op === "insert" ? patch.lineStart - 1 : patch.lineEnd
+            const newStart = patch.lineStart
+            const newEnd = oldEnd + delta
+            return block.lineStart <= Math.max(newEnd, oldEnd) && block.lineEnd >= Math.min(newStart, patch.lineStart)
+          })
+          .map((block) => block.blockId),
+      ),
+    )
+    const latest = this.index.latestVersion(artifact)?.version ?? 1
+    const version = latest + 1
+    const node = this.writeSnapshot(artifact, version, nextText, {
+      artifact,
+      version: 0,
+      parent: latest,
+      author: meta?.author ?? "agent",
+      ...(meta?.runId ? { runId: meta.runId } : {}),
+      patches,
+      blocksChanged,
+      entitiesCommitted: [],
+      contentHash: fingerprint(nextText),
+      timestamp: now(),
     })
+    // 文档结构变化后旧块锚定的 blockId 可能已失效：清理该 artifact 锚定，由 ensureAnchors 按新结构懒重建。
+    if (this.index.listAnchors({ artifact }).length > 0) {
+      this.index.replaceAnchors(artifact, [])
+    }
+    return node
   }
 
   // ── 版本提交 ─────────────────────────────────────────────────────

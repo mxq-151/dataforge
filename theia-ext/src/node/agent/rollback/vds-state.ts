@@ -1,8 +1,10 @@
 /**
- * `.vds` 内部状态回滚：按受影响 artifact 恢复版本快照、设计文档模型，
+ * `.vds` 内部状态回滚：按受影响 artifact 恢复版本快照（`.vds/versions`），
  * 并选择性替换 `index.db` / `index.json` 中该 artifact 的 versions 与 anchors 行。
  *
  * 未受影响的 artifact 的元数据保持当前状态，避免把用户手改/其它会话产物一起覆盖。
+ * `.vds/design-docs/*` 已随 Markdown 单一事实源废弃：旧检查点 manifest 中的该目录键
+ * 不再参与恢复，缺失时按容忍跳过（不会重新创建旧 JSON）。
  */
 import * as fs from 'node:fs';
 import * as path from 'node:path';
@@ -56,13 +58,6 @@ const INDEX_SCHEMA = `
   CREATE TABLE IF NOT EXISTS frozen (artifact TEXT PRIMARY KEY);
 `;
 
-export function designDocModelPaths(artifact: string): string[] {
-  const match = /^docs\/([^/]+)\/[^/]+_数仓设计\.md$/.exec(artifact);
-  if (!match) return [];
-  const domain = match[1];
-  return [`.vds/design-docs/${domain}.json`, `.vds/design-docs/${domain}.issues.json`];
-}
-
 function versionPrefixForArtifact(artifact: string): string {
   return `.vds/versions/${safeArtifactName(artifact)}/`;
 }
@@ -90,26 +85,28 @@ function listCurrentVersionKeys(workspace: string, artifact: string): string[] {
   return keys;
 }
 
-/** 列出与指定 artifact 相关的全部 `.vds` 文件键（当前存在的 + 目标清单里声明的）。 */
+/** 列出与指定 artifact 相关的全部 `.vds` 文件键（当前版本快照 + 目标清单里声明的版本快照）。 */
 export function listVdsKeysForArtifact(
   workspace: string,
   artifact: string,
   targetVdsFiles?: Record<string, FileState>
 ): string[] {
-  const keys = new Set<string>([...listCurrentVersionKeys(workspace, artifact), ...designDocModelPaths(artifact)]);
+  const keys = new Set<string>(listCurrentVersionKeys(workspace, artifact));
   if (targetVdsFiles) {
     const prefix = versionPrefixForArtifact(artifact);
-    const designPaths = new Set(designDocModelPaths(artifact));
     for (const key of Object.keys(targetVdsFiles)) {
-      if (key.startsWith(prefix) || designPaths.has(key)) keys.add(key);
+      if (key.startsWith(prefix)) keys.add(key);
     }
   }
   return [...keys];
 }
 
 /**
- * 恢复某个 artifact 的 VDS 文件（版本快照 + 设计文档模型）。
+ * 恢复某个 artifact 的 VDS 版本快照（`.vds/versions/<safeArtifact>/`）。
  * 目标以检查点 manifest 的 `vds.files` 为准：缺失即删除当前对应文件。
+ *
+ * 旧检查点 manifest 里残留的 `.vds/design-docs/*` 键被忽略（缺失容忍、不重建），
+ * 其清理/恢复由协调器的通用 VDS 差异处理按磁盘现状跳过或恢复。
  */
 export function restoreVdsFilesForArtifact(input: {
   workspace: string;
@@ -124,11 +121,7 @@ export function restoreVdsFilesForArtifact(input: {
   for (const [key, state] of Object.entries(targetVdsFiles)) {
     if (key.startsWith(versionPrefix)) desiredKeys.set(key, state);
   }
-  const designPaths = designDocModelPaths(artifact);
-  for (const key of designPaths) {
-    desiredKeys.set(key, targetVdsFiles[key] ?? null);
-  }
-  const currentKeys = new Set<string>([...listCurrentVersionKeys(workspace, artifact), ...designPaths]);
+  const currentKeys = new Set<string>(listCurrentVersionKeys(workspace, artifact));
   for (const key of desiredKeys.keys()) currentKeys.add(key);
 
   for (const key of currentKeys) {
@@ -140,8 +133,7 @@ export function restoreVdsFilesForArtifact(input: {
     const desired = target;
     if (!desired && currentState.kind === 'missing') continue;
     if (desired && currentState.kind === 'file' && sameFileState(currentState.state, desired)) continue;
-    // 设计文档模型路径由 VDS 内部维护（非用户手改产物），直接按检查点恢复；
-    // 版本快照是 append-only 文件，同样直接恢复。
+    // 版本快照是 append-only 文件，按检查点直接恢复。
     restoreWorkspaceFile(workspace, blobsDir, key, desired);
     touched.push(key);
   }

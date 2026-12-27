@@ -1,15 +1,12 @@
 /** 设计文档条目结构门禁（设计模型 → 资产写入前的确定性结构校验）。
  *
- * 定稿前对模型五类条目做结构校验，对齐后端 CleaningEntityValidator /
- * GovernanceEntityValidator 的结构规则；只产出 issues，不再构造
- * 提交 DTO（记录映射消费方已随需求中心前端下线）。
+ * 只按 `code + fields` 做条目结构校验（指标来源/编码、清洗/质检字段约束），
+ * 不涉及资产身份绑定（assetId/proposedId/docRef）与本地墓碑（changeStatus）。
+ * 产出 issues 列表，供 docs-agent preflight 汇总。
  */
 import type { DesignDocItem, DesignDocModel } from './types';
 
-export const DEFAULT_ASSET_SOURCE = 'req-doc@dsh';
-export const DEFAULT_CLEANING_VERSION = 'v1';
-
-export type GateIssueCode = 'missing-stable-id' | 'missing-proposed-id' | 'unparseable' | 'unsupported-cleaning-version' | 'invalid-semantics';
+export type GateIssueCode = 'unparseable' | 'invalid-semantics';
 
 export interface GateIssue {
   code: GateIssueCode;
@@ -18,222 +15,20 @@ export interface GateIssue {
   message: string;
 }
 
-type ProposalRecord = Record<string, unknown>;
-
 function text(value: unknown): string {
   return value === undefined || value === null ? '' : String(value).trim();
-}
-
-const textValue = text;
-
-function listOf(value: unknown): string[] {
-  const raw = text(value);
-  if (!raw || /^[-—–/]+$/.test(raw)) return [];
-  if (raw.startsWith('[')) {
-    try {
-      const parsed = JSON.parse(raw) as unknown;
-      if (Array.isArray(parsed)) return [...new Set(parsed.map(text).filter(Boolean))];
-    } catch {
-      // 非法 JSON 按普通分隔文本处理，后续校验保留原始问题。
-    }
-  }
-  return [...new Set(raw.split(/[\n、,，;；\s]+/).map(item => item.replace(/^[`"']+|[`"']+$/g, '')).filter(Boolean))];
-}
-
-function scalarFields(item: DesignDocItem): Record<string, unknown> {
-  const out: Record<string, unknown> = {};
-  for (const [key, value] of Object.entries(item.fields ?? {})) {
-    if (value === undefined || value === null || value === '') continue;
-    if (key === 'assetId' || key === 'proposedId' || key === 'code' || key === 'name') continue;
-    if (key === 'params' && typeof value === 'string' && value.trim().startsWith('{')) {
-      try {
-        out.params = JSON.parse(value);
-        continue;
-      } catch {
-        // 保留原字符串，让门禁给出可修复错误，而不是静默丢弃。
-      }
-    }
-    if ((key === 'sourceAssetId' || key === 'targetAssetId') && typeof value === 'string') {
-      out[key] = listOf(value);
-      continue;
-    }
-    out[key] = value;
-  }
-  return out;
-}
-
-function ownId(item: DesignDocItem, prefix: string): string {
-  return [item.assetId, item.proposedId]
-    .find(value => typeof value === 'string' && new RegExp(`^${prefix}:`, 'i').test(value)) ?? '';
-}
-
-/**
- * 资产 ID 末段稳定编码：cleaning:dw/cln_x → cln_x；
- * cleaning:cln_x（无域名路径）→ cln_x；metric:olist_m01_gmv → olist_m01_gmv。
- */
-function assetIdTail(id: string): string {
-  const tail = id.split('/').filter(Boolean).pop() ?? '';
-  return tail.replace(/^[A-Za-z]+:/, '');
-}
-
-/** 旧文档首列可能是 M-1；正式资产末段才是后端指标/质检稳定编码。 */
-function dtoCode(item: DesignDocItem, prefix: string): string {
-  const stablePart = assetIdTail(ownId(item, prefix));
-  return stablePart && !/^v\d+(?:\.\d+)*$/i.test(stablePart) ? stablePart : item.code;
-}
-
-function baseRecord(item: DesignDocItem): ProposalRecord {
-  const fields = scalarFields(item);
-  if (fields.params && typeof fields.params === 'object') {
-    const { rulesetCode: _rulesetCode, cleaningVersion: _cleaningVersion, ...params } = fields.params as Record<string, unknown>;
-    fields.params = params;
-  }
-  return {
-    ...fields,
-    docRef: item.docRef ?? item.code,
-    ...(item.name ?? item.fields.name ? { name: item.name ?? item.fields.name } : {}),
-    ...(item.assetId ? { assetId: item.assetId } : {}),
-    ...(item.proposedId ? { proposedId: item.proposedId, status: 'proposed' } : {}),
-    ...(item.changeStatus ? { changeStatus: item.changeStatus } : {}),
-    ...(item.extra ?? {}),
-  };
 }
 
 function firstQualifiedIdentifier(value: string): string {
   return value.match(/[A-Za-z_][A-Za-z0-9_$]*(?:\.[A-Za-z_][A-Za-z0-9_$]*)+/)?.[0] ?? '';
 }
 
-function sourceOfIndicator(item: DesignDocItem): { table: string; fields: string[]; assetIds: string[] } {
-  const fields = item.fields;
-  const rawSource = text(fields.sourceTable ?? fields.source);
-  const table = text(fields.sourceTable) || firstQualifiedIdentifier(rawSource)
-    || rawSource.split(/[\s（(、,，;；]/)[0] || '';
-  const assetIds = listOf(fields.sourceAssetId)
-    .filter(id => /^(?:table|field|sourceentity|sourcefield):/i.test(id));
-  return {
-    table,
-    fields: listOf(fields.sourceFields ?? fields.sourceField),
-    assetIds,
-  };
-}
-
-function indicatorRecord(item: DesignDocItem): ProposalRecord {
-  const record = baseRecord(item);
-  const source = sourceOfIndicator(item);
+/** 指标来源表：单来源写 sourceTable（或 source），多来源也可只写结构化 sourceSpec。 */
+function indicatorSourceTable(item: DesignDocItem): string {
   const fields = item.fields ?? {};
-  const caliber = text(fields.logicalExpression ?? fields.caliber ?? record.caliber);
-  const fn = caliber.match(/\b(SUM|COUNT|AVG|MAX|MIN)\s*\(/i)?.[1]?.toUpperCase();
-  const timeBinding: Record<string, unknown> = {
-    ...(text(fields.eventTimeField) ? { eventTimeField: text(fields.eventTimeField) } : {}),
-    ...(text(fields.timeGrain) ? { grain: text(fields.timeGrain) } : {}),
-    ...(text(fields.timeFieldSource) ? { timeFieldSource: text(fields.timeFieldSource) } : {}),
-    ...(text(fields.eventTimeRole) ? { eventTimeRole: text(fields.eventTimeRole) } : {}),
-    ...(text(fields.timezone) ? { timezone: text(fields.timezone) } : {}),
-    ...(text(fields.boundary) ? { boundary: text(fields.boundary) } : {}),
-    ...(text(fields.alignment) ? { alignment: text(fields.alignment) } : {}),
-  };
-  return {
-    ...record,
-    code: dtoCode(item, 'metric'),
-    ...(fields.caliber ? { caliber: fields.caliber } : {}),
-    ...(text(fields.metricGrain) ? { grain: text(fields.metricGrain) } : {}),
-    ...(text(fields.definition) || text(fields.meaning) ? { definition: text(fields.definition) || text(fields.meaning) } : {}),
-    computation: {
-      kind: fn ? 'agg' : 'expr',
-      ...(fn ? { fn } : {}),
-      ...(caliber ? { formula: caliber } : {}),
-      ...(fields.filterPredicate || fields.filter ? { filterSql: text(fields.filterPredicate ?? fields.filter) } : {}),
-      ...(source.fields.length ? { operands: source.fields } : {}),
-    },
-    source,
-    ...(Object.keys(timeBinding).length ? { timeBinding } : {}),
-    ...(fields.drill || fields.dimensions
-      ? { dimensions: listOf(fields.drill ?? fields.dimensions) }
-      : {}),
-    sourceOfTruth: DEFAULT_ASSET_SOURCE,
-  };
-}
-
-function splitTarget(
-  rawTable: string,
-  rawTarget: string,
-  rawFields: string,
-  knownTables: string[],
-): { table: string; fields: string[] } {
-  let table = text(rawTable).replace(/^[`"']+|[`"']+$/g, '');
-  const fields = listOf(rawFields).map(field => field.replace(/^.*\./, ''));
-  const target = text(rawTarget);
-  if (!table) {
-    const known = knownTables.filter(candidate => target.includes(candidate)).sort((left, right) => right.length - left.length)[0];
-    if (known) {
-      table = known;
-      if (fields.length === 0) {
-        fields.push(...listOf(target.slice(target.indexOf(known) + known.length).replace(/^\./, '')).map(field => field.replace(/^.*\./, '')));
-      }
-    } else {
-      const qualified = firstQualifiedIdentifier(target);
-      if (qualified) {
-        const parts = qualified.split('.');
-        if (parts.length >= 3) table = parts.slice(0, 2).join('.');
-        else table = parts[0];
-        if (fields.length === 0) fields.push(...parts.slice(table.split('.').length));
-      } else {
-        table = target.split(/[\s、,，;；]/)[0] ?? '';
-      }
-    }
-  }
-  if (table.includes('.') && fields.length === 0 && target.startsWith(`${table}.`)) {
-    fields.push(...listOf(target.slice(table.length + 1)).map(field => field.replace(/^.*\./, '')));
-  }
-  return { table, fields: [...new Set(fields.filter(Boolean))] };
-}
-
-function cleaningRecord(item: DesignDocItem, knownTables: string[]): ProposalRecord {
-  const record = baseRecord(item);
-  const fields = item.fields;
-  const sourceTable = text(fields.sourceTable ?? fields.source);
-  const sourceFields = listOf(fields.sourceFields ?? fields.sourceField);
-  const target = splitTarget(
-    text(fields.targetTable),
-    text(fields.target),
-    text(fields.targetFields ?? fields.sourceFields),
-    knownTables,
-  );
-  const resolvedSourceTable = sourceTable || target.table;
-  const targetAssetIds = listOf(fields.targetAssetId)
-    .filter(id => /^(?:table|field|sourceentity|sourcefield):/i.test(id));
-  const rawParams = record.params && typeof record.params === 'object'
-    ? { ...record.params as Record<string, unknown> }
-    : {};
-  const rulesetCode = text(fields.rulesetCode ?? rawParams.rulesetCode) || defaultRulesetCode(resolvedSourceTable || target.table || 'TABLE');
-  const cleaningVersion = text(fields.cleaningVersion ?? fields.version ?? rawParams.cleaningVersion) || DEFAULT_CLEANING_VERSION;
-  for (const key of ['rulesetCode', 'cleaningVersion']) delete rawParams[key];
-  return {
-    ...record,
-    // 与指标/质检对齐：后端稳定编码取 cleaning: 资产 ID 末段（cln_*），
-    // 文档首列的 C01 只是人读编号，不能当 ruleCode（否则 R-CL2 必然失败）。
-    ruleCode: dtoCode(item, 'cleaning'),
-    sourceTable: resolvedSourceTable,
-    target: {
-      table: target.table || resolvedSourceTable,
-      fields: target.fields.length ? target.fields : sourceFields,
-      ...(fields.targetLevel ? { level: fields.targetLevel } : {}),
-      ...(targetAssetIds.length ? { assetIds: targetAssetIds } : {}),
-    },
-    scope: text(fields.scope) || (target.fields.length ? 'field' : 'row'),
-    params: {
-      ...rawParams,
-      ...(fields.exception ? { exceptionHandling: fields.exception } : {}),
-      ...(fields.priority ? { priority: fields.priority } : {}),
-      ...(fields.version ? { effectiveVersion: fields.version } : {}),
-      rulesetCode,
-      cleaningVersion,
-    },
-    rulesetCode,
-    cleaningVersion,
-    ...(fields.idempotency ? { idempotency: fields.idempotency } : {}),
-    ...(fields.materialization ? { materialization: fields.materialization } : {}),
-  };
+  const rawSource = text(fields.sourceTable ?? fields.source);
+  return text(fields.sourceTable) || firstQualifiedIdentifier(rawSource)
+    || rawSource.split(/[\s（(、,，;；]/)[0] || '';
 }
 
 /** 质检严重级别归一：P0/P1/P2 封闭词表，兼容 阻断/告警/提示、error/warn 等业务写法。 */
@@ -246,57 +41,6 @@ export function normalizeQualitySeverity(value: string): string {
   if (/告警|警告|中|WARN/.test(upper)) return 'P1';
   if (/提示|低|INFO|DEBUG/.test(upper)) return 'P2';
   return raw;
-}
-
-function qualityRecord(item: DesignDocItem): ProposalRecord {
-  const record = baseRecord(item);
-  const fields = item.fields;
-  const target = text(fields.target ?? record.target);
-  const targetAssetId = listOf(fields.targetAssetId)
-    .find(id => /^(?:table|field|metric|bentity|bdomain|sourceentity|sourcefield):/i.test(id));
-  const rawTargetKind = text(fields.targetKind);
-  const targetKind = ({
-    '字段': 'SourceField', '列': 'SourceField', field: 'SourceField', sourcefield: 'SourceField',
-    '表': 'SourceEntity', table: 'SourceEntity', sourceentity: 'SourceEntity',
-    '指标': 'Metric', metric: 'Metric',
-  } as Record<string, string>)[rawTargetKind.toLowerCase()]
-    || rawTargetKind
-    || (/^metric:/i.test(target) ? 'Metric' : /\.[A-Za-z_][\w]*$/i.test(target) ? 'SourceField' : 'SourceEntity');
-  return {
-    ...record,
-    code: dtoCode(item, 'quality'),
-    ruleType: text(fields.type ?? fields.ruleType ?? record.ruleType),
-    targets: Array.isArray(record.targets) ? record.targets : [{
-      kind: targetKind,
-      ...(targetAssetId ? { assetId: targetAssetId } : { ref: target }),
-    }],
-    severity: normalizeQualitySeverity(text(fields.severity ?? record.severity)),
-    ...(fields.threshold ? { threshold: fields.threshold } : {}),
-    ...(fields.handling ?? fields.remediation
-      ? { remediation: fields.handling ?? fields.remediation }
-      : {}),
-    ...(fields.trigger ? { trigger: normalizeQualityTrigger(fields.trigger) || fields.trigger } : {}),
-    sourceOfTruth: DEFAULT_ASSET_SOURCE,
-  };
-}
-
-function stableHash(text: string): string {
-  let hash = 0x811c9dc5;
-  for (let index = 0; index < text.length; index += 1) {
-    hash ^= text.charCodeAt(index);
-    hash = Math.imul(hash, 0x01000193);
-  }
-  return (hash >>> 0).toString(16).padStart(8, '0');
-}
-
-/** 同表未提供 rulesetCode 时使用的稳定编码；不会随规则顺序或随机数变化。 */
-export function defaultRulesetCode(sourceTable: string): string {
-  const slug = sourceTable
-    .replace(/[^A-Za-z0-9]+/g, '_')
-    .replace(/^_+|_+$/g, '')
-    .toUpperCase()
-    .slice(0, 48);
-  return `RS_${slug || 'TABLE'}_${stableHash(sourceTable)}`;
 }
 
 // ── 结构校验（对齐后端词表与实体校验器，但不替代服务端 validation）────────
@@ -366,146 +110,114 @@ export function normalizeCleaningAction(raw: unknown): string {
   return value;
 }
 
-/** 只取条目自身绑定；source.assetIds/target.assetIds 是上游或目标资源，不能充当本条 ID。 */
-const explicitAssetId = (item: ProposalRecord, prefix: string): string => {
-  const prefixes = prefix === 'cleaning' ? ['cleaning', 'ruleset'] : [prefix];
-  const isStableId = (value: string): boolean => prefixes.some(type => value.toLowerCase().startsWith(`${type}:`));
-  return [textValue(item.assetId), textValue(item.proposedId)].find(isStableId) ?? '';
-};
+const TARGET_LEVELS = new Set(['field', 'row', 'table']);
 
-/** 显式 proposedId / proposed 状态登记为提案；正式 assetId 保持 resolved 引用。 */
-const bindingPatch = (item: ProposalRecord, assetId: string): ProposalRecord => {
-  const status = textValue(item.status).toLowerCase();
-  if (textValue(item.proposedId) || ['proposed', 'pending', 'approval-pending', '待审批', '拟新增'].includes(status)) {
-    return { proposedId: assetId, status: 'proposed' };
-  }
-  return { assetId };
-};
+/** 清洗规则目标层级：优先显式 targetLevel/scope，其次按动作与目标字段推导。 */
+function cleaningTargetLevel(fields: Record<string, string>, normalizedAction: string): string {
+  const explicit = text(fields.targetLevel ?? fields.scope).toLowerCase();
+  if (TARGET_LEVELS.has(explicit)) return explicit;
+  if (normalizedAction === 'dedupe') return 'table';
+  if (normalizedAction === 'filter-rows') return 'row';
+  const targetFields = text(fields.targetFields ?? fields.targetField);
+  if (targetFields) return 'field';
+  if (FIELD_ACTIONS.has(normalizedAction)) return 'field';
+  return 'row';
+}
 
-/** 模型五类条目 → 结构门禁 issues；空主类条目视为 unparseable 阻断。 */
+const RULE_CODE_PATTERN = /^[a-z][a-z0-9_]*$/;
+
+/** 模型条目 → 结构门禁 issues；空主类条目视为 unparseable 阻断。 */
 export function designDocRecordGateIssues(model: DesignDocModel): GateIssue[] {
   const issues: GateIssue[] = [];
-  const knownTables = [
-    ...model.indicators.map(item => text(item.fields.sourceTable ?? item.fields.source)),
-    ...model.cleaningRules.map(item => text(item.fields.sourceTable ?? item.fields.targetTable)),
-  ].filter(Boolean);
-  const metricRecords = model.indicators.map(indicatorRecord);
-  const cleaningRecords = model.cleaningRules.map(item => cleaningRecord(item, knownTables));
-  const qualityRecords = model.qualityRules.map(qualityRecord);
 
-  for (const item of metricRecords) {
-    const code = text(item.code) || text(item.docRef);
-    if (!explicitAssetId(item, 'metric')) {
-      issues.push({
-        code: 'missing-stable-id', itemType: 'indicators', itemRef: code,
-        message: `指标 ${code} 缺少资产/提议 ID；请在指标条目填写 metric: 开头的正式 assetId 或拟新增 proposedId`,
-      });
-    }
-    if (!/^[a-z][a-z0-9_]*$/.test(code)) {
+  for (const item of model.indicators) {
+    const code = text(item.code);
+    if (!RULE_CODE_PATTERN.test(code)) {
       issues.push({
         code: 'invalid-semantics', itemType: 'indicators', itemRef: code,
         message: `指标编码 ${code} 必须匹配 ^[a-z][a-z0-9_]*$（小写字母开头，仅小写字母/数字/下划线）`,
       });
     }
+    if (!indicatorSourceTable(item) && !text(item.fields?.sourceSpec)) {
+      issues.push({
+        code: 'invalid-semantics', itemType: 'indicators', itemRef: code,
+        message: `指标 ${code} 缺少来源表 fields.sourceTable（必填：单来源 库.表 / 多来源 UNION_ALL(...) / 结构化 sourceSpec）`,
+      });
+    }
   }
 
-  for (const rule of qualityRecords) {
-    const code = text(rule.code) || text(rule.docRef);
-    if (!/^[a-z][a-z0-9_]*$/.test(code)) {
+  const qualityMappingByRule = new Map(
+    (model.design?.qualityMappings ?? []).map(mapping => [text(mapping.ruleCode), mapping]),
+  );
+  for (const item of model.qualityRules) {
+    const code = text(item.code);
+    const fields = item.fields ?? {};
+    if (!RULE_CODE_PATTERN.test(code)) {
       issues.push({
         code: 'invalid-semantics', itemType: 'qualityRules', itemRef: code,
         message: `质检规则编码 ${code} 必须匹配 ^[a-z][a-z0-9_]*$（小写字母开头，仅小写字母/数字/下划线）`,
       });
     }
-    if (!explicitAssetId(rule, 'quality')) {
+    const mapping = qualityMappingByRule.get(code);
+    const rawType = text(mapping?.ruleType) || text(fields.type ?? fields.ruleType);
+    if (!QUALITY_TYPES[rawType.toUpperCase().replace(/\s+/g, '_')]) {
       issues.push({
-        code: 'missing-stable-id', itemType: 'qualityRules', itemRef: code,
-        message: `质检规则 ${code} 缺少资产/提议 ID；请在质检规则条目填写 quality: 开头的正式 assetId 或拟新增 proposedId`,
+        code: 'invalid-semantics', itemType: 'qualityRules', itemRef: code,
+        message: `质检规则 ${code} 的 ruleType=${rawType || '空'} 不在后端封闭词表（请经 2.8.2 质检物理映射 ruleType 提交 NOT_NULL / PRIMARY_KEY_UNIQUE / VALUE_RANGE 等合法类型）`,
       });
     }
-    const rawRemediation = rule.remediation && typeof rule.remediation === 'object'
-      ? rule.remediation as Record<string, unknown>
-      : { action: text(rule.remediation) };
-    const action = REMEDIATION_ACTIONS[text(rawRemediation.action).toLowerCase()]
-      ?? REMEDIATION_ACTIONS[text(rule.remediation).toLowerCase()];
+    const rawHandling = text(fields.handling ?? fields.remediation);
+    const action = REMEDIATION_ACTIONS[rawHandling.toLowerCase()];
     if (!action) {
       issues.push({
         code: 'invalid-semantics', itemType: 'qualityRules', itemRef: code,
         message: `质检规则 ${code} 的处理方式无法映射到 remediation.action（reject/quarantine/default-fill/standardize/mark-and-keep 等）`,
       });
     }
-    const normalizedType = QUALITY_TYPES[text(rule.ruleType).toUpperCase()];
-    if (!normalizedType) {
-      issues.push({
-        code: 'invalid-semantics', itemType: 'qualityRules', itemRef: code,
-        message: `质检规则 ${code} 的 ruleType=${text(rule.ruleType) || '空'} 不在后端封闭词表，请改为 NOT_NULL / PRIMARY_KEY_UNIQUE / VALUE_RANGE 等合法类型`,
-      });
-    }
-    const rawTrigger = text(rawRemediation.trigger || rule.trigger);
+    const rawTrigger = text(fields.trigger);
     if (rawTrigger && !normalizeQualityTrigger(rawTrigger)) {
       issues.push({
         code: 'invalid-semantics', itemType: 'qualityRules', itemRef: code,
-        message: `质检规则 ${code} 的 remediation.trigger 非法：${rawTrigger}（合法：on-load / periodic；daily、monthly、每日 等周期词会归一为 periodic）`,
+        message: `质检规则 ${code} 的 trigger 非法：${rawTrigger}（合法：on-load / periodic；daily、monthly、每日 等周期词会归一为 periodic）`,
       });
     }
   }
 
-  for (const rule of cleaningRecords) {
-    const code = text(rule.ruleCode) || text(rule.docRef);
-    const proposedId = explicitAssetId(rule, 'cleaning');
-    if (/\/v\d+(?:\.\d+)*$/i.test(proposedId)) {
+  for (const item of model.cleaningRules) {
+    const code = text(item.code);
+    const fields = item.fields ?? {};
+    const rawAction = text(fields.action ?? fields.phase);
+    const normalizedAction = normalizeCleaningAction(rawAction);
+    if (normalizedAction && !CLEANING_ACTIONS.has(normalizedAction)) {
       issues.push({
-        code: 'unsupported-cleaning-version', itemType: 'cleaningRules', itemRef: code,
-        message: `清洗条目 ${code} 的 ID 指向 CleaningVersion（以版本号结尾），不能作为单条 CleaningRule 直接物化；请在清洗规则条目填写具体 cleaning: 规则资产 ID`,
+        code: 'invalid-semantics', itemType: 'cleaningRules', itemRef: code,
+        message: `清洗规则 ${code} 的 action=${rawAction} 无法映射到后端词表`,
       });
     }
-    if (code === text(rule.docRef) && !/^(?:CLN|CLEAN|RULE)[_-]/i.test(code) && !proposedId) {
+    if (normalizedAction) {
+      const targetLevel = cleaningTargetLevel(fields, normalizedAction);
+      if (normalizedAction === 'dedupe' && targetLevel === 'field') {
+        issues.push({
+          code: 'invalid-semantics', itemType: 'cleaningRules', itemRef: code,
+          message: `dedupe 规则 ${code} 的目标层级必须为 row/table，不能绑定为 field`,
+        });
+      }
+      if (normalizedAction === 'filter-rows' && targetLevel === 'field') {
+        issues.push({
+          code: 'invalid-semantics', itemType: 'cleaningRules', itemRef: code,
+          message: `filter-rows 规则 ${code} 的目标层级必须为 row，不能绑定为 field`,
+        });
+      }
+    }
+    if (!RULE_CODE_PATTERN.test(code)) {
       issues.push({
-        code: 'missing-stable-id', itemType: 'cleaningRules', itemRef: code,
-        message: `清洗规则 ${code} 只有文档临时编号；请在“规则编码”列填写稳定 CLN_* 编码并补充具体 cleaning: 资产/提议 ID`,
+        code: 'invalid-semantics', itemType: 'cleaningRules', itemRef: code,
+        message: `清洗 ruleCode=${code} 必须匹配 ^[a-z][a-z0-9_]*$`,
       });
-    }
-    if (!proposedId) {
-      issues.push({
-        code: 'missing-stable-id', itemType: 'cleaningRules', itemRef: code,
-        message: `清洗规则 ${code} 缺少资产/提议 ID；请在清洗规则条目填写 cleaning: 开头的正式 assetId 或拟新增 proposedId`,
-      });
-    }
-    const normalizedAction = normalizeCleaningAction(text(rule.action));
-    if (!CLEANING_ACTIONS.has(normalizedAction)) {
-      issues.push({ code: 'invalid-semantics', itemType: 'cleaningRules', itemRef: code, message: `清洗规则 ${code} 的 action=${text(rule.action)} 无法映射到后端词表` });
-    }
-    const targetNode = rule.target && typeof rule.target === 'object' ? rule.target as Record<string, unknown> : {};
-    const targetFields = Array.isArray(targetNode.fields) ? targetNode.fields.map(text).filter(Boolean) : [];
-    const rawScope = text(rule.scope).toLowerCase();
-    const explicitLevel = text(targetNode.level || rawScope).toLowerCase();
-    const targetLevel = ['field', 'row', 'table'].includes(explicitLevel)
-      ? explicitLevel
-      : rawScope === 'row' || rawScope === 'field'
-        ? rawScope
-        : normalizedAction === 'dedupe'
-          ? 'table'
-          : targetFields.length > 0 || FIELD_ACTIONS.has(normalizedAction)
-            ? 'field'
-            : 'row';
-    if (normalizedAction === 'dedupe' && targetLevel === 'field') {
-      issues.push({ code: 'invalid-semantics', itemType: 'cleaningRules', itemRef: code, message: `dedupe 规则 ${code} 的目标层级必须为 row/table，不能绑定为 field` });
-    }
-    if (normalizedAction === 'filter-rows' && targetLevel === 'field') {
-      issues.push({ code: 'invalid-semantics', itemType: 'cleaningRules', itemRef: code, message: `filter-rows 规则 ${code} 的目标层级必须为 row，不能绑定为 field` });
-    }
-    if (!/^[a-z][a-z0-9_]*$/.test(code)) {
-      issues.push({ code: 'invalid-semantics', itemType: 'cleaningRules', itemRef: code, message: `清洗 ruleCode=${code} 必须匹配 ^[a-z][a-z0-9_]*$，且与 cleaning: 资产 ID 末段一致` });
-    } else if (proposedId && assetIdTail(proposedId) !== code) {
-      issues.push({ code: 'invalid-semantics', itemType: 'cleaningRules', itemRef: code, message: `清洗 ruleCode=${code} 与资产 ID 末段 ${assetIdTail(proposedId)} 不一致（R-CL2）` });
-    }
-    const cleaningVersion = text(rule.cleaningVersion ?? rule.version);
-    if (cleaningVersion && !/^v\d+(\.\d+)?$/.test(cleaningVersion)) {
-      issues.push({ code: 'invalid-semantics', itemType: 'cleaningRules', itemRef: code, message: `清洗规则 ${code} 的 cleaningVersion=${cleaningVersion} 非法（格式 vN / vN.M，如 v1、v2.1）` });
     }
   }
 
-  if (metricRecords.length + cleaningRecords.length + qualityRecords.length === 0) {
+  if (model.indicators.length + model.cleaningRules.length + model.qualityRules.length === 0) {
     issues.push({
       code: 'unparseable', itemType: 'indicators', itemRef: '',
       message: '设计文档模型中没有任何指标/清洗/质检条目；已停止自动保存和上线，避免把空数组误当作明确清空。若确实要清空，请核对后手动处理。',

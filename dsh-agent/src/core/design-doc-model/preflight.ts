@@ -35,6 +35,9 @@ export type PreflightIssue = {
   itemType?: string
   itemRef?: string
   severity?: 'error' | 'warning'
+  /** 归属章节（如 2.2）与行号（解析问题可精确到行）。 */
+  section?: string
+  line?: number
   message: string
   /** 语料预检诊断的原始定位（filePath/line/column/statementIndex/startOffset/endOffset/sqlSnippet）。 */
   location?: {
@@ -157,11 +160,11 @@ export interface PreflightReferenceContext {
 }
 
 function active(model: DesignDocModel): DesignDocItem[] {
-  return model.indicators.filter(item => item.changeStatus !== 'removed')
+  return model.indicators
 }
 
 function activeDeliveries(model: DesignDocModel): DesignDocItem[] {
-  return model.deliveryObjects.filter(item => item.changeStatus !== 'removed')
+  return model.deliveryObjects
 }
 
 function splitRefs(value: string | undefined): string[] {
@@ -181,23 +184,6 @@ function physicalRefTable(ref: string | undefined): string {
   if (!value) return ''
   const tail = value.replaceAll('\\', '/').split('/').filter(Boolean).at(-1) ?? value
   return shortName(tail.replace(/\.(?:sql|ddl)$/i, ''))
-}
-
-const SEVERITY_RANK: Record<string, number> = { P0: 0, P1: 1, P2: 2 }
-
-/** 严重级别归一：P0 > P1 > P2；中文/英文别名归到同一档，无法识别返回 null（不凭空比较）。 */
-function normalizeSeverity(value: string | undefined): string | null {
-  const raw = String(value ?? '').trim()
-  if (!raw) return null
-  if (/^P[0-2]$/i.test(raw)) return raw.toUpperCase()
-  if (/阻断|错误|严重|高|CRITICAL|ERROR|BLOCK/i.test(raw)) return 'P0'
-  if (/告警|警告|中|WARN/i.test(raw)) return 'P1'
-  if (/提示|低|INFO/i.test(raw)) return 'P2'
-  return null
-}
-
-function activeQuality(model: DesignDocModel): DesignDocItem[] {
-  return model.qualityRules.filter(item => item.changeStatus !== 'removed')
 }
 
 const TIME_ABSTRACT_TOKENS = new Set(['日', '月', '周', '年', '天', '时', '分', '日/月', 'hour', 'day', 'week', 'month', 'year', 'timestamp', 'date'])
@@ -531,24 +517,12 @@ export function preflightDesignDocModel(model: DesignDocModel, context?: Preflig
   }
 
   // ── 映射质量（Tier 1）──────────────────────────────────────────
-  const tableLayerByName = new Map(mappings.map(mapping => [mapping.table, mapping.layer]))
   const indicatorCodes = new Set(active(model).map(item => item.code))
 
-  // ① 清洗映射声明的目标层必须与目标表实际所在层一致（否则 2.3 会写错落点）。
-  for (const mapping of model.design?.cleaningMappings ?? []) {
-    const table = physicalRefTable(mapping.targetTable)
-    const actualLayer = table ? tableLayerByName.get(table) : undefined
-    if (!actualLayer || !mapping.targetLayer || actualLayer === mapping.targetLayer) continue
-    issues.push({
-      code: 'cleaning-target-layer-mismatch', itemType: 'cleaningMappings', itemRef: mapping.ruleCode, severity: 'error',
-      message: `清洗规则 ${mapping.ruleCode} 声明目标层 ${mapping.targetLayer}，但 ${table} 在 tableMappings 中属于 ${actualLayer} 层`,
-    })
-  }
-
-  // ② 清洗/质检/指标实现 SQL 已分别由 ETL SQL @cleaning、quality SQL @quality 与 2.2 逻辑契约承接，
+  // ① 清洗/质检/指标实现 SQL 已分别由 ETL SQL @cleaning、quality SQL @quality 与 2.2 逻辑契约承接，
   //    不再要求 tableMappings/cleaningMappings/qualityMappings 携带实现 SQL。
 
-  // ③ materializes 只能引用存在的指标（若提供）。
+  // ② materializes 只能引用存在的指标（若提供）。
   for (const mapping of mappings) {
     for (const metric of mapping.materializes) {
       if (indicatorCodes.has(metric)) continue
@@ -586,38 +560,6 @@ export function preflightDesignDocModel(model: DesignDocModel, context?: Preflig
     })
   }
 
-  // 设计不得降低需求（提示词 0a）：严重级别被放宽必须阻断；阈值/处置漂移报警。
-  // 指标口径（需求侧 caliber ↔ 2.2 表级 SQL）无法确定性归因到单指标，不做文本比对。
-  const qualityByCode = new Map(activeQuality(model).map(item => [item.code, item]))
-  for (const mapping of model.design?.qualityMappings ?? []) {
-    const rule = qualityByCode.get(mapping.ruleCode)
-    if (!rule) continue
-    const declared = normalizeSeverity(rule.fields.severity)
-    const designed = normalizeSeverity(mapping.severity)
-    if (declared && designed && SEVERITY_RANK[designed] > SEVERITY_RANK[declared]) {
-      issues.push({
-        code: 'severity-downgraded', itemType: 'qualityMappings', itemRef: rule.code, severity: 'error',
-        message: `质检规则 ${rule.code} 的严重级别被放宽：需求侧=${declared} → 2.4=${designed}`,
-      })
-    }
-    const declaredThreshold = String(rule.fields.threshold ?? '').trim()
-    const designedThreshold = String(mapping.threshold ?? '').trim()
-    if (declaredThreshold && designedThreshold && declaredThreshold !== designedThreshold) {
-      issues.push({
-        code: 'threshold-drift', itemType: 'qualityMappings', itemRef: rule.code, severity: 'warning',
-        message: `质检规则 ${rule.code} 的阈值与需求不一致：需求侧=${declaredThreshold} → 2.4=${designedThreshold}`,
-      })
-    }
-    const declaredHandling = String(rule.fields.handling ?? rule.fields.remediation ?? '').trim()
-    const designedHandling = String(mapping.handling ?? '').trim()
-    if (declaredHandling && designedHandling && declaredHandling !== designedHandling) {
-      issues.push({
-        code: 'handling-drift', itemType: 'qualityMappings', itemRef: rule.code, severity: 'warning',
-        message: `质检规则 ${rule.code} 的处置动作与需求不一致：需求侧=${declaredHandling} → 2.4=${designedHandling}`,
-      })
-    }
-  }
-
   // 1.4 业务交付对象声明的承载指标 ↔ 物理表物化范围对齐。
   // 业务承诺必须有物理落点（阻断级）；物理多算或跨交付对象物化需显式确认（警告级），
   // 否则第 1、2 部分的范围会各说各话。
@@ -653,40 +595,17 @@ export function preflightDesignDocModel(model: DesignDocModel, context?: Preflig
     }
   }
 
-  // ── 命名契约（双编码统一 + 表名规范）──────────────────────────────
-  // 契约：条目 code 即语义规约 assetId/proposedId 末段（slug），文档展示与语义规约资产同一套编码。
-  const identityChecks: Array<[DesignDocItem[], string, string]> = [
-    [model.indicators, 'indicators', 'metric'],
-    [model.cleaningRules, 'cleaningRules', 'cleaning'],
-    [model.qualityRules, 'qualityRules', 'quality'],
-    [model.deliveryObjects, 'deliveryObjects', 'delivery'],
-    [model.acceptanceItems, 'acceptanceItems', 'acceptance'],
+  // ── 命名契约（编码与表名规范）────────────────────────────────────
+  // 契约：条目 code 即语义规约资产 ID 末段（slug）；指标/清洗/质检编码匹配 ^[a-z][a-z0-9_]*$。
+  const codeChecks: Array<[DesignDocItem[], string]> = [
+    [model.indicators, 'indicators'],
+    [model.cleaningRules, 'cleaningRules'],
+    [model.qualityRules, 'qualityRules'],
+    [model.deliveryObjects, 'deliveryObjects'],
+    [model.acceptanceItems, 'acceptanceItems'],
   ]
-  for (const [items, collection, prefix] of identityChecks) {
+  for (const [items, collection] of codeChecks) {
     for (const item of items) {
-      if (item.changeStatus === 'removed') continue
-      const id = String(item.assetId ?? item.proposedId ?? '').trim()
-      if (!id) {
-        issues.push({
-          code: 'missing-identity-id', itemType: collection, itemRef: item.code, severity: 'error',
-          message: `${collection} ${item.code} 缺少 assetId/proposedId：编码契约要求 code = 语义规约 ID 末段`,
-        })
-        continue
-      }
-      if (!new RegExp(`^${prefix}:`, 'i').test(id)) {
-        issues.push({
-          code: 'identity-prefix-mismatch', itemType: collection, itemRef: item.code, severity: 'error',
-          message: `${collection} ${item.code} 的资产 ID "${id}" 缺少 ${prefix}: 前缀`,
-        })
-        continue
-      }
-      const slug = (id.split('/').filter(Boolean).pop() ?? '').replace(/^[A-Za-z]+:/, '')
-      if (slug && slug !== item.code) {
-        issues.push({
-          code: 'code-asset-id-mismatch', itemType: collection, itemRef: item.code, severity: 'error',
-          message: `${collection} ${item.code} 与语义规约 ID 末段 ${slug} 不一致：契约要求文档 code 直接使用语义规约 slug`,
-        })
-      }
       const codePattern = collection === 'indicators' || collection === 'cleaningRules' || collection === 'qualityRules'
         ? /^[a-z][a-z0-9_]*$/
         : /^[A-Za-z0-9][A-Za-z0-9_-]*$/;

@@ -43,14 +43,13 @@ export interface GrainEntry {
 export function collectGrainEntries(model: DesignDocModel): GrainEntry[] {
   const entries: GrainEntry[] = [];
   for (const item of model.indicators) {
-    if (item.changeStatus === 'removed') continue;
     entries.push({
       owner: `指标 ${item.code}`, collection: 'indicators', itemRef: item.code, required: true,
-      value: String(item.fields?.grain ?? item.fields?.granularity ?? ''),
+      // 单一 Markdown 事实源下 2.2 只承载统计粒度 metricGrain；旧模型的 fields.grain/granularity 仅作兼容回退。
+      value: String(item.fields?.grain ?? item.fields?.granularity ?? item.fields?.metricGrain ?? ''),
     });
   }
   for (const item of model.deliveryObjects) {
-    if (item.changeStatus === 'removed') continue;
     entries.push({
       owner: `交付对象 ${item.code}`, collection: 'deliveryObjects', itemRef: item.code, required: true,
       value: String(item.fields?.grain ?? ''),

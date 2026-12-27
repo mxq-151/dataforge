@@ -1,7 +1,5 @@
-/** 模型身份、稳定 ID 与 Markdown 投影一致性校验（纯函数）。 */
+/** 模型形状、code 和粒度校验（纯函数；不涉及文档哈希/投影/版本）。 */
 import { designDocModelSchema } from './schema';
-import { projectDesignDocModel } from './projector';
-import { designDocVersionIssues } from './versioning';
 import { designDocGrainIssues } from './grain';
 import type {
   DesignDocModel,
@@ -23,29 +21,18 @@ function issue(
   return { code, message, ...extra };
 }
 
-export function normalizeHash(value: string | undefined): string {
-  return String(value ?? '').replace(/^sha256:/, '').toLowerCase();
-}
-
-/**
- * 条目身份键：同一实体可以被写成不同 code（例如首轮用 C01、补写时用
- * cln_zip_prefix_lpad 别名），code 只是文档侧稳定编码，proposedId/assetId
- * 与 ruleCode/metricCode 才是实体身份。仅按 code 去重会漏掉这类重复。
- */
+/** 条目身份键：以文档侧稳定编码 code 为准。 */
 export function designDocItemIdentity(item: DesignDocItem): string {
-  const declared = String(item.proposedId ?? item.assetId ?? '').trim().toLowerCase();
-  if (declared) return `id:${declared}`;
-  const fields = item.fields ?? {};
-  const alias = String(fields.ruleCode ?? fields.metricCode ?? fields.qualityCode ?? '').trim().toLowerCase();
-  return alias ? `alias:${alias}` : '';
+  return String(item.code ?? '').trim().toLowerCase();
 }
 
-export function verifyDesignDocModel(input: {
-  model: unknown;
-  document?: string;
-  actualDocumentHash?: string;
-  previous?: DesignDocModel | null;
-}): DesignDocVerification {
+/** 条目的别名键（fields.ruleCode / metricCode / qualityCode），用于检出同实体的重复条目。 */
+function designDocItemAlias(item: DesignDocItem): string {
+  const fields = item.fields ?? {};
+  return String(fields.ruleCode ?? fields.metricCode ?? fields.qualityCode ?? '').trim().toUpperCase();
+}
+
+export function verifyDesignDocModel(input: { model: unknown }): DesignDocVerification {
   const parsed = designDocModelSchema.safeParse(input.model);
   if (!parsed.success) {
     return {
@@ -62,7 +49,7 @@ export function verifyDesignDocModel(input: {
 
   for (const collection of COLLECTIONS) {
     const seen = new Set<string>();
-    const identityOwner = new Map<string, string>();
+    const keyOwner = new Map<string, string>();
     for (const item of model[collection]) {
       const code = item.code.trim();
       if (!code || !/^[A-Za-z0-9][A-Za-z0-9_.:-]*$/.test(code)) {
@@ -77,82 +64,27 @@ export function verifyDesignDocModel(input: {
         }));
       }
       seen.add(key);
-      // code 不同但指向同一实体（同一 proposedId/assetId 或同一 ruleCode）同样是重复条目：
-      // 后续写入必须归并到既有编码，而不是新建第二条。
-      const identity = designDocItemIdentity(item);
-      if (identity && item.changeStatus !== 'removed') {
-        const owner = identityOwner.get(identity);
+      // code 与 fields.ruleCode/metricCode/qualityCode 别名共同构成同实体判定键：
+      // 不同 code 但指向同一别名同样是重复条目。
+      const keys = [key];
+      const alias = designDocItemAlias(item);
+      if (alias && !keys.includes(alias)) keys.push(alias);
+      for (const current of keys) {
+        const owner = keyOwner.get(current);
         if (owner && owner.toUpperCase() !== key) {
           issues.push(issue(
             'E_DESIGN_DOC_DUPLICATE',
-            `${collection} 的 ${code} 与 ${owner} 指向同一实体（共享身份 ${identity}）；请归并到 ${owner} 并把别名放到该条目的 proposedId/ruleCode，不要再建第二条`,
-            { collection, itemRef: code, field: (item.proposedId ?? item.assetId) ? 'proposedId' : 'fields.ruleCode' },
+            `${collection} 的 ${code} 与 ${owner} 指向同一标识（${current}）；请归并到 ${owner} 并删除重复条目`,
+            { collection, itemRef: code, field: `fields.${current.toLowerCase()}` },
           ));
         } else if (!owner) {
-          identityOwner.set(identity, item.code);
-        }
-      }
-    }
-
-    const previousCodes = new Set((input.previous?.[collection] ?? []).map((item) => item.code.toUpperCase()));
-    const currentCodes = new Set(model[collection].map((item) => item.code.toUpperCase()));
-    for (const previousCode of previousCodes) {
-      if (!currentCodes.has(previousCode)) {
-        issues.push(issue(
-          'E_DESIGN_DOC_ID_IMMUTABLE',
-          `${collection} 不得删除或改名已有稳定编码：${previousCode}；请保留条目并标记 changeStatus=removed`,
-          { collection, itemRef: previousCode, field: 'code' },
-        ));
-      }
-    }
-    if (input.previous) {
-      const previousBindings = new Map(input.previous[collection].map((item) => [item.code.toUpperCase(), item]));
-      for (const item of model[collection]) {
-        const before = previousBindings.get(item.code.toUpperCase());
-        if (!before) continue;
-        for (const field of ['assetId', 'proposedId', 'docRef'] as const) {
-          if (before[field] && item[field] && before[field] !== item[field]) {
-            issues.push(issue(
-              'E_DESIGN_DOC_ID_IMMUTABLE',
-              `${collection} ${item.code} 的 ${field} 不得从 ${before[field]} 改为 ${item[field]}`,
-              { collection, itemRef: item.code, field },
-            ));
-          }
+          keyOwner.set(current, code);
         }
       }
     }
   }
 
-  // 升版纪律：口径/实现变更必须递增版本，升到 v2+ 必须给前置版本。
-  issues.push(...designDocVersionIssues(model, input.previous ?? null));
   issues.push(...designDocGrainIssues(model));
 
-  let actualDocumentHash = input.actualDocumentHash ? normalizeHash(input.actualDocumentHash) : undefined;
-  if (input.document !== undefined) {
-    issues.push(...verifyDesignDocProjection(model, input.document));
-  }
-  const expectedDocumentHash = normalizeHash(model.documentHash);
-  if (actualDocumentHash && expectedDocumentHash !== actualDocumentHash) {
-    issues.push(issue(
-      'E_DESIGN_DOC_DOC_HASH',
-      '需求模型 documentHash 与当前 Markdown 不一致；文档或模型已被外部修改，请重新投影并审查',
-      { field: 'documentHash' },
-    ));
-  }
-  return {
-    ok: issues.length === 0,
-    issues,
-    ...(actualDocumentHash ? { actualDocumentHash } : {}),
-    expectedDocumentHash,
-  };
-}
-
-/** 逐字比较“以当前文档为底重新投影”的结果，识别保留旧 hash 的局部篡改。 */
-export function verifyDesignDocProjection(model: DesignDocModel, currentDocument: string): DesignDocIssue[] {
-  const projected = projectDesignDocModel(model, currentDocument);
-  if (projected === currentDocument) return [];
-  return [issue(
-    'E_DESIGN_DOC_PROJECTION_MISMATCH',
-    '当前 Markdown 与需求模型的确定性投影不一致；请使用模型工具重新生成托管章节，禁止直接改写模型托管区域',
-  )];
+  return { ok: issues.length === 0, issues };
 }

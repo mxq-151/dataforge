@@ -8,7 +8,6 @@ function metricItem(code = "m01", fields: Record<string, string> = {}): DesignDo
   return {
     code,
     name: code,
-    proposedId: `metric:${code}`,
     fields: {
       definition: "有效订单支付金额之和",
       sourceTable: "olist_ods.olist_orders",
@@ -71,16 +70,13 @@ function closureModel(overrides: {
   const indicatorCodes = (overrides.indicators ?? [{ code: "m01" }]).map(item => item.code)
   return {
     schemaVersion: "design-doc/v1",
-    documentHash: "0".repeat(64),
     indicators: indicatorCodes.map(code => metricItem(code)),
     cleaningRules: [{
       code: "cln_city",
       name: "城市标准化",
-      proposedId: "cleaning:dw/cln_city",
       fields: {
         meaning: "客户城市名称标准化",
         action: "normalize-format",
-        cleaningVersion: "v4",
         sourceTable: "olist_customers",
         targetTable: "olist_dim.dim_olist_customer",
         targetFields: "customer_city",
@@ -92,14 +88,12 @@ function closureModel(overrides: {
     qualityRules: [{
       code: "q01",
       name: "客户唯一",
-      proposedId: "quality:q01",
       fields: qualityFields,
     }],
     acceptanceItems: [],
     deliveryObjects: [{
       code: "D01",
       name: "销售总览",
-      proposedId: "delivery:olist/D01",
       fields: { grain: "下单日", materializes: indicatorCodes.join(",") },
     }],
     openQuestions: [],
@@ -126,19 +120,15 @@ function closureModel(overrides: {
       ],
       ...(overrides.cleaningMappings === false ? {} : {
         cleaningMappings: [{
-          code: "CM01",
           ruleCode: "cln_city",
           sourceTable: "olist_ods.olist_customers",
-          targetLayer: "dim",
           targetTable: overrides.cleaningTarget ?? "dim_olist_customer",
-          targetFields: "customer_city",
-          targetLevel: "field",
         }],
       }),
       ...(overrides.qualityMappings === false ? {} : {
         qualityMappings: [{
-          code: "QM01",
           ruleCode: "q01",
+          ruleType: "NOT_NULL",
           targetTable: overrides.qualityTarget ?? "dim_olist_customer",
           targetField: "customer_unique_id",
           severity: "P0",
@@ -203,14 +193,23 @@ describe("preflight 设计段闭合", () => {
     expect(result.ok, JSON.stringify(result.issues)).toBe(true)
   })
 
-  it("质检严重级别被放宽 → error；阈值/处置漂移 → warning", () => {
-    const downgraded = preflightDesignDocModel(closureModel({ qualityFields: { severity: "P0" }, qualityMapping: { severity: "P2" } }), context)
-    expect(downgraded.issues.find(item => item.code === "severity-downgraded")?.severity).toBe("error")
-    expect(downgraded.ok).toBe(false)
+  it("已删除的 severity-downgraded / threshold-drift / handling-drift 不再产生（2.4 为业务字段唯一权威）", () => {
+    const model = closureModel({ qualityFields: { severity: "P0", threshold: "0 行", handling: "reject" }, qualityMapping: { severity: "P2", threshold: "≤5 行", handling: "mark-and-keep" } })
+    const codes = preflightDesignDocModel(model, context).issues.map(item => item.code)
+    expect(codes).not.toContain("severity-downgraded")
+    expect(codes).not.toContain("threshold-drift")
+    expect(codes).not.toContain("handling-drift")
+  })
 
-    const drift = preflightDesignDocModel(closureModel({ qualityFields: { threshold: "0 行", handling: "reject" }, qualityMapping: { threshold: "≤5 行", handling: "mark-and-keep" } }), context)
-    expect(drift.issues.map(item => item.code)).toEqual(expect.arrayContaining(["threshold-drift", "handling-drift"]))
-    expect(drift.ok).toBe(true)
+  it("已删除 cleaning-target-layer-mismatch（targetLayer 由解析器反推，不再手写冲突）", () => {
+    const model = closureModel()
+    model.design!.cleaningMappings = [{
+      ruleCode: "cln_city",
+      sourceTable: "olist_ods.olist_customers",
+      targetTable: "dim_olist_customer",
+      targetLayer: "ads",
+    }]
+    expect(preflightDesignDocModel(model, context).issues.map(item => item.code)).not.toContain("cleaning-target-layer-mismatch")
   })
 
   it("ads 表不物化指标/未绑定交付对象 → error；materializes 引用不存在指标 → error", () => {
@@ -246,18 +245,16 @@ describe("preflight 设计段闭合", () => {
 })
 
 describe("preflight 命名/表/库/DDL 契约", () => {
-  it("条目 code 与资产 ID 末段不一致 / 缺 ID / 缺类型前缀 / 表名不规范均阻断", () => {
-    const mismatch = closureModel()
-    mismatch.indicators[0]!.proposedId = "metric:olist_m01_gmv"
-    expect(preflightDesignDocModel(mismatch, context).issues.some(item => item.code === "code-asset-id-mismatch")).toBe(true)
+  it("身份三项校验已删除，保留 code-format-invalid 与表名规范校验", () => {
+    const model = closureModel()
+    const codes = preflightDesignDocModel(model, context).issues.map(item => item.code)
+    expect(codes).not.toContain("missing-identity-id")
+    expect(codes).not.toContain("identity-prefix-mismatch")
+    expect(codes).not.toContain("code-asset-id-mismatch")
 
-    const missingId = closureModel()
-    delete missingId.deliveryObjects[0]!.proposedId
-    expect(preflightDesignDocModel(missingId, context).issues.some(item => item.code === "missing-identity-id")).toBe(true)
-
-    const badPrefix = closureModel()
-    badPrefix.qualityRules[0]!.proposedId = "q01"
-    expect(preflightDesignDocModel(badPrefix, context).issues.some(item => item.code === "identity-prefix-mismatch")).toBe(true)
+    const badCode = closureModel()
+    badCode.indicators[0]!.code = "M01"
+    expect(preflightDesignDocModel(badCode, context).issues.some(item => item.code === "code-format-invalid")).toBe(true)
 
     const noCycle = closureModel()
     noCycle.design!.tableMappings[0]!.table = "ads_olist_sales_overview"
@@ -390,8 +387,8 @@ describe("preflight 2.5/2.6/2.7 引用真实性", () => {
       valueType: "string",
       source: "内嵌枚举",
       values: [
-        { code: "INIT", label: "待支付", aliases: ["未支付"], ordinal: 10 },
-        { code: "PAID", label: "已支付", aliases: ["已付款"], ordinal: 20 },
+        { code: "INIT", label: "待支付", ordinal: 10 },
+        { code: "PAID", label: "已支付", ordinal: 20 },
       ],
       usedBy: [FIELD_STATUS],
       remark: "订单状态码表",

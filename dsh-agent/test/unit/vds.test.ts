@@ -283,6 +283,138 @@ describe("insertModule / insertFence", () => {
   })
 })
 
+describe("merged-v2 章节模块与受管写入版本", () => {
+  const MERGED_DOC = [
+    "# ORDER 需求与数仓设计文档",
+    "",
+    "<!-- DATAFORGE_DOC_FORMAT: merged-v2 -->",
+    "",
+    "## 1. 分析需求",
+    "",
+    "### 1.1 业务背景与目标",
+    "",
+    "请描述业务背景、目标和范围边界。",
+    "",
+    "### 1.4 使用方式",
+    "",
+    "#### 业务交付对象",
+    "",
+    "- 暂无",
+    "",
+    "## 2. 数仓设计",
+    "",
+    "### 2.1 数仓分层",
+    "",
+    "（待设计轮定义：调用 docs_designDoc operation=design 提交 layers 与 tableMappings。）",
+    "",
+    "### 2.2 指标定义",
+    "",
+    "| 指标编码 | 指标名称 |",
+    "| --- | --- |",
+    "| m01 | 交易额 |",
+    "",
+  ].join("\n")
+
+  it("merged-v2 按 ### n.m 章节解析为模块，blockId 基于章节号", () => {
+    const store = newStore()
+    const artifact = "docs/ORDER/ORDER_数仓设计.md"
+    fs.mkdirSync(path.dirname(path.join(root, artifact)), { recursive: true })
+    fs.writeFileSync(path.join(root, artifact), MERGED_DOC, "utf8")
+    const outline = store.outline(artifact)
+    expect(outline.modules.map(module => module.moduleId)).toEqual(["1.1", "1.4", "2.1", "2.2"])
+    const section22 = outline.modules.find(module => module.moduleId === "2.2")!
+    const row = section22.blocks.find(block => block.type === "table-row" && block.entityId === "m01")!
+    expect(row.blockId.startsWith(`${artifact}#2.2#row-`)).toBe(true)
+    // 行级 patch 可作用于 merged-v2 托管章节
+    const read = store.readBlock(row.blockId)
+    const patched = store.patchLines([patchOf({
+      blockId: row.blockId,
+      op: "replace",
+      lineStart: read.lineStart,
+      lineEnd: read.lineEnd,
+      oldFingerprint: fingerprint(read.lines[0]!),
+      newContent: ["| m01 | 交易额（修订） |"],
+    })], { runId: "run-doc" })
+    expect(patched[0]?.applied).toBe(true)
+    expect(store.commitVersion(artifact, { author: "agent" }).version).toBe(2)
+  })
+
+  it("appendManagedDocVersion 追加 diff 版本（非 patches=[]）、相同文本不追加，user 行保护与 provenance 正确", () => {
+    const store = newStore()
+    const artifact = "docs/ORDER/ORDER_数仓设计.md"
+    fs.mkdirSync(path.dirname(path.join(root, artifact)), { recursive: true })
+    fs.writeFileSync(path.join(root, artifact), MERGED_DOC, "utf8")
+    store.ensureVersioned(artifact)
+    expect(store.latestVersion(artifact)?.author).toBe("platform")
+
+    // 模拟用户手改 1.1 正文（author=user 版本）
+    const userEdited = MERGED_DOC.replace("请描述业务背景、目标和范围边界。", "用户手写的业务背景。")
+    fs.writeFileSync(path.join(root, artifact), userEdited, "utf8")
+    const committed = store.commitUserEdit(artifact, MERGED_DOC)
+    expect(committed.changed).toBe(true)
+    expect(committed.version?.author).toBe("user")
+
+    // 受管写入只改 2.2 章节，保留用户行
+    const next = userEdited.replace("| m01 | 交易额 |", "| m01 | 成交总额 |")
+    // 模拟旧结构残留锚定：受管写入后应清理失效 blockId，由 ensureAnchors 按新结构重建。
+    store.setAnchors(artifact, [{ entityId: "m01", entityType: "Metric", artifact, blockId: `${artifact}#M0#row-1` }])
+    fs.writeFileSync(path.join(root, artifact), next, "utf8")
+    const node = store.appendManagedDocVersion(artifact, userEdited, next, { author: "agent" })
+    expect(store.anchors({ artifact })).toEqual([])
+    expect(store.ensureAnchors("m01").some(anchor => anchor.artifact === artifact && anchor.blockId.startsWith(`${artifact}#2.2#row-`))).toBe(true)
+    expect(node?.version).toBe(3)
+    expect(node?.author).toBe("agent")
+    expect(node?.patches.length).toBeGreaterThan(0)
+    expect(node?.patches.every(patch => (patch.newContent ?? []).length > 0 || patch.op === "delete")).toBe(true)
+
+    // 两文本相同 / 无差异不追加版本
+    expect(store.appendManagedDocVersion(artifact, next, next)).toBeUndefined()
+    expect(store.latestVersion(artifact)?.version).toBe(3)
+
+    // provenance：用户行仍标记为 user，且行坐标正确
+    const lines = store.readArtifact(artifact).split("\n")
+    const userLine = lines.findIndex(line => line === "用户手写的业务背景。") + 1
+    expect(userLine).toBeGreaterThan(0)
+    const prov = store.provenance(artifact)
+    expect(prov.some(segment => segment.author === "user" && segment.lineStart <= userLine && userLine <= segment.lineEnd)).toBe(true)
+    expect(prov.some(segment => segment.author === "agent" && segment.version === 3 && segment.lineStart <= userLine && userLine <= segment.lineEnd)).toBe(false)
+
+    // user 行保护仍生效
+    const hit = store.searchBlocks(artifact, "用户手写的业务背景")[0]!
+    const fingerprintOf = fingerprint(lines[userLine - 1]!)
+    try {
+      store.patchLines([patchOf({ blockId: hit.blockId, op: "replace", lineStart: userLine, lineEnd: userLine, oldFingerprint: fingerprintOf, newContent: ["改掉用户行"] })])
+      expect.unreachable()
+    } catch (error) {
+      expect((error as { code: string }).code).toBe(ErrCodes.VDS_OVERRIDE_NEEDS_REASON)
+    }
+    try {
+      store.patchLines([patchOf({ blockId: hit.blockId, op: "replace", lineStart: userLine, lineEnd: userLine, oldFingerprint: fingerprintOf, newContent: ["改掉用户行"], overrideReason: "口径调整" })])
+      expect.unreachable()
+    } catch (error) {
+      expect((error as { code: string }).code).toBe(ErrCodes.VDS_USER_LINE_PROTECTED)
+    }
+  })
+
+  it("hasStagedPatches 反映 staging 状态", () => {
+    const store = newStore()
+    const artifact = writeDoc()
+    expect(store.hasStagedPatches(artifact)).toBe(false)
+    const hit = store.searchBlocks(artifact, "尾段")[0]!
+    store.patchLines([patchOf({
+      blockId: hit.blockId,
+      op: "replace",
+      lineStart: hit.docLine,
+      lineEnd: hit.docLine,
+      oldFingerprint: fingerprint(store.readBlock(hit.blockId).lines[0]!),
+      newContent: ["尾段修订。"],
+    })], { runId: "run-1" })
+    expect(store.hasStagedPatches(artifact)).toBe(true)
+    store.commitVersion(artifact, { author: "agent" })
+    expect(store.hasStagedPatches(artifact)).toBe(false)
+  })
+})
+
 describe("watcher 路径", () => {
   it("结构破坏检测：围栏未闭合 → broken 不落版本", () => {
     const store = newStore()

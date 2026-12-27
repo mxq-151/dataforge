@@ -1,149 +1,190 @@
 /**
- * 升版纪律契约：口径版本 / 清洗版本 + 前置版本。
+ * 模型级变更告警（替代旧版本号强校验）。
  *
- * 规则（与提示词 01 §9 第 6 条一致）：
- * - 指标必须有 caliberVersion，清洗规则必须有 cleaningVersion，格式 vN / vN.M；
- * - 口径指纹（caliber/logicalExpression/filterPredicate/joinPath/timeBinding/sourceTable…）或清洗元数据指纹（action/params/target…）
- *   相对上一版发生变化时，版本必须递增，否则视为“静默改口径”；
- * - 版本递增到 v2 及以上时，清洗规则必须给出 predecessorCleaning（上一版版本号），保证可回溯。
+ * 版本号字段不落文档（2.2/2.3/2.4 列头固定），版本链由 `.vds/versions` 快照与文档历史跟踪。
+ * 对比上一快照解析出的模型与当前模型（仅比较两边都存在的 code），对"静默改口径/元数据"
+ * 输出 warning（不阻断）：
+ * - 指标：2.2 投影字段（definition/unit/metricGrain/sourceTable/sourceSpec/targetTable/
+ *   additivity/direction/rounding/derivation/windowSpec/drillPaths）+ design.metricDrills[code].sliceableBy；
+ * - 清洗规则：2.3 字段（meaning/exception/owner/remark）+ 2.8.1 的 sourceTable/targetTable；
+ * - 质检规则：2.4 字段（meaning/severity/handling/trigger/acceptance/metricRef/owner/remark）+
+ *   2.8.2 的 ruleType/targetTable/targetField。
  *
- * 指纹只用规范化后的字段文本，不依赖 Node API（浏览器与 DSH 共用）。
+ * 纯函数，不依赖 Node API（浏览器与 DSH 共用）。
  */
 import type { DesignDocIssue, DesignDocItem, DesignDocModel } from './types';
 
-export const VERSION_PATTERN = /^v\d+(?:\.\d+)*$/i;
-
-/** 决定“指标口径是否变了”的字段；只放会影响结果值的字段，展示类字段不算。 */
-const CALIBER_KEYS = [
-  'definition', 'caliber', 'logicalExpression', 'filterPredicate', 'joinPath', 'timeBinding',
-  'metricGrain', 'sourceTable', 'sourceSpec', 'targetTable', 'unit', 'precision', 'rounding',
-  'additivity', 'direction', 'derivation', 'windowSpec',
-  'querySemantics', 'drillPaths', 'sliceableBy',
-  'eventTimeField', 'timeGrain', 'timeFieldSource', 'eventTimeRole', 'timezone',
-  'boundary', 'alignment', 'timeRequiredFilter', 'timeWindow',
+/** 决定“指标口径/元数据是否变了”的字段集合（2.2 业务/治理元数据）。 */
+const METRIC_CHANGE_KEYS = [
+  'definition', 'unit', 'metricGrain', 'sourceTable', 'sourceSpec', 'targetTable',
+  'additivity', 'direction', 'rounding', 'derivation', 'windowSpec', 'drillPaths',
 ] as const;
 
-/** 决定“清洗元数据是否变了”的字段（实现 SQL 已由 ETL SQL 锚点承接）。 */
-const CLEANING_KEYS = [
-  'action', 'params', 'targetLevel', 'targetTable', 'targetFields',
-  'sourceTable', 'executionOrder', 'exception', 'scope',
+/** 决定“清洗规则元数据是否变了”的字段集合（2.3）。 */
+const CLEANING_CHANGE_KEYS = ['meaning', 'exception', 'owner', 'remark'] as const;
+
+/** 决定“质检规则元数据是否变了”的字段集合（2.4）。 */
+const QUALITY_CHANGE_KEYS = [
+  'meaning', 'severity', 'handling', 'trigger', 'acceptance', 'metricRef', 'owner', 'remark',
 ] as const;
 
-function fingerprint(item: DesignDocItem, keys: readonly string[]): string {
-  const fields = item.fields ?? {};
+/** 2.8.1 清洗物理映射对比键。 */
+const CLEANING_MAPPING_CHANGE_KEYS = ['sourceTable', 'targetTable'] as const;
+
+/** 2.8.2 质检物理映射对比键。 */
+const QUALITY_MAPPING_CHANGE_KEYS = ['ruleType', 'targetTable', 'targetField'] as const;
+
+function text(value: unknown): string {
+  return String(value ?? '').trim();
+}
+
+function fieldText(item: DesignDocItem, key: string): string {
+  return text(item.fields?.[key]);
+}
+
+function changedFieldKeys(
+  previousItem: DesignDocItem,
+  currentItem: DesignDocItem,
+  keys: readonly string[],
+  prefix = '',
+): string[] {
   return keys
-    .map((key) => `${key}=${String(fields[key] ?? '').trim()}`)
-    .join('\u0001');
+    .filter(key => fieldText(previousItem, key) !== fieldText(currentItem, key))
+    .map(key => `${prefix}${key}`);
 }
 
-export function caliberFingerprint(item: DesignDocItem): string {
-  return fingerprint(item, CALIBER_KEYS);
+function changedMappingKeys(
+  previousMapping: Record<string, unknown> | undefined,
+  currentMapping: Record<string, unknown> | undefined,
+  keys: readonly string[],
+  prefix: string,
+): string[] {
+  return keys
+    .filter(key => text(previousMapping?.[key]) !== text(currentMapping?.[key]))
+    .map(key => `${prefix}${key}`);
 }
 
-export function cleaningFingerprint(item: DesignDocItem): string {
-  return fingerprint(item, CLEANING_KEYS);
+function drillKey(model: DesignDocModel, metricCode: string): string {
+  const drill = (model.design?.metricDrills ?? [])
+    .find(entry => text(entry.metricCode) === metricCode);
+  const refs = (drill?.sliceableBy ?? []).map(ref => text(ref)).filter(Boolean);
+  return [...new Set(refs)].sort().join('\u0001');
 }
 
-/** 解析版本号；非法返回 null。 */
-export function parseVersion(value: string | undefined): number[] | null {
-  const raw = String(value ?? '').trim();
-  if (!VERSION_PATTERN.test(raw)) return null;
-  return raw.slice(1).split('.').map(part => Number(part));
-}
-
-/** a - b：>0 表示 a 更新；非法版本按 0 处理。 */
-export function compareVersion(left: string | undefined, right: string | undefined): number {
-  const a = parseVersion(left);
-  const b = parseVersion(right);
-  if (!a || !b) return 0;
-  const length = Math.max(a.length, b.length);
-  for (let index = 0; index < length; index += 1) {
-    const diff = (a[index] ?? 0) - (b[index] ?? 0);
-    if (diff !== 0) return diff;
+function indexByCode(items: readonly DesignDocItem[]): Map<string, DesignDocItem> {
+  const map = new Map<string, DesignDocItem>();
+  for (const item of items ?? []) {
+    const key = text(item.code).toLowerCase();
+    if (key && !map.has(key)) map.set(key, item);
   }
-  return 0;
+  return map;
 }
 
-interface VersionedCollection {
-  collection: 'indicators' | 'cleaningRules';
-  versionKey: 'caliberVersion' | 'cleaningVersion';
-  label: string;
-  fingerprintOf: (item: DesignDocItem) => string;
-}
-
-const VERSIONED: VersionedCollection[] = [
-  { collection: 'indicators', versionKey: 'caliberVersion', label: '指标', fingerprintOf: caliberFingerprint },
-  { collection: 'cleaningRules', versionKey: 'cleaningVersion', label: '清洗规则', fingerprintOf: cleaningFingerprint },
-];
-
-function issue(
-  code: DesignDocIssue['code'],
-  message: string,
-  extra: Partial<DesignDocIssue> = {},
+function warningIssue(
+  collection: DesignDocIssue['collection'],
+  code: string,
+  changed: string[],
+  subject: string,
 ): DesignDocIssue {
-  return { code, message, ...extra };
+  return {
+    code: 'caliber-silent-change',
+    severity: 'warning',
+    collection,
+    itemRef: code,
+    ...(changed.length === 1 ? { field: changed[0] } : {}),
+    message: `${subject} ${code} 的口径/元数据已变更但无版本声明（版本由文档历史跟踪）：${changed.join('、')}`,
+  };
 }
 
-/** 升版纪律校验。`previous` 为空时只做「必备 + 格式」；有上一版模型时追加
- * 「改了口径却没升版」与「升版缺前置版本」两类阻断。 */
-export function designDocVersionIssues(
-  model: DesignDocModel,
-  previous?: DesignDocModel | null,
+/**
+ * 对比上一快照模型与当前模型，输出静默变更告警（warning，不阻断）。
+ * 仅比较两边都存在的 code；仅存在于一侧的条目由 delta/删除语义处理，不在此告警。
+ */
+export function designDocChangeWarnings(
+  previous: DesignDocModel,
+  current: DesignDocModel,
 ): DesignDocIssue[] {
+  if (!previous || !current) return [];
   const issues: DesignDocIssue[] = [];
 
-  for (const spec of VERSIONED) {
-    const previousByCode = new Map(
-      (previous?.[spec.collection] ?? []).map(item => [item.code.toUpperCase(), item]),
-    );
-    for (const item of model[spec.collection]) {
-      if (item.changeStatus === 'removed') continue;
-      const version = String(item.fields?.[spec.versionKey] ?? '').trim();
-      if (!version) {
-        issues.push(issue(
-          'E_VERSION_MISSING',
-          `${spec.label} ${item.code} 缺少 ${spec.versionKey}（格式 vN / vN.M）：口径与实现必须可追溯版本`,
-          { collection: spec.collection, itemRef: item.code, field: `fields.${spec.versionKey}` },
-        ));
-        continue;
-      }
-      if (!parseVersion(version)) {
-        issues.push(issue(
-          'E_VERSION_FORMAT',
-          `${spec.label} ${item.code} 的 ${spec.versionKey}=${version} 不是合法版本号（vN / vN.M）`,
-          { collection: spec.collection, itemRef: item.code, field: `fields.${spec.versionKey}` },
-        ));
-        continue;
-      }
+  // ── 指标 ──────────────────────────────────────────────────────
+  const previousIndicators = indexByCode(previous.indicators ?? []);
+  for (const indicator of current.indicators ?? []) {
+    const code = text(indicator.code);
+    const before = previousIndicators.get(code.toLowerCase());
+    if (!before) continue;
+    const changed = changedFieldKeys(before, indicator, METRIC_CHANGE_KEYS);
+    if (drillKey(previous, text(before.code)) !== drillKey(current, code)) {
+      changed.push('metricDrills.sliceableBy');
+    }
+    if (changed.length > 0) {
+      issues.push(warningIssue('indicators', code, changed, '指标'));
+    }
+  }
 
-      const before = previousByCode.get(item.code.toUpperCase());
-      if (!before) continue;
-      const beforeVersion = String(before.fields?.[spec.versionKey] ?? '').trim();
-      const changed = spec.fingerprintOf(before) !== spec.fingerprintOf(item);
-      const delta = compareVersion(version, beforeVersion);
-      if (changed && delta <= 0) {
-        issues.push(issue(
-          'E_VERSION_NOT_BUMPED',
-          `${spec.label} ${item.code} 的口径/实现已变更，但 ${spec.versionKey} 未递增（${beforeVersion || '空'} → ${version}）`,
-          { collection: spec.collection, itemRef: item.code, field: `fields.${spec.versionKey}` },
-        ));
-      }
-      if (spec.collection === 'cleaningRules' && delta > 0 && version !== 'v1') {
-        const predecessor = String(item.fields?.predecessorCleaning ?? '').trim();
-        if (!predecessor) {
-          issues.push(issue(
-            'E_PREDECESSOR_MISSING',
-            `清洗规则 ${item.code} 升到 ${version} 但缺少 predecessorCleaning（应填上一版 ${beforeVersion || 'v1'}）`,
-            { collection: 'cleaningRules', itemRef: item.code, field: 'fields.predecessorCleaning' },
-          ));
-        } else if (!parseVersion(predecessor)) {
-          issues.push(issue(
-            'E_VERSION_FORMAT',
-            `清洗规则 ${item.code} 的 predecessorCleaning=${predecessor} 不是合法版本号`,
-            { collection: 'cleaningRules', itemRef: item.code, field: 'fields.predecessorCleaning' },
-          ));
-        }
-      }
+  // ── 清洗规则 ──────────────────────────────────────────────────
+  const previousCleaning = indexByCode(previous.cleaningRules ?? []);
+  const previousCleaningMappings = new Map<string, Record<string, unknown>>();
+  for (const mapping of previous.design?.cleaningMappings ?? []) {
+    const key = text(mapping.ruleCode).toLowerCase();
+    if (key && !previousCleaningMappings.has(key)) {
+      previousCleaningMappings.set(key, mapping as unknown as Record<string, unknown>);
+    }
+  }
+  const currentCleaningMappings = new Map<string, Record<string, unknown>>();
+  for (const mapping of current.design?.cleaningMappings ?? []) {
+    const key = text(mapping.ruleCode).toLowerCase();
+    if (key && !currentCleaningMappings.has(key)) {
+      currentCleaningMappings.set(key, mapping as unknown as Record<string, unknown>);
+    }
+  }
+  for (const rule of current.cleaningRules ?? []) {
+    const code = text(rule.code);
+    const key = code.toLowerCase();
+    const before = previousCleaning.get(key);
+    if (!before) continue;
+    const changed = changedFieldKeys(before, rule, CLEANING_CHANGE_KEYS);
+    changed.push(...changedMappingKeys(
+      previousCleaningMappings.get(key),
+      currentCleaningMappings.get(key),
+      CLEANING_MAPPING_CHANGE_KEYS,
+      'cleaningMapping.',
+    ));
+    if (changed.length > 0) {
+      issues.push(warningIssue('cleaningRules', code, changed, '清洗规则'));
+    }
+  }
+
+  // ── 质检规则 ──────────────────────────────────────────────────
+  const previousQuality = indexByCode(previous.qualityRules ?? []);
+  const previousQualityMappings = new Map<string, Record<string, unknown>>();
+  for (const mapping of previous.design?.qualityMappings ?? []) {
+    const key = text(mapping.ruleCode).toLowerCase();
+    if (key && !previousQualityMappings.has(key)) {
+      previousQualityMappings.set(key, mapping as unknown as Record<string, unknown>);
+    }
+  }
+  const currentQualityMappings = new Map<string, Record<string, unknown>>();
+  for (const mapping of current.design?.qualityMappings ?? []) {
+    const key = text(mapping.ruleCode).toLowerCase();
+    if (key && !currentQualityMappings.has(key)) {
+      currentQualityMappings.set(key, mapping as unknown as Record<string, unknown>);
+    }
+  }
+  for (const rule of current.qualityRules ?? []) {
+    const code = text(rule.code);
+    const key = code.toLowerCase();
+    const before = previousQuality.get(key);
+    if (!before) continue;
+    const changed = changedFieldKeys(before, rule, QUALITY_CHANGE_KEYS);
+    changed.push(...changedMappingKeys(
+      previousQualityMappings.get(key),
+      currentQualityMappings.get(key),
+      QUALITY_MAPPING_CHANGE_KEYS,
+      'qualityMapping.',
+    ));
+    if (changed.length > 0) {
+      issues.push(warningIssue('qualityRules', code, changed, '质检规则'));
     }
   }
 

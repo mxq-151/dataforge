@@ -87,46 +87,61 @@ describe("公共规范常驻 + 引擎片段动态注入", () => {
 })
 
 describe("设计模型增量摘要 buildDesignDelta", () => {
-  it("无模型/无变更时返回空摘要", () => {
-    expect(buildDesignDelta(undefined)).toEqual({
-      hasChanges: false, metrics: [], cleaningRules: [], qualityRules: [], deliveryObjects: [], affectedTables: [],
-    })
-    const model = emptyDesignDocModel()
-    model.indicators = [{ code: "metric_old", fields: {}, changeStatus: "unchanged" }]
-    expect(buildDesignDelta(model).hasChanges).toBe(false)
-    expect(buildDesignDelta(model).metrics).toEqual([])
+  it("无当前/基线模型（或无快照）时返回空摘要", () => {
+    const empty = { hasChanges: false, metrics: [], cleaningRules: [], qualityRules: [], deliveryObjects: [], affectedTables: [] }
+    expect(buildDesignDelta(undefined, undefined)).toEqual(empty)
+    expect(buildDesignDelta(emptyDesignDocModel(), undefined)).toEqual(empty)
+    expect(buildDesignDelta(undefined, emptyDesignDocModel())).toEqual(empty)
+    const unchange = emptyDesignDocModel()
+    unchange.indicators = [{ code: "metric_old", name: "旧指标", fields: { definition: "口径" } }]
+    expect(buildDesignDelta(unchange, unchange)).toEqual(empty)
   })
 
-  it("汇总 added/changed/removed 并映射受影响目标表", () => {
-    const model = emptyDesignDocModel()
-    model.indicators = [
-      { code: "metric_new", name: "新指标", fields: {}, changeStatus: "added" },
-      { code: "metric_old", name: "旧指标", fields: {}, changeStatus: "unchanged" },
+  it("按 code 求差集（added/changed/removed）并映射受影响目标表", () => {
+    const baseline = emptyDesignDocModel()
+    baseline.indicators = [
+      { code: "metric_old", name: "旧指标", fields: { definition: "旧口径" } },
+      { code: "metric_changed", name: "改口径", fields: { definition: "旧定义" } },
     ]
-    model.cleaningRules = [{ code: "r_new", name: "新清洗", fields: {}, changeStatus: "changed" }]
-    model.qualityRules = [{ code: "q_new", name: "新质检", fields: {}, changeStatus: "removed" }]
-    model.deliveryObjects = [{ code: "DLV_ORDER", name: "订单交付", fields: {}, changeStatus: "added" }]
-    model.design = {
+    baseline.cleaningRules = [{ code: "r_changed", name: "改清洗", fields: { meaning: "旧" } }]
+    baseline.qualityRules = [{ code: "q_removed", name: "删质检", fields: { meaning: "旧" } }]
+    baseline.deliveryObjects = [{ code: "DLV_OLD", name: "旧交付", fields: {} }]
+    const current = emptyDesignDocModel()
+    current.indicators = [
+      { code: "metric_new", name: "新指标", fields: {} },
+      { code: "metric_old", name: "旧指标", fields: { definition: "旧口径" } },
+      { code: "metric_changed", name: "改口径", fields: { definition: "新定义" } },
+    ]
+    current.cleaningRules = [{ code: "r_changed", name: "改清洗", fields: { meaning: "新" } }]
+    current.qualityRules = []
+    current.deliveryObjects = [
+      { code: "DLV_OLD", name: "旧交付", fields: {} },
+      { code: "DLV_ORDER", name: "订单交付", fields: {} },
+    ]
+    current.design = {
       layers: [{ code: "dwd" }],
       tableMappings: [{
         code: "M1", layer: "dwd", database: "dwd_olist_prod", table: "dwd_order", engine: "hive",
         materializes: ["metric_new"], deliveryCode: "DLV_ORDER",
       }],
-      cleaningMappings: [{ code: "CM1", ruleCode: "r_new", targetTable: "dwd_order", targetLayer: "dwd" }],
-      qualityMappings: [{ code: "QM1", ruleCode: "q_new", targetTable: "dwd_order" }],
+      cleaningMappings: [{ ruleCode: "r_changed", targetTable: "dwd_order", targetLayer: "dwd" }],
+      qualityMappings: [{ ruleCode: "q_removed", targetTable: "dwd_order" }],
     }
-    const delta = buildDesignDelta(model)
+    const delta = buildDesignDelta(current, baseline)
     expect(delta.hasChanges).toBe(true)
-    expect(delta.metrics).toEqual([{ code: "metric_new", name: "新指标", status: "added" }])
-    expect(delta.cleaningRules).toEqual([{ code: "r_new", name: "新清洗", status: "changed" }])
-    expect(delta.qualityRules).toEqual([{ code: "q_new", name: "新质检", status: "removed" }])
+    expect(delta.metrics).toEqual([
+      { code: "metric_new", name: "新指标", status: "added" },
+      { code: "metric_changed", name: "改口径", status: "changed" },
+    ])
+    expect(delta.cleaningRules).toEqual([{ code: "r_changed", name: "改清洗", status: "changed" }])
+    expect(delta.qualityRules).toEqual([{ code: "q_removed", name: "删质检", status: "removed" }])
     expect(delta.deliveryObjects).toEqual([{ code: "DLV_ORDER", name: "订单交付", status: "added" }])
     expect(delta.affectedTables).toEqual([{
       layer: "dwd",
       database: "dwd_olist_prod",
       table: "dwd_order",
       engine: "hive",
-      reasons: ["metric:metric_new", "delivery:DLV_ORDER", "cleaning:r_new", "quality:q_new"],
+      reasons: ["metric:metric_new", "delivery:DLV_ORDER", "cleaning:r_changed", "quality:q_removed"],
     }])
   })
 })

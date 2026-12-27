@@ -12,10 +12,14 @@ import { TranscriptStore } from '../src/node/agent/store.js';
 import { RevertCoordinator, type RevertHost } from '../src/node/agent/rollback/revert-coordinator.js';
 import { TurnCheckpointTracker } from '../src/node/agent/rollback/turn-checkpoints.js';
 import {
+  blobsDir,
+  readManifest,
   readTurns,
   turnsFilePath,
-  updateTurnRecord
+  updateTurnRecord,
+  writeManifest
 } from '../src/node/agent/rollback/rollback-store.js';
+import { fileStateOnDisk, putBlob } from '../src/node/agent/rollback/workspace-checkpoint.js';
 import { RevertError } from '../src/node/agent/rollback/revert-error.js';
 import {
   computePendingInbox,
@@ -591,6 +595,75 @@ test('RevertCoordinator：检查点降级时仅回滚上下文并告警；partId
     );
     void turnsFilePath;
     void removeProjectionCache;
+  } finally {
+    h.cleanup();
+  }
+});
+
+test('RevertCoordinator：旧检查点 manifest 含 .vds/design-docs/* 键且目录已缺失 → 容忍跳过，md 与版本快照正常恢复', async () => {
+  const h = createHarness();
+  const ctx = createHost(h);
+  try {
+    await setupTwoTurns(h);
+    // 模拟旧版本检查点：第二轮 manifest 同时记录了设计文档 md 与已废弃的 `.vds/design-docs/*` JSON
+    const t2CheckpointId = readTurns(h.workspace, h.session.id).turns.find(
+      turn => turn.userMessageId === 'msg-u2'
+    )?.checkpointId;
+    assert.ok(t2CheckpointId);
+    const t2Manifest = readManifest(h.workspace, h.session.id, t2CheckpointId);
+    assert.ok(t2Manifest?.post);
+
+    const MD_PATH = 'docs/dom/dom_数仓设计.md';
+    writeFile(h.workspace, MD_PATH, '# 设计 v1\n');
+    const mdPre = fileStateOnDisk(h.workspace, MD_PATH);
+    writeFile(h.workspace, MD_PATH, '# 设计 v2\n');
+    const mdPost = fileStateOnDisk(h.workspace, MD_PATH);
+    assert.equal(mdPre.kind, 'file');
+    assert.equal(mdPost.kind, 'file');
+    if (mdPre.kind !== 'file' || mdPost.kind !== 'file') return;
+    putBlob(blobsDir(h.workspace), Buffer.from('# 设计 v1\n', 'utf8'));
+
+    const VERSION_PATH = '.vds/versions/docs__dom__dom_数仓设计.md/v1.json';
+    const versionV1Text = '{"version":1,"text":"design-v1"}';
+    const versionV2Text = '{"version":1,"text":"design-v2"}';
+    writeFile(h.workspace, VERSION_PATH, versionV1Text);
+    const versionPre = fileStateOnDisk(h.workspace, VERSION_PATH);
+    putBlob(blobsDir(h.workspace), Buffer.from(versionV1Text, 'utf8'));
+    writeFile(h.workspace, VERSION_PATH, versionV2Text);
+    const versionPost = fileStateOnDisk(h.workspace, VERSION_PATH);
+    assert.equal(versionPre.kind, 'file');
+    assert.equal(versionPost.kind, 'file');
+    if (versionPre.kind !== 'file' || versionPost.kind !== 'file') return;
+
+    t2Manifest.files[MD_PATH] = mdPre.state;
+    t2Manifest.post.files[MD_PATH] = mdPost.state;
+    t2Manifest.post.agentChangedPaths.push(MD_PATH);
+    t2Manifest.vds.files[VERSION_PATH] = versionPre.state;
+    t2Manifest.post.vdsFiles[VERSION_PATH] = versionPost.state;
+    const fakeState = (hex: string) => ({ sha256: hex.repeat(64), size: 10, mode: 0o644 });
+    t2Manifest.vds.files['.vds/design-docs/dom.json'] = fakeState('1');
+    t2Manifest.vds.files['.vds/design-docs/dom.issues.json'] = fakeState('2');
+    t2Manifest.post.vdsFiles['.vds/design-docs/dom.json'] = fakeState('3');
+    t2Manifest.post.vdsFiles['.vds/design-docs/dom.issues.json'] = fakeState('4');
+    writeManifest(h.workspace, h.session.id, t2Manifest);
+    // 迁移后工作区已不存在 `.vds/design-docs`
+    assert.equal(fs.existsSync(path.join(h.workspace, '.vds/design-docs')), false);
+
+    const coordinator = new RevertCoordinator(ctx.host);
+    const result = await coordinator.revert(h.session.id, 'msg-u2');
+    assert.equal(result.ok, true);
+    assert.equal(fs.readFileSync(path.join(h.workspace, MD_PATH), 'utf8'), '# 设计 v1\n');
+    assert.equal(
+      fs.readFileSync(path.join(h.workspace, VERSION_PATH), 'utf8'),
+      versionV1Text,
+      '设计文档的 .vds/versions 快照仍按检查点恢复'
+    );
+    assert.equal(fs.existsSync(path.join(h.workspace, '.vds/design-docs')), false, '不得重建旧设计文档模型 JSON');
+    assert.equal(
+      fs.existsSync(path.join(h.workspace, '.vds/versions/sql__hive__a.sql/v1.json')),
+      false,
+      '区间内新增的版本快照仍按检查点清理'
+    );
   } finally {
     h.cleanup();
   }

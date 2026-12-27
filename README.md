@@ -134,7 +134,7 @@ theia-ext/src/node/agent/      ← AgentService（会话/切换/回滚）+ Agent
 - 模型凭据来自设置页：`apiKey` → `DEEPSEEK_API_KEY`，`baseUrl` → `DEEPSEEK_BASE_URL`（自动归一化为 Anthropic 端点），`model` → patch 里的 `model`。
 - 工具审批：设置页 `auto` 自动放行，`accept` 转成逐个确认，`reject` 全部拒绝。
 
-**当前边界**：docs/code/onto/data 的工作流、工具权限与输出契约由对应 dsh-agent 插件负责；Theia 只为日志诊断和非 data 的独立 analysis 注入少量 TaskProfile 提示。新 docs 通过 `docs_designDoc` 生成并投影 `design-doc/v1`，经稳定 ID、documentHash、投影一致性和设计记录预检后才进入定稿/回写链路；code 任务必须提供已验证的设计文档模型并固定发布基线。
+**当前边界**：docs/code/onto/data 的工作流、工具权限与输出契约由对应 dsh-agent 插件负责；Theia 只为日志诊断和非 data 的独立 analysis 注入少量 TaskProfile 提示。设计文档以 `docs/<域>/<域>_数仓设计.md` 为单一事实源（模型按需解析、不落 JSON），`docs_designDoc` 当次解析 Markdown 模型、校验并规范化重投影；设计记录预检通过后进入定稿/回写链路，VDS 版本快照（`.vds/versions`）作为发布基线与回滚依据。
 
 ---
 
