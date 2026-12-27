@@ -25,6 +25,7 @@ import { CHAT_WIDGET_ID, SIDE_ENTRIES } from './widget-ids';
 import { shouldHideActivityView } from './dataforge/shell/activity-views';
 import { applyElectronMenuBarPolicy } from './dataforge/shell/menu-bar-policy';
 import { TAB_TRACE_ENABLED, shellSnapshot, trace } from './dataforge-tab-trace';
+import { installMemoryMonitor } from './dataforge/services/memory-monitor';
 
 export namespace DataforgeCommands {
   export const SHOW_PROJECT_LIST = { id: 'dataforge.projects.show', label: '开发助手: 返回项目列表' };
@@ -94,6 +95,8 @@ export class DataforgeContribution implements FrontendApplicationContribution, C
   protected readonly preferenceService: PreferenceService;
 
   async onStart(): Promise<void> {
+    // 渲染进程内存监控（诊断用）：常态 60s 采样，堆使用率 >=60% 时 10s 高频采样并写日志。
+    installMemoryMonitor();
     // 存储收口（一次、无条件、不依赖登录页挂载）：
     // 1) 旧后端地址/血缘地址搬进单一真源并删除旧键；2) 清除旧版「记住密码」写入的明文密码。
     // 必须在 detectApiHost() 之前跑，否则探测会按旧键缺失直接落到默认端口。

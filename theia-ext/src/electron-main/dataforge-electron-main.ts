@@ -15,7 +15,7 @@
  */
 import { ContainerModule } from '@theia/core/shared/inversify';
 import { TheiaRendererAPI } from '@theia/core/lib/electron-main/electron-api-main';
-import { app, webContents as allWebContents, type WebContents } from 'electron';
+import { app, powerMonitor, webContents as allWebContents, type WebContents } from 'electron';
 import { join } from 'node:path';
 import { existsSync } from 'node:fs';
 import { guardWebContentsSend, isUsableTarget } from './web-contents-guard.js';
@@ -81,6 +81,60 @@ try {
 app.on('web-contents-created', (_event, contents) =>
   guardWebContentsSend(contents as unknown as Parameters<typeof guardWebContentsSend>[0])
 );
+
+/**
+ * 渲染进程异常/休眠唤醒诊断（仅写日志，不改变行为）。
+ *
+ * 用于定位「空闲后点击无反应」：下一次复现时终端日志可同时看到
+ * 系统 suspend/resume、renderer unresponsive、render-process-gone 的精确时间点与原因。
+ */
+function diag(level: 'info' | 'warn' | 'error', message: string, details?: Record<string, unknown>): void {
+  const line = `[DF-DIAG] ${new Date().toISOString()} ${message}${details ? ' ' + JSON.stringify(details) : ''}`;
+  if (level === 'error') {
+    console.error(line);
+  } else if (level === 'warn') {
+    console.warn(line);
+  } else {
+    console.log(line);
+  }
+}
+
+function installCrashDiagnostics(): void {
+  app.on('render-process-gone', (_event, contents, details) => {
+    let url = '';
+    try {
+      url = contents.getURL();
+    } catch {
+      // 进程已退出时 getURL 可能抛错，忽略
+    }
+    diag('error', 'render-process-gone', { reason: details.reason, exitCode: details.exitCode, url });
+  });
+  app.on('child-process-gone', (_event, details) => {
+    diag('warn', 'child-process-gone', {
+      type: details.type,
+      reason: details.reason,
+      exitCode: details.exitCode,
+      serviceName: details.serviceName,
+      name: details.name
+    });
+  });
+  app.on('web-contents-created', (_event, contents) => {
+    contents.on('unresponsive', () => diag('warn', 'renderer unresponsive', { id: contents.id }));
+    contents.on('responsive', () => diag('info', 'renderer responsive', { id: contents.id }));
+  });
+  void app.whenReady().then(() => {
+    try {
+      powerMonitor.on('suspend', () => diag('info', 'power suspend'));
+      powerMonitor.on('resume', () => diag('info', 'power resume'));
+      powerMonitor.on('lock-screen', () => diag('info', 'power lock-screen'));
+      powerMonitor.on('unlock-screen', () => diag('info', 'power unlock-screen'));
+    } catch {
+      // powerMonitor 不可用时不阻塞启动
+    }
+  });
+}
+
+installCrashDiagnostics();
 
 export default new ContainerModule(() => {
   // 守卫在模块加载时安装；容器无需额外绑定。
