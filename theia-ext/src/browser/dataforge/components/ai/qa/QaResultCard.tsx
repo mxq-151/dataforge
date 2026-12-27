@@ -16,6 +16,7 @@
  * - 结果明细：默认 TopN + 阈值过滤，可展开全量并导出 CSV。
  */
 import React, { useCallback, useMemo, useState } from 'react';
+import { Check, Copy } from 'lucide-react';
 import type { QaAnswerCard, QaCaliberOption, QaExecutedSql, QaPinnedScope, QaStageProgress } from './qaResult';
 import QaStageStrip from './QaStageStrip';
 import QaMarkdown from './QaMarkdown';
@@ -56,8 +57,15 @@ function CopyButton({ text }: { text: string }) {
   }, [text]);
 
   return (
-    <button type="button" className="qa-result-card__copy" onClick={handleCopy} disabled={!text}>
-      {copied ? '已复制' : '复制'}
+    <button
+      type="button"
+      className="qa-result-card__copy qa-result-card__copy--icon"
+      onClick={handleCopy}
+      disabled={!text}
+      title={copied ? '已复制' : '复制'}
+      aria-label={copied ? '已复制' : '复制'}
+    >
+      {copied ? <Check size={12} strokeWidth={1.8} /> : <Copy size={12} strokeWidth={1.8} />}
     </button>
   );
 }
@@ -340,12 +348,15 @@ const QaResultCard: React.FC<QaResultCardProps> = ({ answer, progress, result, s
               <QaMarkdown text={answer.caliber || '—'} className="qa-result-card__text" />
             </Section>
 
-            <Section title="SQL" action={<CopyButton text={sqlText} />}>
+            <Section title="SQL">
               {sqlNote && <div className="qa-result-card__hint qa-result-card__hint--info">{sqlNote}</div>}
               {sqlText ? (
-                <pre className="qa-result-card__sql">
-                  <code>{sqlText}</code>
-                </pre>
+                <div className="qa-result-card__sql-wrap">
+                  <pre className="qa-result-card__sql">
+                    <code>{sqlText}</code>
+                  </pre>
+                  <CopyButton text={sqlText} />
+                </div>
               ) : (
                 <div className="qa-result-card__text">本次未生成 SQL</div>
               )}

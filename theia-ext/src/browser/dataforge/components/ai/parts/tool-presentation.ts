@@ -107,6 +107,27 @@ function record(value: unknown): Record<string, unknown> {
   return value && typeof value === 'object' && !Array.isArray(value) ? (value as Record<string, unknown>) : {};
 }
 
+/**
+ * 校验 SQL 工具入参拆分：sql 单独作为 SQL 代码框展示，其余参数（expectations 等）另列展示。
+ * 空对象/空数组/undefined/null 参数不进入参数区，避免展示无意义的空壳。
+ */
+export function splitSqlToolInput(input: Record<string, unknown> | undefined): {
+  sql: string;
+  params: Record<string, unknown>;
+} {
+  const source = record(input);
+  const sql = typeof source.sql === 'string' ? source.sql : '';
+  const params: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(source)) {
+    if (key === 'sql') continue;
+    if (value === undefined || value === null) continue;
+    if (Array.isArray(value) && value.length === 0) continue;
+    if (typeof value === 'object' && !Array.isArray(value) && Object.keys(value as Record<string, unknown>).length === 0) continue;
+    params[key] = value;
+  }
+  return { sql, params };
+}
+
 function pathOf(input: Record<string, unknown>): string {
   for (const key of ['filePath', 'path', 'docPath', 'artifactPath', 'url']) {
     const value = input[key];

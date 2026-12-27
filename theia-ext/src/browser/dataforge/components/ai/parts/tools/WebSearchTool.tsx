@@ -1,6 +1,6 @@
 /** 网页搜索过程行：查询与结果链接。 */
 import React, { useMemo } from 'react';
-import BasicTool, { ToolIO } from '../BasicTool';
+import BasicTool, { ToolIO, ToolIOSection } from '../BasicTool';
 import type { ToolProps } from '../ToolRegistry';
 
 function extractUrls(text: string): string[] {
@@ -23,8 +23,7 @@ const WebSearchTool: React.FC<ToolProps> = ({ input, metadata, output, error, st
     >
       {links.length > 0 ? (
         <div className="ai-panel__tool-io">
-          <div className="ai-panel__tool-io-section ai-panel__websearch-results">
-            <span className="ai-panel__tool-io-label">结果</span>
+          <ToolIOSection label="结果" copyText={links.join('\n')} className="ai-panel__websearch-results">
             <div className="ai-panel__websearch-links">
               {links.map((url, i) => (
                 <a key={i} href={url} target="_blank" rel="noopener noreferrer" className="ai-panel__websearch-link">
@@ -32,7 +31,7 @@ const WebSearchTool: React.FC<ToolProps> = ({ input, metadata, output, error, st
                 </a>
               ))}
             </div>
-          </div>
+          </ToolIOSection>
         </div>
       ) : (
         <ToolIO input={input} output={output} error={error} />

@@ -385,6 +385,33 @@
   white-space: pre;
 }
 
+.qa-result-card__sql-wrap {
+  position: relative;
+}
+
+.qa-result-card__sql-wrap .qa-result-card__sql {
+  padding-right: 34px;
+}
+
+.qa-result-card__copy--icon {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  margin-left: 0;
+  padding: 0;
+  border-color: transparent;
+  background: rgba(13, 17, 23, 0.8);
+}
+
+.qa-result-card__copy--icon:hover:not(:disabled) {
+  border-color: rgba(110, 118, 129, 0.45);
+}
+
 .qa-result-card__copy {
   margin-left: auto;
   border: 1px solid rgba(110, 118, 129, 0.45);

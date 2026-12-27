@@ -7,6 +7,7 @@
  */
 
 import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
+import { Check, Copy } from 'lucide-react';
 import CollapsibleHeader from './CollapsibleHeader';
 import TextShimmer from './TextShimmer';
 import ToolIcon from './ToolIcon';
@@ -203,6 +204,65 @@ function formatValue(value: unknown): string {
   }
 }
 
+export interface ToolIOSectionProps {
+  label: string;
+  /** 点击复制写入剪贴板的文本；为空时不显示复制按钮 */
+  copyText?: string;
+  className?: string;
+  /** 默认 pre 文本区的附加样式（如 --command / --error） */
+  textClassName?: string;
+  /** 自定义内容；不传时按 copyText 渲染 pre 文本 */
+  children?: React.ReactNode;
+}
+
+/** IN/OUT 分区：内容区独立滚动，复制图标固定在文本框右上角。 */
+export const ToolIOSection: React.FC<ToolIOSectionProps> = ({
+  label,
+  copyText,
+  className = '',
+  textClassName = '',
+  children
+}) => {
+  const [copied, setCopied] = useState(false);
+  const timerRef = useRef<number | undefined>(undefined);
+
+  useEffect(() => () => {
+    if (timerRef.current !== undefined) window.clearTimeout(timerRef.current);
+  }, []);
+
+  const handleCopy = useCallback(() => {
+    if (!copyText) return;
+    try {
+      void navigator.clipboard?.writeText(copyText);
+      setCopied(true);
+      if (timerRef.current !== undefined) window.clearTimeout(timerRef.current);
+      timerRef.current = window.setTimeout(() => setCopied(false), 1500);
+    } catch {
+      setCopied(false);
+    }
+  }, [copyText]);
+
+  return (
+    <div className="ai-panel__tool-io-section-wrap">
+      <div className={`ai-panel__tool-io-section ${className}`.trim()}>
+        <span className="ai-panel__tool-io-label">{label}</span>
+        {children ?? <pre className={`ai-panel__tool-io-text ${textClassName}`.trim()}>{copyText}</pre>}
+      </div>
+      {copyText ? (
+        <button
+          type="button"
+          className="ai-panel__tool-io-copy"
+          onClick={handleCopy}
+          title={copied ? '已复制' : '复制'}
+          aria-label={copied ? '已复制' : '复制'}
+        >
+          {copied ? <Check size={12} strokeWidth={1.8} /> : <Copy size={12} strokeWidth={1.8} />}
+        </button>
+      ) : null}
+    </div>
+  );
+};
+
 export interface ToolIOProps {
   input?: Record<string, unknown>;
   output?: string;
@@ -220,18 +280,14 @@ export const ToolIO: React.FC<ToolIOProps> = ({ input, output, error, showInput 
   if ((!showInput || !inputText) && !outputText) return null;
   return (
     <div className="ai-panel__tool-io">
-      {showInput && inputText && (
-        <div className="ai-panel__tool-io-section">
-          <span className="ai-panel__tool-io-label">{inputLabel}</span>
-          <pre className="ai-panel__tool-io-text">{inputText}</pre>
-        </div>
-      )}
+      {showInput && inputText && <ToolIOSection label={inputLabel} copyText={inputText} />}
       {showInput && inputText && outputText && <span className="ai-panel__tool-io-divider" aria-hidden="true" />}
       {outputText && (
-        <div className="ai-panel__tool-io-section">
-          <span className="ai-panel__tool-io-label">{outputLabel}</span>
-          <pre className={`ai-panel__tool-io-text ${error ? 'ai-panel__tool-io-text--error' : ''}`}>{outputText}</pre>
-        </div>
+        <ToolIOSection
+          label={outputLabel}
+          copyText={outputText}
+          textClassName={error ? 'ai-panel__tool-io-text--error' : ''}
+        />
       )}
     </div>
   );

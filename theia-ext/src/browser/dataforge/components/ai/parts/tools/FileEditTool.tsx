@@ -1,6 +1,6 @@
 /** edit/write/apply_patch 过程行：文件路径 + 增删统计，展开显示 patch。 */
 import React, { useMemo } from 'react';
-import BasicTool, { ToolIO, type TriggerTitle } from '../BasicTool';
+import BasicTool, { ToolIO, ToolIOSection, type TriggerTitle } from '../BasicTool';
 import type { ToolProps } from '../ToolRegistry';
 import { getBaseName } from '../../../../utils/pathUtils';
 
@@ -57,10 +57,9 @@ const FileEditTool: React.FC<ToolProps> = ({ tool, input, metadata, output, erro
     >
       {patch ? (
         <div className="ai-panel__tool-io">
-          <div className="ai-panel__tool-io-section">
-            <span className="ai-panel__tool-io-label">变更</span>
+          <ToolIOSection label="变更" copyText={patch}>
             <pre className="ai-panel__tool-card-diff">{patch}</pre>
-          </div>
+          </ToolIOSection>
         </div>
       ) : (
         <ToolIO input={input} output={output} error={error} />
