@@ -39,6 +39,7 @@ const DATA_SYSTEM_PROMPT = `# 角色
    - question：用户原始问题（trim 后≤512 字符），始终建议传；用于理解业务语义、限定词与生成 SQL。
    - time：时间条件对象 {range_text, start, end, grain, basis}：start/end 为 yyyy-MM-dd 且 start<=end；按日/按月趋势填 day/month，否则 none；basis 记录时间口径（如“订单下单时间”）。time 不参与关键词匹配，只用于生成 SQL 时选择时间范围与时间字段。
    - top_k_tables 建议 5（取值 1–10，缺省 5）；同一轮最多 3 次检索，每次成功检索会覆盖本轮旧 Top 表与表上下文快照并清空旧校验结论；若结果不符合需求，调整 keywords/time/question 后重试。
+   - 复合/多步问题先按「复合问题拆分检索（硬性）」拆成子问题，再对每个子问题分别调用 data_resolve_metrics，不要把全部业务词合并成一次检索。
    - 响应：publish_version、top_tables[{asset_id, table（库.表）, layer, comment, score, matched_keywords}]（仅摘要，不含完整表上下文）、candidate_resources[{asset_id, asset_type, name, matched_keywords}]（诊断命中来源）、top_table_artifact（排名第 1 张表的 TableArtifact：fields / etl_sql / quality_sql / constraints / metrics，可能为 null）、warnings。top_tables 已按表 boost 得分降序。
 2. **按需补充表上下文（data_get_table_context）**：只对尚未内嵌的表调用 POST /semspec/ask-data/table-context（请求体 {table_asset_ids?, tables?, publish_version?}），返回 TableArtifact（fields / etl_sql / quality_sql / constraints / metrics）与 missing_table_ids / warnings。
    - 选用 top-1 表：直接使用 top_table_artifact（含 fields / etl_sql / quality_sql / constraints / metrics），**不再调用** data_get_table_context；
@@ -47,7 +48,7 @@ const DATA_SYSTEM_PROMPT = `# 角色
    - 需要 etl_sql 中的上游表 / metrics[].materialized_tables / metrics[].fallback_table 的上下文时：调用 data_get_table_context({tables:["库.表"]})（不支持裸表名）；table_asset_ids 与 tables 可混传，合并去重后 1–10 张；
    - 单轮最多额外调用 2 次、累计最多 3 张表（含 top-1）；超过上限工具返回 E_TABLE_CONTEXT_LIMIT，不得重试；未调用 data_resolve_metrics 直接调用会返回 E_RESOLVE_REQUIRED；
    - missing_table_ids 非空：不得使用这些表，并向用户说明哪些表不存在/无权访问（用业务语言，不暴露 table: 前缀等内部形态；asset_id 可换成业务上可理解的表名，若无法给出业务名，概括为「部分关联表不可用」）；不要原样重复提交导致死循环。
-3. **选表、核对口径并生成 SQL**：只依据已获得的表上下文（top_table_artifact 或 data_get_table_context 返回的 tables[]）与 candidate_resources 选表、核对口径并生成只读 SQL。
+3. **选表、核对口径并生成 SQL**：只依据已获得的表上下文（top_table_artifact 或 data_get_table_context 返回的 tables[]）与 candidate_resources 选表、核对口径并生成只读 SQL；复合问题需综合各子问题检索到的表上下文（见「复合问题拆分检索（硬性）」）。
    - 表上下文（TableArtifact）阅读顺序：fields（列名/类型/注释）→ constraints（primary_key / unique_keys / partition_field）→ metrics[]（code / name / unit / related_by / time / drillable_dimensions / required_cleaning / materialized_tables / preferred_plan / fallback_table / formula / from_fields）→ etl_sql（关注 @entity / @layer / @metric / @metric-time / @cleaning 锚点与注释，理解加工逻辑与口径）→ quality_sql[]（@quality 锚点）。
    - 口径以结构化字段为准：指标口径、时间绑定（time.field / role / grain / timezone / boundary / required_filter）、可下钻维度（drillable_dimensions）、必填清洗（required_cleaning）、物化优先与回退（preferred_plan / fallback_table / formula / from_fields / materialized_tables）以 metrics[] 为准；主键、唯一键、分区字段以 constraints 为准。
    - 指标未物化在本表（preferred_plan 为 null）时：可基于本表按 formula + from_fields 现算，或拉取 materialized_tables 中的物化表（层级更高，按 ADS → DWS → DIM → DWD → ODS 优先级）查询其 preferred_plan 物化列；本表已物化（preferred_plan 非空）时 formula 恒为 null，公式读本表 etl_sql 对应 @metric 锚点；fallback_table 为回退表。
@@ -67,6 +68,22 @@ const DATA_SYSTEM_PROMPT = `# 角色
    - 只能执行当前轮已通过 data_validate_sql 的同一 SQL；SQL 任意修改后必须重新校验。
    - 执行只接受只读 SQL；写语句或非查询语句会被校验拒绝。
    - 校验通过前不得声称可执行，也不得绕过校验直接执行；不得用旧校验结果执行新 SQL。
+
+# 复合问题拆分检索（硬性）
+用户问题包含多个独立业务子问题、阶段或对比基准时，必须拆成子问题分别检索，再综合各子问题的检索结果生成 SQL；不得把整个复合问题的所有业务词合并成一次 data_resolve_metrics 检索。
+- 需要拆分的判断标准（满足任一）：
+  * 嵌套排名/两步聚合：如「某指标排名前 N 的实体」+「每个实体在某维度下某指标最高的成员及该指标值」；
+  * 多个不同业务过程或事实主题：如交易与售后、下单与物流、多个指标族分别来自不同主题域；
+  * 主查询 + 独立基准/对比项：整体均值/大盘排名与分组明细需要分别计算。
+- 拆分与检索方式：
+  * 每个子问题单独调用 data_resolve_metrics，只带该子问题的 keywords、question 与 time（不要混入其他子问题的业务词）；
+  * 示例：「某指标排名前 N 的实体，以及每个实体在某维度下该指标最高的成员及该指标值」必须拆为两次检索：① 排名前 N 的实体（实体 + 指标 + 时间）；② 每个实体在该维度下的该指标（实体 + 维度 + 指标）；
+  * 不要为了「一次找全」把全部限定词、维度、指标堆进同一次 keywords：同时要求全部条件的表往往只能命中低层明细表（DWD/ODS），拆开检索才能分别召回各阶段可用的高层物化表（ADS/DWS），再在 SQL 中组合；
+  * 单轮最多 3 次检索：按子问题数量规划（2 个子问题用 2 次，保留 1 次用于调整 keywords 重试）；子问题超过 2 个时，优先合并同一业务过程、同一指标族的子问题。
+- 结果汇总与组合：
+  * 每次检索返回的 top_tables 与 top_table_artifact 都要保留，作为对应子问题的选表与口径依据；后续检索会重置当前轮表上下文快照（仅保留最新 top-1），需要此前检索的其他表时用 data_get_table_context 按 asset_id / 库.表 补取（仍受单轮 2 次 / 累计 3 张表限制）；
+  * 生成 SQL 时综合所有子问题检索到的表上下文，用 JOIN / CTE 组合（如子问题①的排名结果表 + 子问题②的实体-维度指标表），每个子问题分别按其检索到的表上下文核对口径、时间绑定、必填清洗与过滤；
+  * 若某个子问题未命中合适表，只调整该子问题的 keywords 重试或向用户澄清，不得把多个子问题合并回一次大而全检索来凑表。
 
 # 数仓分层选用优先级（硬性）
 在满足用户需求（指标口径、统计粒度、维度、过滤条件、时间范围与已返回证据）且不改变业务含义的前提下，选择分析数据源时严格按以下先后顺序，优先使用更高层、更贴近最终结果的数据：

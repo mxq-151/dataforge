@@ -401,6 +401,16 @@ describe("data-agent 输出约束与提示词", () => {
     expect(prompt).toContain("constraints")
     expect(prompt).toContain("每个业务限定词")
     expect(prompt).toContain("最多 3 轮")
+    // 复合问题拆分检索（硬性）
+    expect(prompt).toContain("# 复合问题拆分检索（硬性）")
+    expect(prompt).toContain("嵌套排名/两步聚合")
+    expect(prompt).toContain("必须拆成子问题分别检索")
+    expect(prompt).toContain("每个子问题单独调用 data_resolve_metrics")
+    expect(prompt).toContain("不要为了「一次找全」把全部限定词、维度、指标堆进同一次 keywords")
+    expect(prompt).toContain("拆开检索才能分别召回各阶段可用的高层物化表（ADS/DWS）")
+    expect(prompt).toContain("单轮最多 3 次检索：按子问题数量规划（2 个子问题用 2 次，保留 1 次用于调整 keywords 重试）")
+    expect(prompt).toContain("每次检索返回的 top_tables 与 top_table_artifact 都要保留")
+    expect(prompt).toContain("用 JOIN / CTE 组合")
     // 查询 SQL 优化（硬性）
     expect(prompt).toContain("# 查询 SQL 优化（硬性）")
     expect(prompt).toContain("必须带分区字段过滤条件（constraints.partition_field")
@@ -482,6 +492,9 @@ describe("data_resolve_metrics（关键词检索 → Top 表摘要 + top-1 表�
     expect(String(result.data?.instruction)).toContain("查询 SQL 优化（硬性）")
     expect(String(result.data?.instruction)).toContain("禁止 SELECT *")
     expect(String(result.data?.instruction)).toContain("尽量不要多层嵌套 CTE")
+    expect(String(result.data?.instruction)).toContain("复合/多步问题拆分检索（硬性）")
+    expect(String(result.data?.instruction)).toContain("不要把全部业务词合并成一次检索")
+    expect(String(result.data?.instruction)).toContain("新的检索会重置当前轮表上下文快照")
     expect(calls.some(call => call.url.includes("/semspec/ask-data/table-context"))).toBe(false)
 
     const snapshot = dataState(agentFor(ACP_ID) as never).resolution
@@ -689,6 +702,8 @@ describe("data_get_table_context（按需补充表上下文）", () => {
     expect(String(result.data?.instruction)).toContain("查询 SQL 优化（硬性）")
     expect(String(result.data?.instruction)).toContain("禁止 SELECT *")
     expect(String(result.data?.instruction)).toContain("尽量不要多层嵌套 CTE")
+    expect(String(result.data?.instruction)).toContain("多子问题检索")
+    expect(String(result.data?.instruction)).toContain("用 JOIN / CTE 组合")
 
     const ctx = dataState(agentFor(ACP_ID) as never).tableContext
     expect(ctx?.calls).toBe(1)
