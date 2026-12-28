@@ -217,6 +217,73 @@ body.df-macos-titlebar #df-titlebar {
   color: #ffffff;
 }
 
+/* header 的 Git 状态徽标（分支 + ↑n ↓m + ●变更数）；点击打开版本管理面板 */
+.df-workspace-header__git {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 320px;
+  height: 18px;
+  padding: 0 7px;
+  border: 1px solid #3e3e42;
+  border-radius: 9px;
+  background: #1e1e1e;
+  color: #9d9d9d;
+  font-family: 'SF Mono', 'Fira Code', Consolas, monospace;
+  font-size: 10px;
+  line-height: 1;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  cursor: pointer;
+  transition: all 0.15s;
+}
+
+.df-workspace-header__git:hover {
+  border-color: #666666;
+  color: #ffffff;
+}
+
+.df-workspace-header__git[hidden],
+.df-workspace-header__git.df-hidden {
+  display: none !important;
+}
+
+.df-workspace-header__git--ok {
+  border-color: rgba(78, 201, 176, 0.35);
+  background: rgba(78, 201, 176, 0.1);
+  color: #4ec9b0;
+}
+
+.df-workspace-header__git--warn {
+  border-color: rgba(226, 160, 63, 0.4);
+  background: rgba(226, 160, 63, 0.1);
+  color: #e2a03f;
+}
+
+.df-workspace-header__git--error {
+  border-color: rgba(244, 135, 113, 0.45);
+  background: rgba(244, 135, 113, 0.12);
+  color: #f48771;
+}
+
+.df-workspace-header__git--busy {
+  border-color: rgba(86, 156, 214, 0.4);
+  background: rgba(86, 156, 214, 0.1);
+  color: #75beff;
+  animation: dfHeaderGitPulse 1.4s ease-in-out infinite;
+}
+
+@keyframes dfHeaderGitPulse {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.55;
+  }
+}
+
 /* 工作页激活时：主区整体下移 header 高度；编辑器分组再下移自己的 tab 条 */
 #theia-main-content-panel.df-workspace-active .lm-DockPanel-widget {
   top: var(--df-workspace-header-height, 30px) !important;

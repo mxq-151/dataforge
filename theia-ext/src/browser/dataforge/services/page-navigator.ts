@@ -50,6 +50,11 @@ export interface PageNavigatorHost {
   setProject(project: ProjectInfo | undefined): void;
   snap(extra?: Record<string, unknown>): Record<string, unknown>;
   traceSettled(label: string): void;
+  /**
+   * 项目根目录解析完成且导航令牌仍有效后触发（不阻塞切页）。
+   * 当前用于触发项目 git 仓库 ensure（DataforgeService 内部 catch，不向外抛）。
+   */
+  onProjectWorkspaceReady?: (projectRoot: string, projectCode: string) => void;
 }
 
 export class PageNavigator {
@@ -206,10 +211,16 @@ export class PageNavigator {
     this.workspace.setWorkspaceRoot(undefined);
     this.activeModuleId = undefined;
     // 先把项目根目录解析/补齐好再切页，避免文件浏览器与对话各自异步解析产生竞态
-    await this.workspace.resolveProjectWorkspace(project);
+    const projectRoot = await this.workspace.resolveProjectWorkspace(project);
     if (!this.isCurrentNavigation(token)) {
       trace('page.openProject.superseded', this.host.snap({ projectId: project.id, token }));
       return;
+    }
+    // 项目根就绪后异步触发 git 仓库 ensure：不 await、不阻塞切页，异常只记日志
+    try {
+      this.host.onProjectWorkspaceReady?.(projectRoot, project.code);
+    } catch (error) {
+      console.warn('[page-navigator] 项目根就绪后回调执行失败:', error);
     }
     this.chrome.workspaceView = {
       leftWidth: 390,

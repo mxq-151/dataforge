@@ -23,6 +23,7 @@ import { CompileRequest, compileJavaScala } from './compile-service';
 import { streamCompile } from './compile-stream';
 import { readDeliveryMapView } from './run-artifact-reader';
 import { AgentGatewayServer } from './agent/backend';
+import { defaultGitRouter } from './git/git-routes';
 
 /** 首选控制端口；被其它实例占用时退回系统分配端口 */
 export const AGENT_CONTROL_PORT = 4097;
@@ -154,6 +155,12 @@ async function handle(req: http.IncomingMessage, res: http.ServerResponse): Prom
   }
   if (method === 'POST' && !isJsonContentType(req)) {
     reply(415, { ok: false, error: 'Content-Type 必须为 application/json' });
+    return;
+  }
+  if (method === 'POST' && url.startsWith('/git/')) {
+    const body = await readJsonBody(req);
+    const result = await defaultGitRouter(url.split('?')[0], body);
+    reply(result.status, result.body);
     return;
   }
   if (method === 'POST' && url.startsWith('/run/delivery-map')) {

@@ -176,7 +176,7 @@ export class FileBrowserWidget extends ReactWidget {
     void this.scheduleService.open(node.type === 'folder' ? 'folder' : 'file', node.path);
   };
 
-  /** 通过 Theia FileService 读取真实目录（屏蔽语言服务 / 工作区缓存 / sandbox / 旧版 etl 等内部目录） */
+  /** 通过 Theia FileService 读取真实目录（屏蔽语言服务 / 工作区缓存 / .git / .gitignore / sandbox / 旧版 etl 等内部条目） */
   protected readDir = async (path: string): Promise<FsNode[]> => {
     const uri = URI.fromFilePath(path);
     const root = this.root();

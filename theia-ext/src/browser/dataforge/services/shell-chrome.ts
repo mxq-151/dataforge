@@ -18,6 +18,15 @@ interface WorkspaceViewState {
   bottomSize: number;
 }
 
+/** 工作页 header 的 Git 徽标信息（由 gitStore 状态统一驱动） */
+export interface WorkspaceGitBadge {
+  text: string;
+  title?: string;
+  tone?: 'ok' | 'warn' | 'error' | 'busy';
+}
+
+const GIT_BADGE_TONES: Array<NonNullable<WorkspaceGitBadge['tone']>> = ['ok', 'warn', 'error', 'busy'];
+
 /** ShellChrome 需要的宿主能力 */
 export interface ShellChromeHost {
   getProject(): ProjectInfo | undefined;
@@ -27,6 +36,8 @@ export interface ShellChromeHost {
   isChatCollapsed(): boolean;
   onBackToProjectList(): void;
   onReloadFileTree(): void;
+  /** 点击 header 的 Git 徽标：打开版本管理面板 */
+  onOpenGitPanel?: () => void;
 }
 
 export class ShellChrome {
@@ -35,6 +46,9 @@ export class ShellChrome {
   protected workspaceHeader: HTMLDivElement | undefined;
   protected workspaceHeaderName: HTMLSpanElement | undefined;
   protected workspaceHeaderCode: HTMLSpanElement | undefined;
+  protected workspaceHeaderGit: HTMLButtonElement | undefined;
+  /** header 尚未创建时先记住徽标，创建后补上 */
+  protected pendingGitBadge: WorkspaceGitBadge | undefined;
   protected editorTabSyncInstalled = false;
 
   /** 开发助手工作页最近一次可见时的左栏/底部状态，用于整页恢复 */
@@ -142,6 +156,12 @@ export class ShellChrome {
     name.className = 'df-workspace-header__name';
     const code = document.createElement('span');
     code.className = 'df-workspace-header__code';
+    const git = document.createElement('button');
+    git.type = 'button';
+    git.className = 'df-workspace-header__git';
+    git.hidden = true;
+    git.title = '版本管理';
+    git.addEventListener('click', () => this.host.onOpenGitPanel?.());
     const refresh = document.createElement('button');
     refresh.type = 'button';
     refresh.className = 'df-workspace-header__refresh';
@@ -151,6 +171,7 @@ export class ShellChrome {
     header.appendChild(back);
     header.appendChild(name);
     header.appendChild(code);
+    header.appendChild(git);
     header.appendChild(refresh);
 
     const host = document.createElement('div');
@@ -161,7 +182,43 @@ export class ShellChrome {
     this.workspaceHeader = header;
     this.workspaceHeaderName = name;
     this.workspaceHeaderCode = code;
+    this.workspaceHeaderGit = git;
+    if (this.pendingGitBadge) {
+      this.applyGitBadge(this.pendingGitBadge);
+    }
     this.installEditorTabBarSync();
+  }
+
+  /**
+   * 设置 header 的 Git 徽标（分支 + ↑n ↓m + ●变更数，或初始化/异常提示）。
+   * 传 undefined 隐藏按钮；实际显隐由 gitStore 状态统一驱动，
+   * 工作页切换只做「无项目时隐藏」，不覆盖有项目时的 badge。
+   */
+  setWorkspaceGitBadge(info?: WorkspaceGitBadge): void {
+    this.pendingGitBadge = info;
+    this.applyGitBadge(info);
+  }
+
+  protected applyGitBadge(info?: WorkspaceGitBadge): void {
+    const button = this.workspaceHeaderGit;
+    if (!button) {
+      return;
+    }
+    for (const tone of GIT_BADGE_TONES) {
+      button.classList.remove(`df-workspace-header__git--${tone}`);
+    }
+    if (!info) {
+      button.hidden = true;
+      button.textContent = '';
+      button.title = '版本管理';
+      return;
+    }
+    button.textContent = info.text;
+    button.title = info.title || info.text || '版本管理';
+    if (info.tone) {
+      button.classList.add(`df-workspace-header__git--${info.tone}`);
+    }
+    button.hidden = false;
   }
 
   /**
@@ -233,6 +290,10 @@ export class ShellChrome {
     }
     if (this.workspaceHeaderCode) {
       this.workspaceHeaderCode.textContent = project ? project.code : '';
+    }
+    // Git 徽标显隐由 gitStore 统一驱动；仅在无项目时兜底隐藏，有项目时不覆盖
+    if (this.workspaceHeaderGit && !project) {
+      this.workspaceHeaderGit.hidden = true;
     }
     this.refreshEditorTabBars();
     if (active) {

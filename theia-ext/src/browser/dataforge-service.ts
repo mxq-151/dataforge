@@ -23,6 +23,9 @@ import { OutputTaskService, OutputTaskState } from './dataforge/services/output-
 import { WorkspaceService } from './dataforge/services/workspace-service';
 import { PageNavigator } from './dataforge/services/page-navigator';
 import { ShellChrome } from './dataforge/services/shell-chrome';
+import { gitStore } from './dataforge/git/git-store';
+import { formatGitBadge } from './dataforge/git/git-format';
+import { ensureGitPanelMounted } from './dataforge/git/panel-mount';
 
 export type { OutputTaskState } from './dataforge/services/output-task-service';
 
@@ -60,14 +63,34 @@ export class DataforgeService {
       onBackToProjectList: () => {
         void this.showProjectList();
       },
-      onReloadFileTree: () => this.reloadFileTree()
+      onReloadFileTree: () => this.reloadFileTree(),
+      onOpenGitPanel: () => {
+        ensureGitPanelMounted();
+        gitStore.openPanel();
+      }
     });
     this.pageNavigator = new PageNavigator(this.shell, this.widgetManager, this.editorManager, this.chrome, this.workspace, {
       getProject: () => this.currentProject,
       setProject: project => this.setProject(project),
       snap: extra => this.snap(extra),
-      traceSettled: label => this.traceSettled(label)
+      traceSettled: label => this.traceSettled(label),
+      onProjectWorkspaceReady: (projectRoot, projectCode) => {
+        // 不阻塞切页：ensure 内部已捕获全部异常（过期响应按 projectRoot 丢弃）
+        void gitStore.ensureForProject(projectRoot, projectCode).catch(error => {
+          console.warn('[git] 进入项目后初始化仓库失败:', error);
+        });
+      }
     });
+
+    // git 状态变化 → 同步工作页 header 徽标（无项目 / 无状态时为 undefined 隐藏）
+    gitStore.subscribe(() => {
+      this.chrome.setWorkspaceGitBadge(formatGitBadge(gitStore.getSnapshot()));
+    });
+    // 文件树刷新（含返回/重载）→ 防抖刷新 git 状态
+    this.workspace.onDidRequestTreeReload(() => {
+      gitStore.scheduleRefresh();
+    });
+    this.chrome.setWorkspaceGitBadge(formatGitBadge(gitStore.getSnapshot()));
   }
 
   get workspaceRoot(): string | undefined {
@@ -229,9 +252,15 @@ export class DataforgeService {
   }
 
   protected setProject(project: ProjectInfo | undefined): void {
+    const previousCode = this.currentProject?.code;
     this.currentProject = project;
     if (!project) {
       this.workspace.resetProjectRoot();
+      // 返回项目列表：清空 git 状态并关闭面板
+      gitStore.reset();
+    } else if (previousCode && previousCode !== project.code) {
+      // 切换项目时先清空上一项目的 git 状态，避免旧徽标/旧面板残留
+      gitStore.reset();
     }
     this.projectChangedEmitter.fire(project);
   }

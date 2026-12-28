@@ -27,6 +27,7 @@ import {
 import { type AgentUiConfig, type LLMModelConfig, isResponsesApiSupported } from '../../types/agent-backend';
 import { settingsService } from '../../services/settings-service';
 import { canExportConfig, exportDiagnosticConfig } from '../../utils/configExport';
+import { testGitConnection } from '../../git/git-client';
 import './SettingsView.css';
 
 interface SettingsViewProps {
@@ -78,6 +79,8 @@ const SettingsView: React.FC<SettingsViewProps> = ({ config, onUpdateConfig, onR
   const [testMessage, setTestMessage] = useState('');
   const [marquezTestState, setMarquezTestState] = useState<TestConnectionState>('idle');
   const [marquezTestMessage, setMarquezTestMessage] = useState('');
+  const [gitTestState, setGitTestState] = useState<TestConnectionState>('idle');
+  const [gitTestMessage, setGitTestMessage] = useState('');
 
   // ── 诊断配置导出（凭据剥离在主进程完成） ──
   const [exportingConfig, setExportingConfig] = useState(false);
@@ -103,6 +106,8 @@ const SettingsView: React.FC<SettingsViewProps> = ({ config, onUpdateConfig, onR
     setIsEditing(true);
     setTestState('idle');
     setTestMessage('');
+    setGitTestState('idle');
+    setGitTestMessage('');
   };
 
   const handleSaveEdit = () => {
@@ -113,6 +118,8 @@ const SettingsView: React.FC<SettingsViewProps> = ({ config, onUpdateConfig, onR
     setIsEditing(false);
     setTestState('idle');
     setTestMessage('');
+    setGitTestState('idle');
+    setGitTestMessage('');
   };
 
   const handleCancelEdit = () => {
@@ -120,6 +127,8 @@ const SettingsView: React.FC<SettingsViewProps> = ({ config, onUpdateConfig, onR
     setIsEditing(false);
     setTestState('idle');
     setTestMessage('');
+    setGitTestState('idle');
+    setGitTestMessage('');
   };
 
   const getFieldValue = <K extends keyof AgentUiConfig>(key: K): AgentUiConfig[K] => {
@@ -157,6 +166,33 @@ const SettingsView: React.FC<SettingsViewProps> = ({ config, onUpdateConfig, onR
     } else {
       setMarquezTestState('error');
       setMarquezTestMessage(result.message);
+    }
+  };
+
+  /** Git 连接测试：ls-remote 验证仓库地址 / SSH 私钥可达（使用当前编辑值或已存值） */
+  const handleTestGitConnection = async () => {
+    const repoUrl = String(getFieldValue('gitRepoUrl') ?? '').trim();
+    const sshKeyPath = String(getFieldValue('gitSshKeyPath') ?? '').trim();
+    if (!repoUrl) {
+      setGitTestState('error');
+      setGitTestMessage('请先填写仓库地址');
+      return;
+    }
+    setGitTestState('testing');
+    setGitTestMessage('');
+    try {
+      const res = await testGitConnection({ repoUrl, sshKeyPath: sshKeyPath || undefined });
+      if (res.ok) {
+        const branchCount = res.branches?.length ?? 0;
+        setGitTestState('success');
+        setGitTestMessage(`连接成功，远端共有 ${branchCount} 个分支（包含项目分支前缀 project/）`);
+      } else {
+        setGitTestState('error');
+        setGitTestMessage(res.error || res.message || '连接失败');
+      }
+    } catch (err) {
+      setGitTestState('error');
+      setGitTestMessage(err instanceof Error ? err.message : String(err));
     }
   };
 
@@ -371,7 +407,24 @@ const SettingsView: React.FC<SettingsViewProps> = ({ config, onUpdateConfig, onR
                   placeholder="https://github.com/example/repo.git 或 git@github.com:example/repo.git"
                 />
                 <span className="settings-field__hint">
-                  Git 仓库的远程地址（支持 HTTPS 和 SSH 协议）。留空时在本地初始化名为 warehouse 的仓库
+                  Git 仓库的远程地址（支持 HTTPS 和 SSH 协议）。所有项目共享此仓库，每个项目使用分支 project/{'{'}项目编码{'}'}
+                  ；留空时仅在本地初始化（无远端），无法推送/拉取。修改地址会改变下方“本地仓库目录名”的自动派生结果，建议固定填写该目录名
+                </span>
+              </div>
+              <div className="settings-field">
+                <label className="settings-field__label">本地仓库目录名</label>
+                <input
+                  type="text"
+                  className={`settings-field__input ${!isEditing ? 'settings-field__input--readonly' : ''}`}
+                  value={getFieldValue('gitRepoDirName')}
+                  onChange={e => handleFieldChange('gitRepoDirName', e.target.value)}
+                  readOnly={!isEditing}
+                  maxLength={64}
+                  placeholder="warehouse（留空时按仓库地址自动生成）"
+                />
+                <span className="settings-field__hint">
+                  项目本地目录为 ~/.dataforge/{'{'}后端主机{'}'}/{'{'}此目录名{'}'}/{'{'}项目编码{'}'}
+                  。留空时按仓库地址自动生成目录名，修改仓库地址会使本地项目路径随之变化；建议固定填写 warehouse，避免切换地址后找不到本地项目
                 </span>
               </div>
               <div className="settings-field">
@@ -385,9 +438,59 @@ const SettingsView: React.FC<SettingsViewProps> = ({ config, onUpdateConfig, onR
                   placeholder={placeholders.sshKey}
                 />
                 <span className="settings-field__hint">
-                  SSH 私钥文件路径，用于免密克隆和拉取代码。如果使用 HTTPS 地址且需要密码，请配置 Git Credential Helper 或改用 SSH 地址
+                  SSH 私钥文件路径，用于 clone / push / pull 免密操作。如果使用 HTTPS 地址且需要密码，请配置 Git Credential Helper 或改用 SSH 地址
                 </span>
               </div>
+              <div className="settings-field">
+                <label className="settings-field__label">提交作者姓名</label>
+                <input
+                  type="text"
+                  className={`settings-field__input ${!isEditing ? 'settings-field__input--readonly' : ''}`}
+                  value={getFieldValue('gitAuthorName')}
+                  onChange={e => handleFieldChange('gitAuthorName', e.target.value)}
+                  readOnly={!isEditing}
+                  maxLength={100}
+                  placeholder="留空使用登录用户姓名"
+                />
+                <span className="settings-field__hint">Git 提交记录中的作者姓名；留空时使用当前登录用户的姓名（无姓名时用用户名）</span>
+              </div>
+              <div className="settings-field">
+                <label className="settings-field__label">提交作者邮箱</label>
+                <input
+                  type="text"
+                  className={`settings-field__input ${!isEditing ? 'settings-field__input--readonly' : ''}`}
+                  value={getFieldValue('gitAuthorEmail')}
+                  onChange={e => handleFieldChange('gitAuthorEmail', e.target.value)}
+                  readOnly={!isEditing}
+                  maxLength={120}
+                  placeholder="留空使用 {用户名}@dataforge.local"
+                />
+                <span className="settings-field__hint">Git 提交记录中的作者邮箱；留空时使用 登录用户名@dataforge.local</span>
+              </div>
+              {isEditing && getFieldValue('gitRepoUrl').trim() && (
+                <div className="settings-field settings-field--test-connection">
+                  <button
+                    className="settings-view__btn settings-view__btn--test"
+                    onClick={handleTestGitConnection}
+                    disabled={gitTestState === 'testing'}
+                  >
+                    {gitTestState === 'testing' ? <Loader2 size={12} className="settings-section__spinner" /> : <Plug size={12} />}
+                    {gitTestState === 'testing' ? '测试中...' : '测试连接'}
+                  </button>
+                  {gitTestState === 'success' && (
+                    <span className="settings-field__test-result settings-field__test-result--success">
+                      <CheckCircle size={12} />
+                      {gitTestMessage}
+                    </span>
+                  )}
+                  {gitTestState === 'error' && (
+                    <span className="settings-field__test-result settings-field__test-result--error">
+                      <XCircle size={12} />
+                      {gitTestMessage}
+                    </span>
+                  )}
+                </div>
+              )}
             </section>
 
             <section className="settings-section">

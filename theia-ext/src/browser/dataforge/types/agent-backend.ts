@@ -134,6 +134,10 @@ export interface AgentUiConfig {
   gitRepoDirName: string;
   /** SSH 私钥路径 */
   gitSshKeyPath: string;
+  /** Git 提交作者姓名（留空时使用登录用户 realName || username，再回退 DataForge） */
+  gitAuthorName: string;
+  /** Git 提交作者邮箱（留空时使用 {username}@dataforge.local，未登录回退 dataforge@local） */
+  gitAuthorEmail: string;
   /** 权限模式：auto=每次询问, accept=全部允许, reject=全部拒绝 */
   permissionMode: 'auto' | 'accept' | 'reject';
   /** DolphinScheduler API 地址 */
@@ -260,6 +264,8 @@ export const DEFAULT_CONFIG: AgentUiConfig = {
   gitRepoUrl: '',
   gitRepoDirName: '',
   gitSshKeyPath: '',
+  gitAuthorName: '',
+  gitAuthorEmail: '',
   permissionMode: 'auto',
   dolphinSchedulerApiUrl: '',
   dolphinSchedulerToken: '',
