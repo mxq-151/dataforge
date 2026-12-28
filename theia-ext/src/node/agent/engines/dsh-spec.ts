@@ -35,33 +35,6 @@ function repoRoot(): string | null {
   return findRepoRoot(moduleDir(import.meta.url) ?? process.cwd());
 }
 
-function electronAppContents(configured?: string): string | undefined {
-  if (configured?.trim()) {
-    return configured.trim();
-  }
-  if (process.env.DATAFORGE_DSH_APP?.trim()) {
-    return process.env.DATAFORGE_DSH_APP.trim();
-  }
-  // Windows：安装包内置 Harness（<resources>/harness-runtime）即 app 根。
-  if (process.platform === 'win32') {
-    return windowsHarnessRoot(process.resourcesPath, repoRoot());
-  }
-  try {
-    for (const entry of fs.readdirSync('/Volumes')) {
-      if (!/^DeepSeek Harness/.test(entry)) {
-        continue;
-      }
-      const contents = path.join('/Volumes', entry, 'DeepSeek Harness.app', 'Contents');
-      if (fs.existsSync(path.join(contents, 'MacOS', 'DeepSeek Harness'))) {
-        return contents;
-      }
-    }
-  } catch {
-    // 非 macOS 或未挂载 dmg
-  }
-  return undefined;
-}
-
 function findOnPath(name: string): string | null {
   for (const dir of (process.env.PATH ?? '').split(path.delimiter)) {
     if (!dir) {
@@ -79,12 +52,14 @@ function findOnPath(name: string): string | null {
   return null;
 }
 
-/** Harness 桌面端可执行文件名（macOS 在 .app/Contents/MacOS，Windows 解包在根目录）。 */
+/** Harness 桌面端可执行文件名（Windows/Linux 解包在根目录，macOS 在 .app/Contents/MacOS）。 */
 const WINDOWS_HARNESS_EXE = 'DeepSeek Harness.exe';
-/** cli.js 在 Harness 包内的相对路径（Windows 下 Resources 大小写不敏感）。 */
-const HARNESS_CLI_SUFFIX = path.join(
-  'Resources',
-  'app.asar',
+const MAC_HARNESS_APP = 'DeepSeek Harness.app';
+const MAC_HARNESS_EXE = 'DeepSeek Harness';
+/** Linux 官方包可执行名优先取包内 launcher 指向的路径，其次按 name/productName 候选探测。 */
+const LINUX_HARNESS_EXES = ['deepseek-harness', 'DeepSeek Harness', 'dsh'] as const;
+/** cli.js 在 app.asar 内的相对路径。 */
+const HARNESS_CLI_ENTRY = path.join(
   'dsh',
   'node_modules',
   '@deepseek-ai',
@@ -93,63 +68,114 @@ const HARNESS_CLI_SUFFIX = path.join(
   'cli.js'
 );
 
-function harnessExePath(appDir: string, platform: NodeJS.Platform = process.platform): string {
-  return platform === 'win32' ? path.join(appDir, WINDOWS_HARNESS_EXE) : path.join(appDir, 'MacOS', 'DeepSeek Harness');
+interface HarnessRuntimeLayout {
+  root: string;
+  exe: string;
+  asar: string;
 }
 
-/** Windows 内置 Harness 根目录探测：安装布局 <resources>/harness-runtime，仓库开发布局 electron-app/harness-runtime。 */
-export function windowsHarnessRoot(resourcesPath?: string, repo?: string | null): string | undefined {
+function isFile(file: string): boolean {
+  try {
+    return fs.statSync(file).isFile();
+  } catch {
+    return false;
+  }
+}
+
+function linuxHarnessExe(root: string): string | null {
+  const names: string[] = [];
+  try {
+    const launcher = fs.readFileSync(path.join(root, 'resources', 'runtime', 'cli', 'bin', 'dsh'), 'utf8');
+    const quoted = launcher.match(/exec\s+"\$resources\/\.\.\/([^"]+)"/);
+    const plain = launcher.match(/exec\s+\$resources\/\.\.\/([^\s"]+)/);
+    const name = quoted?.[1] ?? plain?.[1];
+    if (name) {
+      names.push(name);
+    }
+  } catch {
+    // 精简包可能没有官方 launcher，继续按候选名探测
+  }
+  names.push(...LINUX_HARNESS_EXES);
+  for (const name of names) {
+    const exe = path.join(root, name);
+    if (isFile(exe)) {
+      return exe;
+    }
+  }
+  return null;
+}
+
+function harnessRuntimeLayout(root: string, platform: NodeJS.Platform): HarnessRuntimeLayout | null {
+  // app.asar 用 existsSync 而不是 statSync().isFile()：Electron 的 asar 补丁会把 *.asar
+  // 当成虚拟目录，statSync 返回 isDirectory=true / isFile=false，导致真实运行期误判缺失。
+  if (platform === 'darwin') {
+    const appRoot = path.join(root, MAC_HARNESS_APP, 'Contents');
+    const exe = path.join(appRoot, 'MacOS', MAC_HARNESS_EXE);
+    const asar = path.join(appRoot, 'Resources', 'app.asar');
+    return isFile(exe) && fs.existsSync(asar) ? { root, exe, asar } : null;
+  }
+  if (platform === 'win32') {
+    const exe = path.join(root, WINDOWS_HARNESS_EXE);
+    const asar = path.join(root, 'resources', 'app.asar');
+    return isFile(exe) && fs.existsSync(asar) ? { root, exe, asar } : null;
+  }
+  const asar = path.join(root, 'resources', 'app.asar');
+  if (!fs.existsSync(asar)) {
+    return null;
+  }
+  const exe = linuxHarnessExe(root);
+  return exe ? { root, exe, asar } : null;
+}
+
+function findHarnessRuntime(
+  resourcesPath?: string,
+  repo?: string | null,
+  platform: NodeJS.Platform = process.platform
+): HarnessRuntimeLayout | null {
   const candidates = [
     resourcesPath ? path.join(resourcesPath, 'harness-runtime') : '',
     repo ? path.join(repo, 'electron-app', 'harness-runtime') : ''
   ].filter((dir): dir is string => !!dir);
   for (const dir of candidates) {
-    try {
-      if (fs.existsSync(path.join(dir, WINDOWS_HARNESS_EXE)) && fs.existsSync(path.join(dir, 'Resources', 'app.asar'))) {
-        return dir;
-      }
-    } catch {
-      // 忽略不可访问目录
+    const layout = harnessRuntimeLayout(dir, platform);
+    if (layout) {
+      return layout;
     }
   }
-  return undefined;
+  return null;
+}
+
+/** 内置 Harness 根目录探测：安装布局 <resources>/harness-runtime，仓库开发布局 electron-app/harness-runtime。 */
+export function harnessRuntimeRoot(
+  resourcesPath?: string,
+  repo?: string | null,
+  platform: NodeJS.Platform = process.platform
+): string | undefined {
+  return findHarnessRuntime(resourcesPath, repo, platform)?.root;
 }
 
 /**
- * Windows 直接启动内置 Harness 的 launch（不经过任何 .cmd）。
+ * 直接启动内置 Harness 的 launch（三平台统一，不经过任何 shell / cmd wrapper）。
  *
- * 为什么绕开 dsh.cmd：
+ * 为什么绕开 wrapper：
  * 1) Node ≥ 20.12/18.20（CVE-2024-27980 修复）在 shell:false 下 spawn 批处理会同步抛 EINVAL；
  * 2) cmd.exe 按 OEM 代码页（中文系统 GBK）逐字节解析批处理，UTF-8 中文注释会被误读成命令。
- * 直接以 ELECTRON_RUN_AS_NODE=1 启动 Harness exe，与官方 dsh.cmd 语义同构，两个坑同时绕开。
- * cli.js 在 app.asar 内，RUN_AS_NODE 模式下 Electron 的 fs 补丁可读 asar（官方 dsh.cmd 即如此）。
- * 纯函数便于测试；app.asar 内路径在 asar 外部 fs.exists 不可见，故只校验 exe 与 app.asar 文件本体。
+ * 直接以 ELECTRON_RUN_AS_NODE=1 启动 Harness 可执行文件，与官方 dsh wrapper 语义同构。
+ * cli.js 在 app.asar 内，RUN_AS_NODE 模式下 Electron 的 fs 补丁可读 asar（官方 wrapper 即如此）。
+ * 纯函数便于测试；app.asar 内路径在 asar 外部 fs.exists 不可见，故只校验可执行文件与 app.asar 文件本体。
  */
-export function windowsHarnessLaunch(options: {
+export function harnessRuntimeLaunch(options: {
   platform?: NodeJS.Platform;
-  app?: string;
   resourcesPath?: string;
   repo?: string | null;
 }): { command: string; baseArgs: string[]; env: Record<string, string> } | null {
-  if ((options.platform ?? process.platform) !== 'win32') {
-    return null;
-  }
-  const root =
-    options.app?.trim() || windowsHarnessRoot(options.resourcesPath, options.repo ?? null);
-  if (!root) {
-    return null;
-  }
-  const exe = path.join(root, WINDOWS_HARNESS_EXE);
-  try {
-    if (!fs.existsSync(exe) || !fs.existsSync(path.join(root, 'Resources', 'app.asar'))) {
-      return null;
-    }
-  } catch {
+  const layout = findHarnessRuntime(options.resourcesPath, options.repo ?? null, options.platform ?? process.platform);
+  if (!layout) {
     return null;
   }
   return {
-    command: exe,
-    baseArgs: ['--expose-internals', path.join(root, HARNESS_CLI_SUFFIX)],
+    command: layout.exe,
+    baseArgs: ['--expose-internals', path.join(layout.asar, HARNESS_CLI_ENTRY)],
     env: { ELECTRON_RUN_AS_NODE: '1' }
   };
 }
@@ -323,18 +349,10 @@ export function ensureDshProfile(options: {
 
 function resolveDshCommand(config: EngineRuntimeConfig): { command: string; baseArgs: string[]; env: Record<string, string> } | null {
   const override = config.engines?.dsh;
-  const app = electronAppContents(override?.appPath);
 
   const bin = override?.binPath?.trim() || process.env.DATAFORGE_DSH_BIN?.trim();
   if (bin && fs.existsSync(bin)) {
-    if (bin.endsWith('.js') && app) {
-      return {
-        command: harnessExePath(app),
-        baseArgs: ['--expose-internals', bin],
-        env: { ELECTRON_RUN_AS_NODE: '1' }
-      };
-    }
-    // 直接指定 Node 脚本（.js/.cjs/.mjs）且无 Harness app：用当前 Node 执行，
+    // 直接指定 Node 脚本（.js/.cjs/.mjs）时用当前 Node 执行，
     // 跨平台一致且 Windows 下不经过 cmd.exe 批处理通道（避免孙进程残留）。
     if (/\.(js|cjs|mjs)$/i.test(bin)) {
       return { command: process.execPath, baseArgs: [bin], env: {} };
@@ -342,47 +360,14 @@ function resolveDshCommand(config: EngineRuntimeConfig): { command: string; base
     return { command: bin, baseArgs: [], env: {} };
   }
 
-  // Windows：优先直接启动内置 Harness exe，绝不返回 .cmd（EINVAL + GBK 两类故障，见 windowsHarnessLaunch）。
-  const windowsDirect = windowsHarnessLaunch({ app });
-  if (windowsDirect) {
-    return windowsDirect;
+  // 三平台统一优先直接启动内置 harness-runtime（安装布局 <resources>/harness-runtime，
+  // 开发布局 electron-app/harness-runtime），不经任何 shell / cmd wrapper。
+  const bundled = harnessRuntimeLaunch({ resourcesPath: process.resourcesPath, repo: repoRoot() });
+  if (bundled) {
+    return bundled;
   }
 
-  const repo = repoRoot();
-  const roots = [
-    process.env.DATAFORGE_RESOURCES_DIR,
-    repo ? path.join(repo, 'scripts') : '',
-    repo ? path.join(repo, 'resources', 'binaries') : '',
-    path.join(process.resourcesPath ?? '', 'binaries')
-  ].filter((dir): dir is string => !!dir);
-  // win32 只接受真正的 .exe：dsh.cmd 经 supervisor 的批处理通道也起得来，但直启 Harness 更稳（少一层 cmd.exe）。
-  for (const root of roots) {
-    for (const name of process.platform === 'win32' ? ['dsh.exe'] : ['dsh']) {
-      const candidate = path.join(root, name);
-      try {
-        if (fs.statSync(candidate).isFile()) {
-          return {
-            command: candidate,
-            baseArgs: [],
-            // scripts/dsh 是 shell wrapper；显式 appPath 必须传给它，
-            // 否则 wrapper 只看 DATAFORGE_DSH_APP/挂载卷，配置会被静默忽略。
-            env: app ? { DATAFORGE_DSH_APP: app } : {},
-          };
-        }
-      } catch {
-        // 继续
-      }
-    }
-  }
-
-  if (app && fs.existsSync(path.join(app, 'Resources', 'app.asar'))) {
-    return {
-      command: harnessExePath(app),
-      baseArgs: ['--expose-internals', path.join(app, HARNESS_CLI_SUFFIX)],
-      env: { ELECTRON_RUN_AS_NODE: '1' }
-    };
-  }
-  // PATH 兜底允许 dsh.cmd（独立安装的 Harness），由 supervisor 的批处理通道启动。
+  // PATH 兜底允许独立安装的 dsh（Windows 为 dsh.cmd），由 supervisor 的批处理通道启动。
   const onPath = findOnPath(process.platform === 'win32' ? 'dsh.cmd' : 'dsh');
   return onPath ? { command: onPath, baseArgs: [], env: {} } : null;
 }

@@ -6,13 +6,12 @@ import * as path from 'node:path';
 import {
   DATAFORGE_DISABLED_NATIVE_TOOL_PLUGINS,
   DATAFORGE_DSH_PLUGIN_IDS,
-  buildDshPlan,
   ensureDshProfile,
+  harnessRuntimeLaunch,
+  harnessRuntimeRoot,
   modelContextWindow,
   normalizeDshBaseUrl,
-  resolveDshPlugins,
-  windowsHarnessLaunch,
-  windowsHarnessRoot
+  resolveDshPlugins
 } from '../src/node/agent/engines/dsh-spec.js';
 import { buildWindowsBatchSpawn } from '../src/node/agent/supervisor.js';
 
@@ -85,36 +84,6 @@ test('ensureDshProfile：复制全部插件并生成存在的 file:// 入口', (
   }
 });
 
-test('buildDshPlan：显式 appPath 传递给 scripts/dsh wrapper', (ctx) => {
-  // 该用例构造 macOS .app/Contents 布局（MacOS/DeepSeek Harness），Windows 上
-  // 引擎走 .exe 直启路径，不认该布局；此断言仅对 macOS 有意义。
-  if (process.platform === 'win32') ctx.skip('macOS .app 布局断言');
-  const root = temporaryRoot();
-  const previousResources = process.env.DATAFORGE_RESOURCES_DIR;
-  const previousBin = process.env.DATAFORGE_DSH_BIN;
-  try {
-    const appPath = path.join(root, 'DeepSeek Harness.app', 'Contents');
-    fs.mkdirSync(path.join(appPath, 'MacOS'), { recursive: true });
-    fs.writeFileSync(path.join(appPath, 'MacOS', 'DeepSeek Harness'), '');
-    const dshHome = path.join(root, 'home');
-    const plan = buildDshPlan({
-      engine: 'dsh',
-      model: { provider: 'deepseek', id: 'deepseek-flash' },
-      cwd: root,
-      permissionMode: 'auto',
-      engines: { dsh: { home: dshHome, appPath } },
-    });
-    assert.ok(plan);
-    assert.equal(plan.launch.env.DATAFORGE_DSH_APP, appPath);
-  } finally {
-    if (previousResources === undefined) delete process.env.DATAFORGE_RESOURCES_DIR;
-    else process.env.DATAFORGE_RESOURCES_DIR = previousResources;
-    if (previousBin === undefined) delete process.env.DATAFORGE_DSH_BIN;
-    else process.env.DATAFORGE_DSH_BIN = previousBin;
-    fs.rmSync(root, { recursive: true, force: true });
-  }
-});
-
 test('dsh 模型路由：Base URL 归一化与中国区模型窗口', () => {
   assert.equal(normalizeDshBaseUrl(''), undefined);
   assert.equal(normalizeDshBaseUrl('api.deepseek.com/v1'), 'https://api.deepseek.com/anthropic');
@@ -128,48 +97,109 @@ test('dsh 模型路由：Base URL 归一化与中国区模型窗口', () => {
   assert.equal(modelContextWindow('deepseek-chat'), 128_000);
 });
 
-test('windowsHarnessLaunch：安装布局直接返回 Harness exe，不经任何 .cmd', () => {
+test('harnessRuntimeLaunch：Windows 内置 runtime 直启 exe，不经任何 .cmd', () => {
   const root = temporaryRoot();
   try {
-    fs.writeFileSync(path.join(root, 'DeepSeek Harness.exe'), 'exe');
-    fs.mkdirSync(path.join(root, 'resources'), { recursive: true });
-    fs.writeFileSync(path.join(root, 'resources', 'app.asar'), 'asar');
-
-    // 显式 app 根
-    const launch = windowsHarnessLaunch({ platform: 'win32', app: root });
-    assert.ok(launch);
-    assert.equal(launch.command, path.join(root, 'DeepSeek Harness.exe'));
-    assert.equal(launch.baseArgs[0], '--expose-internals');
-    assert.match(launch.baseArgs[1], /app\.asar[\\/]dsh[\\/]node_modules[\\/]@deepseek-ai[\\/]dsh-desktop-host[\\/]lib[\\/]cli\.js$/);
-    assert.equal(launch.env.ELECTRON_RUN_AS_NODE, '1');
-
-    // resourcesPath 自动探测（安装布局：<安装>/resources/harness-runtime）
+    // 安装布局：<安装>/resources/harness-runtime
     const installRes = path.join(root, 'install-resources');
-    fs.mkdirSync(path.join(installRes, 'harness-runtime', 'resources'), { recursive: true });
-    fs.writeFileSync(path.join(installRes, 'harness-runtime', 'DeepSeek Harness.exe'), 'exe');
-    fs.writeFileSync(path.join(installRes, 'harness-runtime', 'resources', 'app.asar'), 'asar');
-    const detected = windowsHarnessLaunch({ platform: 'win32', resourcesPath: installRes, repo: null });
-    assert.ok(detected);
-    assert.equal(detected.command, path.join(installRes, 'harness-runtime', 'DeepSeek Harness.exe'));
+    const runtimeRoot = path.join(installRes, 'harness-runtime');
+    fs.mkdirSync(path.join(runtimeRoot, 'resources'), { recursive: true });
+    fs.writeFileSync(path.join(runtimeRoot, 'DeepSeek Harness.exe'), 'exe');
+    fs.writeFileSync(path.join(runtimeRoot, 'resources', 'app.asar'), 'asar');
 
-    // windowsHarnessRoot 同步验证开发布局
+    const detected = harnessRuntimeLaunch({ platform: 'win32', resourcesPath: installRes, repo: null });
+    assert.ok(detected);
+    assert.equal(detected.command, path.join(runtimeRoot, 'DeepSeek Harness.exe'));
+    assert.equal(detected.baseArgs[0], '--expose-internals');
+    assert.match(detected.baseArgs[1], /app\.asar[\\/]dsh[\\/]node_modules[\\/]@deepseek-ai[\\/]dsh-desktop-host[\\/]lib[\\/]cli\.js$/);
+    assert.equal(detected.env.ELECTRON_RUN_AS_NODE, '1');
+    assert.equal(harnessRuntimeRoot(installRes, null, 'win32'), runtimeRoot);
+
+    // 仓库开发布局 electron-app/harness-runtime
     const repo = temporaryRoot();
     try {
       const devRoot = path.join(repo, 'electron-app', 'harness-runtime');
       fs.mkdirSync(path.join(devRoot, 'resources'), { recursive: true });
       fs.writeFileSync(path.join(devRoot, 'DeepSeek Harness.exe'), 'exe');
       fs.writeFileSync(path.join(devRoot, 'resources', 'app.asar'), 'asar');
-      assert.equal(windowsHarnessRoot(undefined, repo), devRoot);
+      assert.equal(harnessRuntimeRoot(undefined, repo, 'win32'), devRoot);
     } finally {
       fs.rmSync(repo, { recursive: true, force: true });
     }
 
     // exe 缺失 → null
-    fs.rmSync(path.join(root, 'DeepSeek Harness.exe'));
-    assert.equal(windowsHarnessLaunch({ platform: 'win32', app: root }), null);
+    fs.rmSync(path.join(runtimeRoot, 'DeepSeek Harness.exe'));
+    assert.equal(harnessRuntimeLaunch({ platform: 'win32', resourcesPath: installRes, repo: null }), null);
 
-    // 非 Windows 平台 → null
-    assert.equal(windowsHarnessLaunch({ platform: 'darwin', app: root }), null);
+    // 平台布局不匹配 → null（Windows 扁平布局不被 macOS 识别）
+    fs.writeFileSync(path.join(runtimeRoot, 'DeepSeek Harness.exe'), 'exe');
+    assert.equal(harnessRuntimeLaunch({ platform: 'darwin', resourcesPath: installRes, repo: null }), null);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('harnessRuntimeLaunch：macOS 内置 runtime 为 DeepSeek Harness.app 布局', () => {
+  const root = temporaryRoot();
+  try {
+    const installRes = path.join(root, 'install-resources');
+    const runtimeRoot = path.join(installRes, 'harness-runtime');
+    const contents = path.join(runtimeRoot, 'DeepSeek Harness.app', 'Contents');
+    fs.mkdirSync(path.join(contents, 'MacOS'), { recursive: true });
+    fs.mkdirSync(path.join(contents, 'Resources'), { recursive: true });
+    fs.writeFileSync(path.join(contents, 'MacOS', 'DeepSeek Harness'), 'bin');
+    fs.writeFileSync(path.join(contents, 'Resources', 'app.asar'), 'asar');
+
+    const launch = harnessRuntimeLaunch({ platform: 'darwin', resourcesPath: installRes, repo: null });
+    assert.ok(launch);
+    assert.equal(launch.command, path.join(contents, 'MacOS', 'DeepSeek Harness'));
+    assert.equal(launch.baseArgs[0], '--expose-internals');
+    assert.match(launch.baseArgs[1], /Resources[\\/]app\.asar[\\/]dsh[\\/]node_modules[\\/]@deepseek-ai[\\/]dsh-desktop-host[\\/]lib[\\/]cli\.js$/);
+    assert.equal(launch.env.ELECTRON_RUN_AS_NODE, '1');
+    assert.equal(harnessRuntimeRoot(installRes, null, 'darwin'), runtimeRoot);
+
+    // .app 缺失 → null
+    fs.rmSync(path.join(runtimeRoot, 'DeepSeek Harness.app'), { recursive: true, force: true });
+    assert.equal(harnessRuntimeLaunch({ platform: 'darwin', resourcesPath: installRes, repo: null }), null);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('harnessRuntimeLaunch：Linux 内置 runtime 按 launcher/候选名探测可执行文件', () => {
+  const root = temporaryRoot();
+  try {
+    const installRes = path.join(root, 'install-resources');
+    const runtimeRoot = path.join(installRes, 'harness-runtime');
+    fs.mkdirSync(path.join(runtimeRoot, 'resources', 'runtime', 'cli', 'bin'), { recursive: true });
+    fs.writeFileSync(path.join(runtimeRoot, 'resources', 'app.asar'), 'asar');
+    fs.writeFileSync(path.join(runtimeRoot, 'deepseek-harness'), 'bin');
+    fs.writeFileSync(
+      path.join(runtimeRoot, 'resources', 'runtime', 'cli', 'bin', 'dsh'),
+      '#!/bin/sh\nexec "$resources/../deepseek-harness" --expose-internals "$resources/app.asar/x" "$@"\n'
+    );
+
+    const launch = harnessRuntimeLaunch({ platform: 'linux', resourcesPath: installRes, repo: null });
+    assert.ok(launch);
+    assert.equal(launch.command, path.join(runtimeRoot, 'deepseek-harness'));
+    assert.equal(launch.baseArgs[0], '--expose-internals');
+    assert.match(launch.baseArgs[1], /resources[\\/]app\.asar[\\/]dsh[\\/]node_modules[\\/]@deepseek-ai[\\/]dsh-desktop-host[\\/]lib[\\/]cli\.js$/);
+    assert.equal(launch.env.ELECTRON_RUN_AS_NODE, '1');
+    assert.equal(harnessRuntimeRoot(installRes, null, 'linux'), runtimeRoot);
+
+    // launcher 指向非候选名时也能定位真实可执行文件
+    fs.renameSync(path.join(runtimeRoot, 'deepseek-harness'), path.join(runtimeRoot, 'custom-harness'));
+    fs.writeFileSync(
+      path.join(runtimeRoot, 'resources', 'runtime', 'cli', 'bin', 'dsh'),
+      '#!/bin/sh\nexec "$resources/../custom-harness" --expose-internals "$resources/app.asar/x" "$@"\n'
+    );
+    const custom = harnessRuntimeLaunch({ platform: 'linux', resourcesPath: installRes, repo: null });
+    assert.ok(custom);
+    assert.equal(custom.command, path.join(runtimeRoot, 'custom-harness'));
+
+    // 无可用可执行文件 → null
+    fs.rmSync(path.join(runtimeRoot, 'custom-harness'));
+    assert.equal(harnessRuntimeLaunch({ platform: 'linux', resourcesPath: installRes, repo: null }), null);
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }

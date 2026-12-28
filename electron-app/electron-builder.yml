@@ -7,7 +7,7 @@
 #   DataForge.app/Contents/Resources/app/lib/**     ← 前端/后端 bundle（theia build 产物）
 #   DataForge.app/Contents/Resources/app/plugins/**  ← VS Code 语言插件（Java/Scala）
 #   DataForge.app/Contents/Resources/dsh-plugins/df-*/index.mjs ← dsh-agent 9 个插件（npm run build:dsh-plugins）
-#   DataForge.app/Contents/Resources/binaries/dsh   ← dsh 启动 wrapper（定位已安装的 DeepSeek Harness）
+#   DataForge.app/Contents/Resources/harness-runtime/DeepSeek Harness.app ← 内置 DeepSeek Harness runtime
 #
 # 为什么要 asar: false：Theia 后端会以子进程 spawn lib/backend/main.js、插件宿主再 spawn
 # plugin-host.js，并按真实路径加载 lib/backend/native/*.node 与 lib/prebuilds 下的原生绑定；
@@ -34,18 +34,13 @@ files:
 
 # 运行时通过 process.resourcesPath 查找的外部资源：
 #   resolveAgentKitDir('<kit>agent')  → Resources/<kit>agent/manifest.json
-#   resolveDshLaunch()                → Resources/binaries/dsh
+#   harness-runtime                   → Resources/harness-runtime（三平台内置 DeepSeek Harness）
 extraResources:
   - from: ../resources
     to: .
     filter:
       - '**/*'
       - '!**/.DS_Store'
-  # dsh 启动 wrapper（不进 asar，运行期直接 spawn；真正的 dsh 由 DeepSeek Harness 提供）
-  - from: ../scripts
-    to: binaries
-    filter:
-      - 'dsh'
 
 asar: false
 npmRebuild: false
@@ -69,6 +64,14 @@ mac:
       arch: [arm64]
   hardenedRuntime: false
   gatekeeperAssess: false
+  # 内置免安装的 DeepSeek Harness runtime（从官方 dmg 解包，见 scripts/prepare-harness-mac.sh）。
+  # 随 DataForge 一起安装，用户无需再单独装 Harness；启动时以 ELECTRON_RUN_AS_NODE 直启 dsh CLI。
+  extraResources:
+    - from: ./harness-runtime
+      to: harness-runtime
+      filter:
+        - '**/*'
+        - '!**/.DS_Store'
 
 win:
   icon: ../build/icon.ico
@@ -80,9 +83,8 @@ win:
   # electron-builder 26 用纯 JS 的 resedit 改 PE 资源，不依赖 wine/rcedit，
   # 在 macOS 上也能把 build/icon.ico 烧进 DataForge.exe（否则显示 Electron/Theia 默认图标）。
   signExecutable: false
-  # 内置免安装的 DeepSeek Harness runtime（从官方 win-x64 安装包解包）。
-  # 随 DataForge 一起安装，用户无需再单独装 Harness；dsh.cmd wrapper 用它自带的
-  # ELECTRON_RUN_AS_NODE 方式启动 dsh Desktop Host CLI。
+  # 内置免安装的 DeepSeek Harness runtime（从官方 win-x64 安装包解包，见 scripts/prepare-harness-win.sh）。
+  # 随 DataForge 一起安装，用户无需再单独装 Harness；启动时以 ELECTRON_RUN_AS_NODE 直启 dsh CLI。
   extraResources:
     - from: ./harness-runtime
       to: harness-runtime
@@ -111,3 +113,11 @@ linux:
       arch: [x64]
     - target: deb
       arch: [x64]
+  # 内置免安装的 DeepSeek Harness runtime（从官方 Linux 安装包解包，见 scripts/prepare-harness-linux.sh）。
+  # 随 DataForge 一起安装，用户无需再单独装 Harness；启动时以 ELECTRON_RUN_AS_NODE 直启 dsh CLI。
+  extraResources:
+    - from: ./harness-runtime
+      to: harness-runtime
+      filter:
+        - '**/*'
+        - '!**/.DS_Store'

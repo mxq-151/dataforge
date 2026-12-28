@@ -43,7 +43,7 @@ npm run build:prod --prefix electron-app
 npm run package:win --prefix electron-app   # Windows；macOS 用 package:mac，Linux 用 package:linux
 ```
 
-> Windows 打包前还需要本地 DeepSeek Harness 运行时：把官方 `dsh-latest-windows-x64.exe` 解包到 `electron-app/harness-runtime`，可执行 `bash scripts/prepare-harness-win.sh <安装包.exe>` 自动完成。原生模块与安装包均按平台构建，Windows / macOS / Linux 需在各自平台上重新编译打包。
+> 打包前还需要本地 DeepSeek Harness 运行时（`electron-app/harness-runtime`，已 gitignore）：Windows 执行 `bash scripts/prepare-harness-win.sh <安装包.exe>`，macOS 执行 `bash scripts/prepare-harness-mac.sh <安装包.dmg>`，Linux 执行 `bash scripts/prepare-harness-linux.sh <安装包>` 自动解包就位。原生模块与安装包均按平台构建，Windows / macOS / Linux 需在各自平台上重新编译打包。
 
 ---
 
@@ -51,8 +51,11 @@ npm run package:win --prefix electron-app   # Windows；macOS 用 package:mac，
 
 1. **启动后端**：拉起 `dataforge-server`（默认 8082，本地开发常用 8083）。
 2. **准备 AI 运行时**：
-   - macOS：挂载 DeepSeek Harness dmg，启动脚本会自动查找；或设置 `DATAFORGE_DSH_APP` 指向 `DeepSeek Harness.app/Contents`。
-   - Windows：用官方安装包解包出 `electron-app/harness-runtime`（见上文）。
+   - 三个平台统一使用随包内置的 DeepSeek Harness runtime（`electron-app/harness-runtime`）：
+     - Windows：`bash scripts/prepare-harness-win.sh <安装包.exe>`
+     - macOS：`bash scripts/prepare-harness-mac.sh <安装包.dmg>`
+     - Linux：`bash scripts/prepare-harness-linux.sh <安装包>`
+   - 开发期同样从 `electron-app/harness-runtime` 启动，无需单独安装 DeepSeek Harness。
 3. **启动桌面端**（会自动检查构建、按需补装语言插件并打开窗口）：
 
    ```bash

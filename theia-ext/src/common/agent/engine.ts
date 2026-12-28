@@ -58,7 +58,7 @@ export interface EngineRuntimeConfig {
     projectRoot?: string;
   };
   engines?: {
-    dsh?: { appPath?: string; binPath?: string; home?: string; profile?: string };
+    dsh?: { binPath?: string; home?: string; profile?: string };
   };
 }
 
