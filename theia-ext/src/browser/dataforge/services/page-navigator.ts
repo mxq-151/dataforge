@@ -16,6 +16,7 @@ import { CHAT_WIDGET_ID, FILE_BROWSER_WIDGET_ID, OUTPUT_WIDGET_ID, PROJECT_LIST_
 import { trace } from '../../dataforge-tab-trace';
 import type { ShellChrome } from './shell-chrome';
 import type { WorkspaceService } from './workspace-service';
+import type { MarkdownDocumentService } from '../editor/markdown-document-service';
 
 /** 旧版本会把模块 screen 直接放进主区 dock；启动时清理这些遗留 widget */
 const LEGACY_MODULE_SCREEN_IDS = [
@@ -86,6 +87,7 @@ export class PageNavigator {
     protected readonly editorManager: EditorManager,
     protected readonly chrome: ShellChrome,
     protected readonly workspace: WorkspaceService,
+    protected readonly documents: MarkdownDocumentService,
     protected readonly host: PageNavigatorHost
   ) {}
 
@@ -229,10 +231,9 @@ export class PageNavigator {
       bottomSize: this.chrome.workspaceView.bottomSize
     };
 
-    // 切项目时保持原行为：清理上一个项目遗留的编辑器
-    for (const editor of this.editorManager.all.slice()) {
-      editor.close();
-    }
+    // 切项目时清理上一个项目遗留的编辑器与文档视图（Markdown 文档不在 EditorManager 里），
+    // 并等待关闭完成，避免新项目页面出现后仍挂着上一项目的标签。
+    await this.closeProjectDocuments();
     trace('page.openProject.editorsClosed', this.host.snap({ projectId: project.id, token }));
 
     const switched = await this.chrome.showScreen(FILE_BROWSER_WIDGET_ID, token);
@@ -247,6 +248,19 @@ export class PageNavigator {
   }
 
   // ============================== PageManager ==============================
+
+  /** 关闭主区里所有编辑器与 Markdown 文档视图（SaveableService 包装后的 close 是异步的，需要逐个等待） */
+  protected async closeProjectDocuments(): Promise<void> {
+    const editors = this.editorManager.all.slice();
+    for (const editor of editors) {
+      try {
+        await Promise.resolve(editor.close() as unknown);
+      } catch {
+        // 单个标签关闭失败不阻断项目切换
+      }
+    }
+    await this.documents.closeAll();
+  }
 
   protected projectListPage(): PageDescriptor {
     return {

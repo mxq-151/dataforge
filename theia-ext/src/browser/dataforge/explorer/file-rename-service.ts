@@ -9,6 +9,7 @@
  * 整个 <module>/src 里的 import 语句一起改（见 package-rename.ts）。
  */
 import { injectable, inject } from '@theia/core/shared/inversify';
+import { ApplicationShell } from '@theia/core/lib/browser/shell/application-shell';
 import { FileService } from '@theia/filesystem/lib/browser/file-service';
 import { EditorManager } from '@theia/editor/lib/browser/editor-manager';
 import { EditorWidget } from '@theia/editor/lib/browser/editor-widget';
@@ -16,6 +17,7 @@ import { URI } from '@theia/core/lib/common/uri';
 import { BinaryBuffer } from '@theia/core/lib/common/buffer';
 import { DataforgeService } from '../../dataforge-service';
 import { MarkdownDocumentService } from '../editor/markdown-document-service';
+import { captureTabPlacement, placementToOptions } from '../editor/editor-tab-placement';
 import { createFileOpsAdapter } from './file-service-adapter';
 import { FileOpResult, MovePair, isSameOrInside, renameEntry as renameEntryOp, stripPath } from './file-operations';
 import {
@@ -83,6 +85,9 @@ export class FileRenameService {
 
   @inject(EditorManager)
   protected readonly editorManager: EditorManager;
+
+  @inject(ApplicationShell)
+  protected readonly shell: ApplicationShell;
 
   @inject(DataforgeService)
   protected readonly dataforge: DataforgeService;
@@ -171,20 +176,12 @@ export class FileRenameService {
         .map(editor => editor.path)
     );
 
-    for (const editor of editors) {
-      editor.widget.close();
-    }
-    // Markdown 文档视图与编辑器同样处理：先关标签，改名成功后再跟随到新路径
-    const markdownDocs = this.markdownService.openedUnder(scopePaths);
-    this.markdownService.closeUnder(scopePaths);
-
+    // 已打开的编辑器不在这里手动关闭 / 重开：FileService.move 会触发 Theia 的文件操作事件，
+    // 由 FileSystemFrontendContribution 在原分组、原标签位置重建标签并关闭旧标签
+    // （保留分栏与标签顺序；手动「关闭再打开」会因默认落位取主区当前标签条而跳进文件浏览器分组）。
     const result = await renameEntryOp(createFileOpsAdapter(this.fileService), { root: this.root(), path, newName });
     if (!result.ok || !result.path) {
-      // 预检失败（同名 / 非法名称）时磁盘没有变化，把标签原样恢复
-      await this.reopen(editors);
-      for (const doc of markdownDocs) {
-        await this.markdownService.open(doc.path, doc.mode);
-      }
+      // 预检失败（同名 / 非法名称）时磁盘与已打开的标签都没有变化
       this.log('WARN', `[explorer] 重命名失败：${result.error ?? '未知原因'}`);
       return result;
     }
@@ -204,7 +201,6 @@ export class FileRenameService {
       }
     }
 
-    await this.reopenMovedEditors(editors, moves);
     await this.markdownService.followMoves(moves);
     for (const move of moves) {
       this.syncWorkspaceRootAfter(move.from, move.to);
@@ -254,11 +250,8 @@ export class FileRenameService {
           skipped.push(pair.from);
           continue;
         }
-        for (const editor of editors) {
-          editor.widget.close();
-        }
+        // 同目录改名同样由 Theia 的文件操作事件跟随编辑器标签，这里只负责移动磁盘目录
         await this.fileService.move(URI.fromFilePath(pair.from), URI.fromFilePath(pair.to));
-        await this.reopenMovedEditors(editors, [{ from: pair.from, to: pair.to }]);
         moves.push({ from: pair.from, to: pair.to });
         this.log('INFO', `[explorer] 同包目录同步改名 ${pair.from} → ${pair.to}`);
       } catch (err) {
@@ -267,35 +260,6 @@ export class FileRenameService {
       }
     }
     return { moves, skipped };
-  }
-
-  protected async reopen(editors: EditorRef[]): Promise<void> {
-    for (const editor of editors) {
-      try {
-        await this.editorManager.open(URI.fromFilePath(editor.path), { mode: 'activate' });
-      } catch {
-        // 原路径已不可打开时忽略：文件本身未发生移动
-      }
-    }
-  }
-
-  /** 重命名/移动后把已打开的编辑器标签跟随到新路径（支持一次多个移动） */
-  protected async reopenMovedEditors(editors: EditorRef[], moves: MovePair[]): Promise<void> {
-    for (const editor of editors) {
-      const hit = moves.find(move => isSameOrInside(editor.path, move.from));
-      if (!hit) {
-        // 没有对应移动（理论上不该出现）：按原路径重开，至少保证标签不丢
-        await this.reopen([editor]);
-        continue;
-      }
-      const suffix = stripPath(editor.path).slice(stripPath(hit.from).length);
-      const nextPath = `${stripPath(hit.to)}${suffix}`;
-      try {
-        await this.editorManager.open(URI.fromFilePath(nextPath), { mode: 'activate' });
-      } catch (err) {
-        this.log('WARN', `[explorer] 重新打开 ${nextPath} 失败：${err instanceof Error ? err.message : String(err)}`);
-      }
-    }
   }
 
   // ============================== 包改名联动 ==============================
@@ -398,20 +362,29 @@ export class FileRenameService {
     return text;
   }
 
-  /** 磁盘内容已变化的标签：关掉再打开，避免编辑器里还是旧的 package / import */
+  /** 磁盘内容已变化的标签：关掉再按原分组位置打开，避免编辑器里还是旧的 package / import */
   protected async refreshEditors(paths: string[]): Promise<void> {
     if (paths.length === 0) {
       return;
     }
     const changed = new Set(paths.map(stripPath));
-    const targets = this.openEditors().filter(editor => changed.has(stripPath(editor.path)));
-    if (targets.length === 0) {
-      return;
-    }
+    const targets = this.openEditors().filter(editor => changed.has(stripPath(editor.path)) && !editor.widget.isDisposed);
     for (const editor of targets) {
-      editor.widget.close();
+      if (editor.widget.saveable.dirty) {
+        continue;
+      }
+      const placement = captureTabPlacement(this.shell, editor.widget);
+      await Promise.resolve(editor.widget.close() as unknown);
+      try {
+        const widgetOptions = placementToOptions(placement);
+        await this.editorManager.open(URI.fromFilePath(editor.path), {
+          mode: 'activate',
+          ...(widgetOptions ? { widgetOptions } : {})
+        });
+      } catch (err) {
+        this.log('WARN', `[explorer] 刷新 ${editor.path} 失败：${err instanceof Error ? err.message : String(err)}`);
+      }
     }
-    await this.reopen(targets);
   }
 
   protected describeResult(report: PackageRefactorReport | undefined): string | undefined {

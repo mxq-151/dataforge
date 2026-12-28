@@ -20,6 +20,7 @@ import { isSameOrInside } from '../explorer/file-operations';
 import { isMarkdownDocument } from './markdown-path';
 import { isMarkdownDocumentWidgetId } from './markdown-document-ids';
 import { MarkdownDocumentMode, MarkdownDocumentWidget } from './markdown-document-widget';
+import { TabPlacement, captureTabPlacement, placementToOptions } from './editor-tab-placement';
 
 export interface PathMove {
   from: string;
@@ -52,8 +53,11 @@ export class MarkdownDocumentService {
     return isMarkdownDocument(path);
   }
 
-  /** 打开（或激活）文档：默认落在效果预览，点「编辑」原地切换 */
-  async open(path: string, mode: MarkdownDocumentMode = 'preview'): Promise<MarkdownDocumentWidget> {
+  /**
+   * 打开（或激活）文档：默认落在效果预览，点「编辑」原地切换。
+   * placement 用于标签原地重建（跟随移动 / 刷新内容）时回到原分组原位置。
+   */
+  async open(path: string, mode: MarkdownDocumentMode = 'preview', placement?: TabPlacement): Promise<MarkdownDocumentWidget> {
     const existing = this.widgets.get(path);
     if (existing && !existing.isDisposed) {
       await this.shell.activateWidget(existing.id);
@@ -85,11 +89,17 @@ export class MarkdownDocumentService {
 
     // 与编辑器同样落位：主区只有整页 screen（文件浏览器）时分栏到右侧，目录树保持可见；
     // 已有编辑器 / 文档分组时作为同组标签打开，不再继续分栏。
-    const ref = this.documentGroupReference();
-    if (ref) {
-      await this.shell.addWidget(widget, { area: 'main', ref, mode: 'tab-after' });
+    // 原地重建（placement 有效）时按原分组原位置插回，避免跳到文件浏览器分组。
+    const placementOptions = placementToOptions(placement);
+    if (placementOptions) {
+      await this.shell.addWidget(widget, placementOptions);
     } else {
-      await this.shell.addWidget(widget, { area: 'main', mode: 'split-right' });
+      const ref = this.documentGroupReference();
+      if (ref) {
+        await this.shell.addWidget(widget, { area: 'main', ref, mode: 'tab-after' });
+      } else {
+        await this.shell.addWidget(widget, { area: 'main', mode: 'split-right' });
+      }
     }
     await this.shell.activateWidget(widget.id);
     return widget;
@@ -143,13 +153,6 @@ export class MarkdownDocumentService {
     return undefined;
   }
 
-  /** 已打开的文档（路径 + 当前模式）：重命名失败时用它恢复标签 */
-  openedUnder(paths: string[]): { path: string; mode: MarkdownDocumentMode }[] {
-    return [...this.widgets.entries()]
-      .filter(([path, widget]) => !widget.isDisposed && paths.some(target => isSameOrInside(path, target)))
-      .map(([path, widget]) => ({ path, mode: widget.currentMode }));
-  }
-
   /** 删除前先关标签：否则标签会指向一个已经不存在的文件 */
   closeUnder(paths: string[]): void {
     for (const [path, widget] of [...this.widgets]) {
@@ -161,12 +164,20 @@ export class MarkdownDocumentService {
     }
   }
 
-  /** 移动/重命名后让标签跟随到新路径（保持原来的预览/编辑模式） */
+  /** 关闭全部已打开的文档（切换项目时清理上一个项目的残留标签） */
+  async closeAll(): Promise<void> {
+    const entries = [...this.widgets];
+    this.widgets.clear();
+    for (const [, widget] of entries) {
+      await this.closeWidget(widget);
+    }
+  }
+
+  /** 移动/重命名后让标签跟随到新路径（保持原来的预览/编辑模式与所在分组 / 顺序） */
   async followMoves(moves: PathMove[]): Promise<void> {
     if (moves.length === 0) {
       return;
     }
-    const reopened: { path: string; mode: MarkdownDocumentMode }[] = [];
     for (const [path, widget] of [...this.widgets]) {
       if (widget.isDisposed) {
         continue;
@@ -178,14 +189,25 @@ export class MarkdownDocumentService {
       const suffix = path.slice(hit.from.replace(/[/\\]+$/, '').length);
       const next = `${hit.to.replace(/[/\\]+$/, '')}${suffix}`;
       const mode = widget.currentMode;
+      // 关闭前记录原分组与位置；关闭后再按这个位置插回，避免落到文件浏览器分组里
+      const placement = captureTabPlacement(this.shell, widget);
       this.widgets.delete(path);
-      await widget.close();
+      await this.closeWidget(widget);
       if (isMarkdownDocument(next)) {
-        reopened.push({ path: next, mode });
+        await this.open(next, mode, placement);
       }
     }
-    for (const item of reopened) {
-      await this.open(item.path, item.mode);
+  }
+
+  /** 关闭文档标签并等待真正卸载（SaveableService 包装后的 close 是异步的） */
+  protected async closeWidget(widget: MarkdownDocumentWidget): Promise<void> {
+    if (widget.isDisposed) {
+      return;
+    }
+    try {
+      await Promise.resolve(widget.close() as unknown);
+    } catch {
+      // 关闭失败不影响后续标签处理
     }
   }
 

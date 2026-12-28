@@ -334,33 +334,6 @@ export class FileBrowserWidget extends ReactWidget {
     }
   }
 
-  protected async reopenEditors(editors: EditorRef[]): Promise<void> {
-    for (const editor of editors) {
-      try {
-        await this.editorManager.open(URI.fromFilePath(editor.path), { mode: 'activate' });
-      } catch {
-        // 原路径已不可打开时忽略：文件本身未发生移动
-      }
-    }
-  }
-
-  /** 移动/重命名后把已打开的编辑器标签跟随到新路径 */
-  protected async reopenMoved(editors: EditorRef[], moves: { from: string; to: string }[]): Promise<void> {
-    for (const editor of editors) {
-      const hit = moves.find(move => isSameOrInside(editor.path, move.from));
-      if (!hit) {
-        continue;
-      }
-      const suffix = stripSlash(editor.path).slice(stripSlash(hit.from).length);
-      const nextPath = `${stripSlash(hit.to)}${suffix}`;
-      try {
-        await this.editorManager.open(URI.fromFilePath(nextPath), { mode: 'activate' });
-      } catch (err) {
-        this.log('WARN', `[explorer] 重新打开 ${nextPath} 失败：${err instanceof Error ? err.message : String(err)}`);
-      }
-    }
-  }
-
   /** 若当前工作目录被移动/删除，把它收敛回项目根或新路径，避免 cwd 指向不存在的目录 */
   protected syncWorkspaceRootAfter(moves: { from: string; to: string }[]): void {
     const cwd = this.service.workspaceRoot;
@@ -443,16 +416,14 @@ export class FileBrowserWidget extends ReactWidget {
     if (dirty.length > 0) {
       return { ok: false, error: `以下文件有未保存修改，请先保存或关闭再移动：${dirty.join('、')}` };
     }
-    const editors = this.editorsUnder(paths);
-    this.closeEditors(editors);
+    // 已打开编辑器由 Theia 的文件移动机制跟随到新路径（保留所在分组与标签顺序），
+    // 这里不再手动关闭 / 重开标签，预检或部分移动失败时也不会破坏已打开标签。
     const result = await moveEntriesOp(this.ops(), { root: this.root(), paths, targetDir });
     const moves = result.moves ?? [];
     if (!result.ok && moves.length === 0) {
-      // 预检失败（同名冲突 / 目标非法）时没有发生移动，把标签原样恢复
-      await this.reopenEditors(editors);
       return result;
     }
-    // 包目录被挪到别的包下面时，包名会跟着变：先把 package / import 同步掉再打开标签
+    // 包目录被挪到别的包下面时，包名会跟着变：先把 package / import 同步掉
     const refactorNotes: string[] = [];
     for (const move of moves) {
       try {
@@ -464,7 +435,6 @@ export class FileBrowserWidget extends ReactWidget {
         this.log('ERROR', `[explorer] 包移动联动失败：${err instanceof Error ? err.message : String(err)}`);
       }
     }
-    await this.reopenMoved(editors, moves);
     await this.markdownService.followMoves(moves);
     this.syncWorkspaceRootAfter(moves);
     if (result.ok) {

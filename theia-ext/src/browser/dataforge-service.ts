@@ -23,6 +23,7 @@ import { OutputTaskService, OutputTaskState } from './dataforge/services/output-
 import { WorkspaceService } from './dataforge/services/workspace-service';
 import { PageNavigator } from './dataforge/services/page-navigator';
 import { ShellChrome } from './dataforge/services/shell-chrome';
+import { MarkdownDocumentService } from './dataforge/editor/markdown-document-service';
 import { gitStore } from './dataforge/git/git-store';
 import { formatGitBadge } from './dataforge/git/git-format';
 import { ensureGitPanelMounted } from './dataforge/git/panel-mount';
@@ -51,7 +52,8 @@ export class DataforgeService {
     @inject(ApplicationShell) protected readonly shell: ApplicationShell,
     @inject(WidgetManager) protected readonly widgetManager: WidgetManager,
     @inject(EditorManager) protected readonly editorManager: EditorManager,
-    @inject(FileService) protected readonly fileService: FileService
+    @inject(FileService) protected readonly fileService: FileService,
+    @inject(MarkdownDocumentService) protected readonly markdownDocuments: MarkdownDocumentService
   ) {
     this.workspace = new WorkspaceService(this.fileService);
     this.outputTasks = new OutputTaskService(this.shell, this.widgetManager);
@@ -69,7 +71,7 @@ export class DataforgeService {
         gitStore.openPanel();
       }
     });
-    this.pageNavigator = new PageNavigator(this.shell, this.widgetManager, this.editorManager, this.chrome, this.workspace, {
+    this.pageNavigator = new PageNavigator(this.shell, this.widgetManager, this.editorManager, this.chrome, this.workspace, this.markdownDocuments, {
       getProject: () => this.currentProject,
       setProject: project => this.setProject(project),
       snap: extra => this.snap(extra),
