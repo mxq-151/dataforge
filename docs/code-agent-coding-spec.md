@@ -15,7 +15,7 @@
 3. **引擎一致**：`@引擎` = 目录 `sql/{engine}` / 工程目录 = 目标表 `SourceEntity.payload.engine`；Java/Scala 仅 `spark-app → spark`、`flink-app → flink`。
 4. **命名**：库名必须是 `design.tableMappings.database` 中的真实库名（形如 `{layer}_{domain}[_{env}]`，生产库以 `_prod` 结尾，如 `dwd_olist_prod`），禁止用层编码（`dwd`/`dws` 等）当库名；表名/字段名 snake_case，禁止类型/周期后缀（`_fact`/`_dim`/`_di`/`_df`/`_agg`/`_snap`），类型只通过元数据体现；禁止拼音混英文、保留字、无意义编号。
 5. **参数化**：业务日期统一 `${dt}`（小时分区可加 `${hr}`），禁止写死日期/时间；文件中每个 `${变量}` 必须在代码头 `@程序参数` 声明且名称完全一致。
-6. **口径不改写**：指标逻辑、过滤谓词、关联路径、时间绑定以设计文档 2.2 为准；清洗/质检以 2.3/2.4 为准；口径缺失或冲突时报告缺口，禁止臆造列、公式、阈值或代理指标。
+6. **口径不改写**：指标业务口径以设计文档 2.2 为准，指标时间语义（`-- @metric-time` 6 键）以 2.8.3 指标时间绑定为准；清洗动作/目标/版本/参数以 2.8.1 为准（业务含义/异常处理见 2.3）；质检规则类型/目标/参数以 2.8.2 为准（验收标准/严重级别/处置见 2.4）；跨表 join 键与基数以 2.1 表间关联为准；目标表列清单/主键/分区以目标表 DDL（`code_taskPackage.tableSchemas`）为准。口径缺失或冲突时报告缺口，禁止臆造列、公式、阈值或代理指标。
 7. **幂等可重跑**：同一 `${dt}` 重跑结果一致；禁止 `now()` / `current_date()` / `rand()` / `uuid()` 等易变函数进入输出口径（除非设计明确要求且已参数化）。
 8. **禁止占位交付**：提交文件中不得保留 `TODO`、`<grain_columns>`、`<output_alias>`、`<abnormal_condition>` 等占位符，不得保留调试语句（如 `LIMIT 10`）或注释掉的死代码。
 
@@ -27,14 +27,14 @@
 
 - 锚点顺序：`-- @segment header`（`-- @publish`、`-- @entity`、`-- @note`）→ `-- @segment params` → `-- @segment main`；文件最顶部为调度代码头块注释（见第 4 节）。
 - `main` 段中每个 ETL 文件允许**单条或多条** `INSERT OVERWRITE / INSERT INTO ... SELECT`（每条仍是单条 SELECT）；`INSERT OVERWRITE` → write_mode=OVERWRITE，`INSERT INTO` → APPEND；同一目标表允许多条 `INSERT INTO`（APPEND），但禁止多条 `INSERT OVERWRITE` 或 `OVERWRITE`/`INSERT INTO` 混用（后端报 `DEPENDENCY_MULTIPLE_PRODUCERS`）；多语句目标表必须位于 `@entity` 主目标表集合内（否则 `ETL_ENTITY_TARGET_MISMATCH`）；同一文件不得包含任何建表/改表 DDL 或 `UPDATE`/`DELETE`/`MERGE`/`TRUNCATE` 写操作。
-- **显式列清单**：`INSERT` 的 `SELECT` 必须逐列列出，禁止 `SELECT *` 或 `t.*`；列顺序、列名、类型必须与目标表结构（设计模型/已发布表 schema）完全一致；表达式必须使用语义化别名 `AS <目标列名>`。
+- **显式列清单**：`INSERT` 的 `SELECT` 必须逐列列出，禁止 `SELECT *` 或 `t.*`；列顺序、列名、类型必须与目标表 DDL（`ddl/<engine>/<库>/<表>.sql` / `code_taskPackage.tableSchemas`）完全一致；表达式必须使用语义化别名 `AS <目标列名>`。
 - **分区裁剪**：每个取数分支必须带分区条件（如 `WHERE dt = '${dt}'`；全量快照维表除外，但需设计文档声明口径）。禁止无分区条件的全表扫描。
 - **谓词下推**：过滤条件尽量下沉到子查询或 `ON`（左连接中对右表的过滤必须写在 `ON`，写入 `WHERE` 会把左连接变成内连接）；禁止在分区列/关联键上套函数或隐式类型转换（如 `CAST(order_id AS STRING) = ...`、`substr(dt, 1, 6)`）。
 - **类型与空值**：除法统一 `NULLIF(分母, 0)`；空值按口径用 `COALESCE` / `CASE` 显式处理；类型不一致必须显式 `CAST`；金额/计数保留精度，避免过早 `ROUND` 后再参与聚合。
 - **聚合与排序**：`GROUP BY` 必须列出全部非聚合输出列（禁止依赖隐式分组）；`COUNT(DISTINCT)` 仅在口径明确要求时使用；高基数 `GROUP BY` 不得作为主查询分组（应在明细层预聚合）；大表禁止全局排序，取 TopN 用 `SORT BY ... LIMIT`（Hive）或 `DISTRIBUTE BY ... SORT BY ... LIMIT`，`ORDER BY` 仅允许配合 `LIMIT` 的小结果集（Hive 的 `ORDER BY ... LIMIT` 仍可能单 reducer 全排序）。
 - **查询可读性**：复杂逻辑使用 `WITH` CTE 分层（建议 ≤ 3 层、单文件 ≤ 300 行）；表别名使用语义短名；关键字大小写统一；单 SQL 关联表建议 ≤ 5 张，超过或逻辑复杂时必须拆到 DWD/DWS 中间层，不堆在 ADS 作业中。
 - **只读边界**：ETL 只允许写 `tableMappings` 声明的目标表；质检 SQL 只允许只读 `SELECT`；禁止 `UPDATE` / `DELETE` / `MERGE` / `TRUNCATE`，禁止任何 `CREATE` / `ALTER` / `DROP`。
-- **锚点纪律**：`-- @cleaning`、`-- @metric-binding`、`-- @quality` 按现有协议书写，`ruleCode` / `metricCode` / `type` / `action` 必须来自设计文档对应章节；禁止旧 `-- @rule`、`-- @segment dq`、`-- @metric:` 锚点；说明性注释统一 `-- @note`。
+- **锚点纪律**：`-- @cleaning`、`-- @metric`、`-- @metric-time`、`-- @metric-use`、`-- @quality` 按现有协议书写，`ruleCode` / `metricCode` / `type` / `action` / `target` / `version` / `params` / `@metric-time` 6 键必须来自设计文档对应章节（2.8.1 / 2.8.2 / 2.8.3 / 2.1 表间关联）；禁止旧 `-- @rule`、`-- @segment dq`、`-- @metric-binding:` 锚点；说明性注释统一 `-- @note`。
 
 ### 2.2 Join 规范：MapJoin 与 Broadcast Join
 

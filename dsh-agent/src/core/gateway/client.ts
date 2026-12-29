@@ -432,7 +432,7 @@ const PUBLISHED_MAX_PAGES = 500
 const DEFAULT_PUBLISHED_ENTITY_TYPES = [
   "BusinessDomain", "BusinessTerm", "BusinessEntity", "BusinessRelation",
   "SourceEntity", "SourceField", "ValueDomain", "Dimension", "DimensionLevel", "DimensionValueMap",
-  "CleaningRule", "CleaningVersion", "Metric", "QualityRule", "LineageEdge",
+  "CleaningRule", "Metric", "QualityRule", "LineageEdge",
   "DataTask", "DeliveryObject", "AcceptanceItem", "BusinessGoal", "OpenQuestion",
 ].join(",")
 

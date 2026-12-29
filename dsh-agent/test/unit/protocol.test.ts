@@ -1,4 +1,4 @@
-/** 协议管线单测：formula / specDigest / 抽取映射 / 反向渲染 round-trip / DDL。 */
+/** 协议管线单测：formula / 抽取映射 / 反向渲染 round-trip / DDL。 */
 import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
@@ -7,7 +7,6 @@ import { assertBusinessDomains, businessDomainCodes, collectRegisteredDomains, g
 import { extractToEntities, tableRows } from "../../src/core/protocol/extract"
 import { parseFormula, validateComputation } from "../../src/core/protocol/formula"
 import { renderFence, yamlLinesOf } from "../../src/core/protocol/render"
-import { specDigest } from "../../src/core/protocol/spec-digest"
 import { VdsStore } from "../../src/core/vds/store"
 import { workspaceLayout } from "../../src/sdk/workspace"
 
@@ -56,23 +55,6 @@ describe("formula 解析器", () => {
       joinPath: { joins: [{ leftTable: "t1", rightTable: "t2" }] },
     })
     expect(issues2.some((i) => i.rule === "R-M9" && i.level === "warn")).toBe(true)
-  })
-})
-
-describe("specDigest", () => {
-  it("规则顺序无关、键序无关，内容变化则变", () => {
-    const a = specDigest([
-      { ruleCode: "r2", executionOrder: 20, action: "dedupe" },
-      { ruleCode: "r1", executionOrder: 10, action: "fill" },
-    ])
-    const b = specDigest([
-      { executionOrder: 10, action: "fill", ruleCode: "r1" },
-      { executionOrder: 20, ruleCode: "r2", action: "dedupe" },
-    ])
-    expect(a).toBe(b)
-    const c = specDigest([{ ruleCode: "r1", executionOrder: 10, action: "fill" }])
-    expect(c).not.toBe(a)
-    expect(a.startsWith("sha256:")).toBe(true)
   })
 })
 
@@ -132,24 +114,6 @@ describe("抽取映射", () => {
     const result = extractToEntities(store, { artifact, module: "N2" })
     const fieldIds = result.entities.filter((e) => e.entityType === "SourceField").map((e) => e.entityId)
     expect(fieldIds).toEqual(["dwd_order/pay_amt", "dwd_order/user_id"])
-  })
-
-  it("specDigest 注入：CleaningVersion 围栏抽取消除手填 digest", () => {
-    const doc = `## N3 清洗
-
-\`\`\`df-entity CleaningVersion cleanver_x_v1
-sourceTable: t1
-specDigest: sha256:FAKE
-rules:
-  - ruleCode: r1
-    executionOrder: 10
-\`\`\`
-`
-    const { store, artifact } = storeWithDoc(doc)
-    const result = extractToEntities(store, { artifact })
-    const cv = result.entities.find((e) => e.entityType === "CleaningVersion")!
-    expect(cv.payload["specDigest"]).not.toBe("sha256:FAKE")
-    expect(cv.payload["specDigest"]).toMatch(/^sha256:/)
   })
 
   it("formula 违规带 blockId + docLine 定位", () => {

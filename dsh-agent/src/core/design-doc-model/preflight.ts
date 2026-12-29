@@ -721,8 +721,8 @@ export function preflightDesignDocModel(model: DesignDocModel, context?: Preflig
     for (const mapping of mappings) {
       if (mapping.layer === 'ods' || artifacts.has(mapping.table)) continue
       issues.push({
-        code: 'mapping-table-without-artifact', itemType: 'tableMappings', itemRef: mapping.code, severity: 'warning',
-        message: `表映射 ${mapping.code} 声明的 ${mapping.layer}.${mapping.table} 在仓库中没有 DDL 产物，列与分区定义无法核对`,
+        code: 'mapping-table-without-artifact', itemType: 'tableMappings', itemRef: mapping.code, severity: 'error',
+        message: `表映射 ${mapping.code} 声明的 ${mapping.layer}.${mapping.table} 在仓库中没有 DDL 产物，列与分区定义无法核对；请用 docs_writeTargetDdl 补齐目标表 DDL`,
       })
     }
   }
@@ -1075,6 +1075,63 @@ export function preflightDesignDocModel(model: DesignDocModel, context?: Preflig
           pushAdvanced('error', 'value-domain-constraint-incompatible', 'valueDomains', name, `值域 ${name} 的枚举值不满足字段 ${fieldRaw} 的约束：${reasons.join('；')}`);
         }
       }
+    }
+  }
+
+  // 表间关联（2.1）：左右表必须解析到设计映射或已发布资产；列清单已知时校验关联键存在。
+  for (const relation of model.design?.tableRelations ?? []) {
+    const code = String(relation.code ?? '').trim();
+    const sides: Array<[string, string, string[]]> = [
+      ['左表', String(relation.leftTable ?? '').trim(), relation.leftFields ?? []],
+      ['右表', String(relation.rightTable ?? '').trim(), relation.rightFields ?? []],
+    ];
+    for (const [label, tableRef, fields] of sides) {
+      const parsed = parseTableReference(tableRef);
+      if (!parsed) continue
+      if (knownPhysical.size > 0 && !knownPhysical.has(parsed.table)) {
+        issues.push({
+          code: 'unresolved-relation-table', itemType: 'tableRelations', itemRef: code, severity: 'error',
+          message: `表间关联 ${code} 的${label} ${tableRef} 未解析到 2.1 物理表映射或已发布资产`,
+        });
+      }
+      const columns = context?.tableFields?.[parsed.table] ?? context?.tableFields?.[parsed.table.toLowerCase()];
+      if (Array.isArray(columns) && columns.length > 0) {
+        const known = new Set(columns.map(column => String(column).toLowerCase()));
+        for (const field of fields) {
+          if (known.has(String(field).toLowerCase())) continue;
+          issues.push({
+            code: 'unknown-relation-field', itemType: 'tableRelations', itemRef: code, severity: 'error',
+            message: `表间关联 ${code} 的${label}字段 ${field} 不在表 ${tableRef} 的列清单中`,
+          });
+        }
+      }
+    }
+  }
+
+  // 指标时间绑定（2.8.3）：时间字段须存在于来源表列清单（列清单已知时校验）。
+  const indicatorByCode = new Map(model.indicators.map(item => [String(item.code ?? '').trim(), item]));
+  for (const binding of model.design?.metricTimeBindings ?? []) {
+    const metricCode = String(binding.metricCode ?? '').trim();
+    const field = String(binding.field ?? '').trim();
+    const indicator = indicatorByCode.get(metricCode);
+    if (!indicator || !field || !context?.tableFields) continue;
+    const resolution = resolveMetricSourceSpec(indicator.fields);
+    const sourceTables = (resolution.spec?.sources ?? [])
+      .map(ref => normalizeDesignTableName(ref.table))
+      .filter(Boolean);
+    const columns = new Set<string>();
+    let hasKnown = false;
+    for (const table of sourceTables) {
+      const list = context.tableFields[table] ?? context.tableFields[table.toLowerCase()];
+      if (!Array.isArray(list) || list.length === 0) continue;
+      hasKnown = true;
+      for (const column of list) columns.add(String(column).toLowerCase());
+    }
+    if (hasKnown && !columns.has(field.toLowerCase())) {
+      issues.push({
+        code: 'unresolved-metric-time-field', itemType: 'metricTimeBindings', itemRef: metricCode, severity: 'error',
+        message: `指标 ${metricCode} 的 2.8.3 时间字段 ${field} 不在来源表（${sourceTables.join('、')}）的列清单中`,
+      });
     }
   }
 

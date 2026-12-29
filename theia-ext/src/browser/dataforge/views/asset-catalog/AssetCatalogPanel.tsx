@@ -7,7 +7,7 @@
  *   资源/耗时 TOP50、任务延迟率、数据大小突增），见 AssetOverviewTab，默认落在本页签；
  * - 数据资产：已发布库表资源（按需读清单 + 点选详情）与发布快照（原语义管理「语义规约模型」页签整体迁入），见 SemspecPanel；
  * - 规则模板：内置/自定义校验 SQL 模板维护，见 TemplateTab（原数据质量模块）；
- * - 数据指标 / 清洗规则 / 质检规则：语义规约发布版的 Metric / CleaningRule+CleaningVersion /
+ * - 数据指标 / 清洗规则 / 质检规则：语义规约发布版的 Metric / CleaningRule /
  *   QualityRule 三类资产（需求流程生成的指标/清洗/质检提案签核发布后的读面），
  *   统一按业务域分组，见 SemspecAssetTab。
  *

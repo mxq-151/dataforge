@@ -8,7 +8,6 @@ import { ErrCodes, ToolFailure } from "../../shared/errors"
 import type { Block, EntityCommit, Violation } from "../../shared/model"
 import type { VdsStore } from "../vds/store"
 import { validateComputation } from "./formula"
-import { specDigest } from "./spec-digest"
 import { assertSafeWorkspaceFile } from "../../shared/workspace-paths"
 
 export interface ExtractOptions {
@@ -174,13 +173,6 @@ export function extractToEntities(store: VdsStore, opts: ExtractOptions): Extrac
     const payload: Record<string, unknown> = { ...data }
     // relations 与 payload 分离（00 §7.2：围栏内同名，抽取时拆分）
     const relations = extractRelations(payload)
-
-    if (entityType === "CleaningVersion") {
-      // specDigest 禁手填，由转换器确定性计算（01 §7.2）
-      delete payload["specDigest"]
-      const rules = (payload["rules"] as Array<Record<string, unknown>>) ?? []
-      payload["specDigest"] = specDigest(rules)
-    }
 
     // R-L3 分层闭合预检（SourceEntity.layerCode，01 §7.4）
     if (entityType === "SourceEntity" && opts.layerCodes && typeof payload["layerCode"] === "string") {

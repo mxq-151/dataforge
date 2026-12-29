@@ -6,9 +6,9 @@
 import { runDqRule, runTest, sqlDryrun, engineOf, type SandboxResult } from "../../core/code/sandbox"
 import { makeVerificationRecord, type VerificationKind } from "../../core/code/verification"
 import { fingerprint } from "../../core/vds/fingerprint"
-import { renderSkeleton } from "../../core/code/templates"
+import { renderSkeleton, type QualityRuleSkeletonInput } from "../../core/code/templates"
 import { bareTableOf, deriveDependencies } from "../../core/code/dependencies"
-import { buildTaskPackage, cleaningRuleMeta } from "../../core/code/task-package"
+import { buildTaskPackage, cleaningRuleMeta, type CleaningRuleMeta } from "../../core/code/task-package"
 import { COMMON_CODE_PROMPT, buildEngineGuidance, resolveEngineVariant } from "../../core/code/engine-specs"
 import { buildDesignDelta } from "../../core/code/delta"
 import { buildIncrementalPlan, type IncrementalExpectedCleaning, type IncrementalExpectedQuality } from "../../core/code/incremental"
@@ -27,7 +27,7 @@ import {
   loadPreviousDesignDocModel,
   readDesignDocDocument,
 } from "../../core/design-doc-model/store"
-import type { DesignDocModel, WarehouseDesign } from "@dataforge/contracts"
+import { normalizeCleaningAction, type DesignDocModel, type WarehouseDesign } from "@dataforge/contracts"
 import { runtimeFor } from "../../runtime/session-runtime"
 import fs from "node:fs"
 
@@ -143,12 +143,21 @@ export function apply(ctx: DshContext, config?: Record<string, unknown>): void {
         if (!engineGuidance && taskEngine) {
           warnings.push(`引擎 ${taskEngine} 暂无专属规范片段（engineGuidance 未注入），请按目标引擎语法与集群配置执行`)
         }
+        const tableSchemas = pack.tableSchemas ?? []
+        for (const mapping of modelDesign?.tableMappings ?? []) {
+          if (mapping.layer === "ods") continue
+          const bare = bareTableOf(mapping.table)
+          if (!tableSchemas.some(schema => schema.table === bare)) {
+            warnings.push(`目标表 ${mapping.database ? `${mapping.database}.` : ""}${mapping.table} 缺少目标表 DDL（ddl/<engine>/<db>/<table>.sql）：tableSchemas 无法提供列清单/主键/分区，请先在 docs 侧补齐 DDL`)
+          }
+        }
         return ok({
           ...pack,
           warnings,
           designDocModel,
           design: modelDesign,
           delta,
+          tableSchemas,
           ...(engineGuidance ? { engineGuidance } : {}),
         })
       },
@@ -311,8 +320,51 @@ export function apply(ctx: DshContext, config?: Record<string, unknown>): void {
             `@依赖 无法解析上游任务：${derivedDeps.unresolved.join("、")}${derivedDeps.reason ? `（${derivedDeps.reason}）` : ""}；请按实际上游作业补全，勿编造任务名`,
           )
         }
-        const cleaningMetas = pack.entities.cleaning.map(cleaningRuleMeta)
-        const qualityMetas = pack.entities.qualityRules.map((q) => {
+        const parseJsonParams = (raw: unknown): Record<string, unknown> | undefined => {
+          if (raw && typeof raw === "object" && !Array.isArray(raw)) return raw as Record<string, unknown>
+          if (typeof raw === "string" && raw.trim()) {
+            try {
+              const parsed = JSON.parse(raw) as unknown
+              if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) return parsed as Record<string, unknown>
+            } catch {
+              // 非法 JSON 由 docs preflight 拦截；此处按无参数处理
+            }
+          }
+          return undefined
+        }
+        // 设计文档 2.8.1 清洗物理映射是 action/target/version/params 的权威来源；已发布 CleaningRule 资产仅作兜底。
+        const designCleaningMetas: CleaningRuleMeta[] = (modelDesign?.cleaningMappings ?? [])
+          .filter((mapping) => {
+            const mapped = bareTableOf(mapping.targetTable ?? "")
+            return !mapped || mapped === targetBare
+          })
+          .map((mapping) => {
+            const rule = designDocModel?.cleaningRules?.find(item => item.code === mapping.ruleCode)
+            const fields = rule?.fields ?? {}
+            const actionRaw = String(mapping.action ?? fields.action ?? fields.phase ?? "").trim()
+            const action = actionRaw ? (normalizeCleaningAction(actionRaw) || actionRaw) : ""
+            const target = String(mapping.target ?? "").trim()
+            const isRow = action === "filter-rows" || action === "dedupe" || target === "row"
+            const params = parseJsonParams(mapping.params)
+            return {
+              entityId: `cleaning:${mapping.ruleCode}`,
+              ruleCode: mapping.ruleCode,
+              ...(rule?.name ? { name: rule.name } : {}),
+              ...(action ? { action } : {}),
+              ...(mapping.version ? { cleaningVersion: mapping.version } : {}),
+              ...(mapping.sourceTable ? { sourceTable: mapping.sourceTable } : {}),
+              target: { level: isRow ? "row" : "field", ...(target && !isRow ? { fields: [target] } : {}) },
+              ...(params ? { params } : {}),
+              ...(fields.remark ? { remark: String(fields.remark) } : {}),
+            }
+          })
+        const cleaningMetas = (() => {
+          const merged = new Map<string, CleaningRuleMeta>()
+          for (const meta of pack.entities.cleaning.map(cleaningRuleMeta)) merged.set(meta.ruleCode.toLowerCase(), meta)
+          for (const meta of designCleaningMetas) merged.set(meta.ruleCode.toLowerCase(), meta)
+          return [...merged.values()]
+        })()
+        const publishedQualityMetas: QualityRuleSkeletonInput[] = pack.entities.qualityRules.map((q) => {
           const payload = (q.payload ?? {}) as Record<string, unknown>
           const params = payload.params && typeof payload.params === "object"
             ? payload.params as Record<string, unknown>
@@ -335,11 +387,72 @@ export function apply(ctx: DshContext, config?: Record<string, unknown>): void {
             ...(params ? { params } : {}),
           }
         })
+        // 设计文档 2.8.2 质检物理映射是 ruleType/targetField/params 的权威来源；已发布 QualityRule 资产仅作兜底。
+        const designQualityMetas: QualityRuleSkeletonInput[] = (modelDesign?.qualityMappings ?? [])
+          .filter((mapping) => {
+            const mapped = bareTableOf(mapping.targetTable ?? "")
+            return !mapped || mapped === targetBare
+          })
+          .map((mapping) => {
+            const rule = designDocModel?.qualityRules?.find(item => item.code === mapping.ruleCode)
+            const fields = rule?.fields ?? {}
+            const params = parseJsonParams(mapping.params)
+            const column = mapping.targetField ? String(mapping.targetField).split(/[、,，]/)[0]?.trim() : undefined
+            return {
+              entityId: `quality:${mapping.ruleCode}`,
+              ruleCode: mapping.ruleCode,
+              ...(mapping.ruleType ? { ruleType: mapping.ruleType } : {}),
+              ...(column ? { column } : {}),
+              ...(mapping.targetTable ? { sourceTable: mapping.targetTable } : {}),
+              ...(fields.metricRef ? { metricRef: String(fields.metricRef) } : {}),
+              ...(params ? { params } : {}),
+            }
+          })
+        const qualityMetas = (() => {
+          const merged = new Map<string, QualityRuleSkeletonInput>()
+          for (const meta of publishedQualityMetas) merged.set((meta.ruleCode ?? meta.entityId).toLowerCase(), meta)
+          for (const meta of designQualityMetas) merged.set((meta.ruleCode ?? meta.entityId).toLowerCase(), meta)
+          return [...merged.values()]
+        })()
+        const targetSchema = (pack.tableSchemas ?? []).find(schema => schema.table === targetBare)
+        const mappedTarget = (modelDesign?.tableMappings ?? []).some(mapping => bareTableOf(mapping.table) === targetBare)
+        if (!targetSchema && mappedTarget) {
+          scaffoldWarnings.push(`目标表 ${args.targetTable} 缺少目标表 DDL（ddl/<engine>/<db>/<table>.sql）：无法核对列清单/主键/分区，请先在 docs 侧补齐 DDL 再对齐输出列`)
+        }
+        const metricTimeBinding = metricCode
+          ? (modelDesign?.metricTimeBindings ?? []).find(binding => binding.metricCode === metricCode)
+          : undefined
+        const legacyTimeBinding = indicatorItem?.fields?.["timeBinding"] || indicatorItem?.fields?.["eventTimeField"] || indicatorItem?.fields?.["timeGrain"]
+        const metricTime = metricTimeBinding
+          ? {
+              field: metricTimeBinding.field,
+              grain: metricTimeBinding.grain,
+              role: metricTimeBinding.role,
+              timezone: metricTimeBinding.timezone,
+              alignment: metricTimeBinding.alignment,
+              requiredFilter: metricTimeBinding.requiredFilter,
+            }
+          : legacyTimeBinding
+            ? {
+                ...(indicatorItem?.fields?.["eventTimeField"]
+                  ? { field: String(indicatorItem.fields["eventTimeField"]).split("/").pop() }
+                  : {}),
+                ...(indicatorItem?.fields?.["timeGrain"] ? { grain: indicatorItem.fields["timeGrain"] } : {}),
+                ...(indicatorItem?.fields?.["eventTimeRole"] ? { role: indicatorItem.fields["eventTimeRole"] } : {}),
+                ...(indicatorItem?.fields?.["timezone"] ? { timezone: indicatorItem.fields["timezone"] } : {}),
+                ...(indicatorItem?.fields?.["alignment"] ? { alignment: indicatorItem.fields["alignment"] } : {}),
+                ...(indicatorItem?.fields?.["timeRequiredFilter"] ? { requiredFilter: /^true$/i.test(indicatorItem.fields["timeRequiredFilter"]) } : {}),
+              }
+            : undefined
+        if (metric && !metricTime) {
+          scaffoldWarnings.push(`指标 ${metricCode ?? metric.entityId} 缺少 2.8.3 指标时间绑定：@metric-time 6 键保留占位符，请先在设计文档 2.8.3 声明或按设计证据补齐，禁止臆造时区/角色`)
+        }
         const skeleton = renderSkeleton(
           {
             templateId: args.templateId,
             baseline: pack.baseline.publishVersion,
             targetTable: args.targetTable,
+            ...(targetSchema?.columns?.length ? { targetColumns: targetSchema.columns } : {}),
             ...(args.templateId.startsWith("dq-job")
               ? (targetMapping?.database ? { database: targetMapping.database } : {})
               : resolvedDatabase ? { database: resolvedDatabase } : {}),
@@ -360,20 +473,7 @@ export function apply(ctx: DshContext, config?: Record<string, unknown>): void {
                   ...(indicatorItem?.fields?.["sliceableBy"]
                     ? { drillable: String(indicatorItem.fields["sliceableBy"]).split(/[、,，;；\n]+/).map(item => item.trim()).filter(Boolean) }
                     : {}),
-                  ...(indicatorItem?.fields?.["timeBinding"] || indicatorItem?.fields?.["eventTimeField"] || indicatorItem?.fields?.["timeGrain"]
-                    ? {
-                        metricTime: {
-                          ...(indicatorItem.fields["eventTimeField"]
-                            ? { field: String(indicatorItem.fields["eventTimeField"]).split("/").pop() }
-                            : {}),
-                          ...(indicatorItem.fields["timeGrain"] ? { grain: indicatorItem.fields["timeGrain"] } : {}),
-                          ...(indicatorItem.fields["eventTimeRole"] ? { role: indicatorItem.fields["eventTimeRole"] } : {}),
-                          ...(indicatorItem.fields["timezone"] ? { timezone: indicatorItem.fields["timezone"] } : {}),
-                          ...(indicatorItem.fields["alignment"] ? { alignment: indicatorItem.fields["alignment"] } : {}),
-                          ...(indicatorItem.fields["timeRequiredFilter"] ? { requiredFilter: /^true$/i.test(indicatorItem.fields["timeRequiredFilter"]) } : {}),
-                        },
-                      }
-                    : {}),
+                  ...(metricTime ? { metricTime } : {}),
                 }
               : undefined,
             cleaning: cleaningMetas,
@@ -421,7 +521,7 @@ export function apply(ctx: DshContext, config?: Record<string, unknown>): void {
             ...(rule.executionOrder !== undefined ? { executionOrder: rule.executionOrder } : {}),
           }))
           const expectedQuality: IncrementalExpectedQuality[] = qualityMetas.map((rule) => ({
-            code: rule.ruleCode,
+            code: rule.ruleCode ?? rule.entityId.replace(/^quality:/i, ""),
             ...(rule.ruleType ? { type: rule.ruleType.toUpperCase().replace(/[-\s]+/g, "_") } : {}),
             ...(rule.sourceTable ? { targetTable: rule.sourceTable } : {}),
             ...(rule.column ? { column: rule.column } : {}),

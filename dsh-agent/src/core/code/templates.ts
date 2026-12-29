@@ -27,6 +27,7 @@ export interface QualityRuleSkeletonInput {
   column?: string
   sourceTable?: string
   metricRef?: string
+  /** 2.8.2 质检参数（范围上下界/波动阈值/对账容差等）。 */
   params?: Record<string, unknown>
 }
 
@@ -66,6 +67,8 @@ export interface SkeletonInput {
   }
   cleaning?: CleaningSkeletonInput[]
   qualityRules?: QualityRuleSkeletonInput[]
+  /** 目标表列清单（来自 ddl/{engine}/{db}/{table}.sql 或 code_taskPackage.tableSchemas）。 */
+  targetColumns?: string[]
   /** 调度代码头 @备注；缺省按目标表/层/用途生成。 */
   remark?: string
   /** 调度代码头 @数据源（调度系统已注册名称）；缺省写「无」。 */
@@ -216,7 +219,7 @@ export function renderCleaningAnchorLine(input: {
 function renderCleaningAnchors(cleaning: CleaningSkeletonInput[]): string[] {
   const lines: string[] = []
   if (cleaning.length === 0) return lines
-  lines.push("-- 清洗规则实现锚点（按 executionOrder；规则元数据（名称/业务含义/异常处理/负责人/备注）以设计文档 2.3 为准）")
+  lines.push("-- 清洗规则实现锚点（按 executionOrder；动作/目标/版本/参数以设计文档 2.8.1 为准，规则名称/业务含义/异常处理/负责人/备注以 2.3 为准）")
   const ordered = cleaning.slice().sort((a, b) => Number(a.executionOrder ?? 0) - Number(b.executionOrder ?? 0))
   for (const rule of ordered) {
     const code = cleaningRuleCodeOf(rule)
@@ -237,11 +240,13 @@ function renderCleaningAnchors(cleaning: CleaningSkeletonInput[]): string[] {
 
 function renderMetricTimeLine(time?: MetricTimeSkeletonInput): string {
   const field = time?.field?.trim() || "<column>"
-  const grain = time?.grain?.trim() || "day"
-  const role = time?.role?.trim() || "other"
-  const timezone = time?.timezone?.trim() || "America/Sao_Paulo"
-  const alignment = time?.alignment?.trim() || "start_inclusive_end_exclusive"
-  const requiredFilter = time?.requiredFilter === true ? "true" : "false"
+  const grain = time?.grain?.trim() || "<grain>"
+  const role = time?.role?.trim() || "<role>"
+  const timezone = time?.timezone?.trim() || "<timezone>"
+  const alignment = time?.alignment?.trim() || "<alignment>"
+  const requiredFilter = typeof time?.requiredFilter === "boolean"
+    ? (time.requiredFilter ? "true" : "false")
+    : "<required_filter>"
   return `-- @metric-time: field=${field}, grain=${grain}, role=${role}, timezone=${timezone}, alignment=${alignment}, required_filter=${requiredFilter}`
 }
 
@@ -263,6 +268,10 @@ function renderMainSql(input: SkeletonInput): string[] {
   const target = qualifiedTargetOf(input)
   const outputAlias = metric?.outputAlias?.trim() || "metric_value"
   const lines: string[] = []
+  const targetColumns = (input.targetColumns ?? []).map(column => column.trim()).filter(Boolean)
+  if (targetColumns.length > 0) {
+    lines.push(`-- 目标表列（来自目标表 DDL，输出列名/顺序须对齐）：${targetColumns.join(", ")}`)
+  }
 
   lines.push(...renderCleaningAnchors(input.cleaning ?? []))
 
@@ -349,13 +358,16 @@ function renderQualityCheckSql(
         `FROM ${table}`,
         `WHERE dt = '${"${dt}"}' AND (${column} IS NULL OR TRIM(${column}) = '');`,
       ]
-    case "VALUE_RANGE":
+    case "VALUE_RANGE": {
+      const rangeMin = rule.params?.min ?? rule.params?.lower ?? rule.params?.lower_bound ?? "<lower_bound>"
+      const rangeMax = rule.params?.max ?? rule.params?.upper ?? rule.params?.upper_bound ?? "<upper_bound>"
       return [
-        `-- TODO 按设计文档 2.4 阈值/预期补全值域/枚举异常条件`,
+        `-- TODO 按设计文档 2.4/2.8.2 阈值/预期补全值域/枚举异常条件`,
         `SELECT COUNT(*) AS abnormal_cnt`,
         `FROM ${table}`,
-        `WHERE dt = '${"${dt}"}' AND (${column} < <lower_bound> OR ${column} > <upper_bound>);`,
+        `WHERE dt = '${"${dt}"}' AND (${column} < ${String(rangeMin)} OR ${column} > ${String(rangeMax)});`,
       ]
+    }
     case "METRIC_CONSISTENCY":
       return [
         `-- TODO 按 2.4 指标一致性口径补全比较两侧（metricRef=${rule.metricRef ?? "<metricCode>"}）与阈值`,
@@ -411,7 +423,11 @@ function renderDqSql(input: SkeletonInput): string[] {
       : ruleType === "UPSTREAM_DOWNSTREAM_RECON" && rule.metricRef
         ? ` metricRef=${rule.metricRef}`
         : ""
+    const paramsNote = rule.params && Object.keys(rule.params).length > 0
+      ? `（2.8.2 params=${JSON.stringify(rule.params)}）`
+      : ""
     lines.push(`-- @quality: ${ruleCode} type=${ruleType} target=${source}${fieldsPart}${metricRefPart}`)
+    if (paramsNote) lines.push(`-- 质检参数${paramsNote}：检查 SQL 条件阈值以设计文档 2.8.2 为准`)
     lines.push(...renderQualityCheckSql(source, rule, ruleType), "")
   }
   return lines

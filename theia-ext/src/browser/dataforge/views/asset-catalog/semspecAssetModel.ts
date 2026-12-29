@@ -38,9 +38,9 @@ export const KIND_CONFIG: Record<
   },
   cleaning: {
     label: '清洗规则',
-    entityTypes: ['CleaningRule', 'CleaningVersion'],
-    emptyText: '暂无已发布清洗规则/版本',
-    searchPlaceholder: '搜索规则编码 / 版本号...'
+    entityTypes: ['CleaningRule'],
+    emptyText: '暂无已发布清洗规则',
+    searchPlaceholder: '搜索规则编码 / 动作...'
   },
   quality: {
     label: '质检规则',
@@ -497,7 +497,7 @@ export function domainRelationKeys(kind: SemspecAssetKind, entityType: string): 
     return ['fromField', 'timeField'];
   }
   if (kind === 'cleaning') {
-    return entityType === 'CleaningVersion' ? ['appliesToField'] : ['targetsField'];
+    return ['targetsField'];
   }
   // 质检规则的 on 可指向表或字段，由表清单区分，不再按段数猜测。
   return ['on'];
@@ -509,7 +509,7 @@ export function payloadTableHints(_kind: SemspecAssetKind, payload: JsonObject):
   return hint ? [hint] : [];
 }
 
-/** 清洗规则/版本 assetId 常以表身份为路径前缀，如 cleaning:hive/db/table/rs/v4/rule。 */
+/** 清洗规则 assetId 常以表身份为路径前缀，如 cleaning:hive/db/table/rs/v4/rule。 */
 export function tableFromAssetPath(assetId: string, directory: TableDirectory): string | null {
   const body = assetId.includes(':') ? assetId.slice(assetId.indexOf(':') + 1) : assetId;
   let matched: string | null = null;
@@ -774,18 +774,13 @@ export function rowSearchText(kind: SemspecAssetKind, row: AssetRow): string {
     .toLowerCase();
 }
 
-/** 节点主标题：指标名/规则编码/版本号，缺失时退回 assetId 末段。 */
+/** 节点主标题：指标名/规则编码，缺失时退回 assetId 末段。 */
 export function rowTitle(kind: SemspecAssetKind, row: AssetRow): string {
   const { payload } = row;
   if (kind === 'metric') {
     return textOf(payload, 'name') || textOf(payload, 'code') || leafOf(row.assetId);
   }
   if (kind === 'cleaning') {
-    if (row.entityType === 'CleaningVersion') {
-      return (
-        textOf(payload, 'cleaningVersion') || textOf(payload, 'rulesetCode') || leafOf(row.assetId)
-      );
-    }
     return textOf(payload, 'ruleCode') || leafOf(row.assetId);
   }
   return (
@@ -803,9 +798,6 @@ export function rowSubtitle(kind: SemspecAssetKind, row: AssetRow): string {
     return [textOf(payload, 'code'), textOf(payload, 'unit')].filter(Boolean).join(' · ');
   }
   if (kind === 'cleaning') {
-    if (row.entityType === 'CleaningVersion') {
-      return [textOf(payload, 'rulesetCode'), textOf(payload, 'status')].filter(Boolean).join(' · ');
-    }
     return [textOf(payload, 'action'), textOf(payload, 'phase')].filter(Boolean).join(' · ');
   }
   return [textOf(payload, 'ruleType'), textOf(payload, 'severity')].filter(Boolean).join(' · ');

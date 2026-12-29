@@ -250,7 +250,7 @@ describe("W1 新指标全链路", () => {
     expect(etlContent).toContain("-- @cleaning: r1 action=fill-missing version=v3 target=user_id")
     expect(etlContent).toContain("-- @cleaning: r2 action=dedupe version=v3 target=row")
     expect(etlContent).toContain("-- @metric: metric_gmv")
-    expect(etlContent).toContain("-- @metric-time: field=<column>, grain=day, role=other, timezone=America/Sao_Paulo, alignment=start_inclusive_end_exclusive, required_filter=false")
+    expect(etlContent).toContain("-- @metric-time: field=<column>, grain=<grain>, role=<role>, timezone=<timezone>, alignment=<alignment>, required_filter=<required_filter>")
     expect(etlContent).toContain("-- @metric-drillable:")
     // 列形式 @metric 块（@metric → @metric-time → @metric-drillable）紧邻输出列；同列不再生成 @metric-use。
     expect(etlContent).toMatch(/-- @metric: metric_gmv\n\s+-- @metric-time: [^\n]+\n\s+-- @metric-drillable: [^\n]+\n\s+sum\(pay_amt\) AS metric_value,/)
@@ -269,11 +269,17 @@ describe("W1 新指标全链路", () => {
     const lines = ((await host.call("vds_readCodeRange", { file, range: [main.lineStart, main.lineEnd] })) as { data?: { lines: string[] } }).data!.lines
     const todoLine = main.lineStart + lines.findIndex((l) => l.includes("TODO 口径核对"))
     const target = ((await host.call("vds_readCodeRange", { file, range: [todoLine, todoLine] })) as { data?: { lines: string[] } }).data!.lines[0]!
+    const timeLine = main.lineStart + lines.findIndex((l) => l.includes("-- @metric-time:"))
+    const timeTarget = ((await host.call("vds_readCodeRange", { file, range: [timeLine, timeLine] })) as { data?: { lines: string[] } }).data!.lines[0]!
     const crypto = await import("node:crypto")
     const fp = "sha256:" + crypto.createHash("sha256").update(target, "utf8").digest("hex")
+    const timeFp = "sha256:" + crypto.createHash("sha256").update(timeTarget, "utf8").digest("hex")
     const patched = await host.call("vds_patchCode", {
       file,
-      patches: [{ blockId: `${file}#C0#main`, op: "replace", lineStart: todoLine, lineEnd: todoLine, oldFingerprint: fp, newContent: ["       sum(pay_amt) AS metric_value,"] }],
+      patches: [
+        { blockId: `${file}#C0#main`, op: "replace", lineStart: timeLine, lineEnd: timeLine, oldFingerprint: timeFp, newContent: ["       -- @metric-time: field=order_purchase_timestamp, grain=day, role=order, timezone=America/Sao_Paulo, alignment=start_inclusive_end_exclusive, required_filter=false"] },
+        { blockId: `${file}#C0#main`, op: "replace", lineStart: todoLine, lineEnd: todoLine, oldFingerprint: fp, newContent: ["       sum(pay_amt) AS metric_value,"] },
+      ],
     })
     expect(patched).toMatchObject({ ok: true })
 
@@ -616,6 +622,113 @@ describe("DataForge designDoc 输入门禁", () => {
     expect(scaffold.data?.existed).toBe(true)
     expect(scaffold.data?.incrementalPlan?.expected.qualityRules).toEqual(expect.arrayContaining(["q_map_rule"]))
     expect(scaffold.data?.incrementalPlan?.missing.qualityRules).toEqual(expect.arrayContaining(["q_map_rule"]))
+  })
+
+  it("code_scaffold 消费设计文档 2.8.1/2.8.2/2.8.3 与目标表 DDL：时间绑定、清洗动作、质检参数、目标表列", async () => {
+    const codeAgent = { id: acpId, session: { id: acpId, header: { id: acpId, cwd: root } } }
+    const domain = "BIND"
+    const docPath = `docs/${domain}/${domain}_数仓设计.md`
+    const absolute = path.join(root, docPath)
+    fs.mkdirSync(path.dirname(absolute), { recursive: true })
+    const model = emptyDesignDocModel()
+    model.indicators = [{
+      code: "metric_gmv",
+      name: "订单成交总额",
+      fields: {
+        definition: "订单成交金额之和",
+        unit: "元",
+        metricGrain: "订单",
+        sourceTable: "olist_dwd.dwd_order",
+        targetTable: "olist_dwd.dwd_order",
+        additivity: "additive",
+        remark: "指标备注",
+      },
+    }]
+    model.cleaningRules = [{ code: "r1", name: "用户ID补齐", fields: { meaning: "缺失用户ID按 0 填充", remark: "清洗备注" } }]
+    model.qualityRules = [{
+      code: "qr_bind_nn",
+      name: "支付金额非空",
+      fields: { meaning: "pay_amt 非空", acceptance: "abnormal_cnt <= 0", severity: "P0", handling: "reject", trigger: "on-load", remark: "质检备注" },
+    }]
+    model.design = {
+      layers: [{ code: "dwd" }],
+      tableMappings: [{ code: "TM_DWD_ORDER", layer: "dwd", database: "olist_dwd", table: "dwd_bind_order", engine: "hive", materializes: ["metric_gmv"] }],
+      cleaningMappings: [{
+        ruleCode: "r1",
+        sourceTable: "olist_dwd.dwd_order",
+        targetTable: "dwd_bind_order",
+        action: "fill-missing",
+        target: "user_id",
+        version: "v2",
+        params: '{"strategy":"constant","value":"0"}',
+      }],
+      qualityMappings: [{
+        ruleCode: "qr_bind_nn",
+        ruleType: "NOT_NULL",
+        targetTable: "dwd_bind_order",
+        targetField: "pay_amt",
+        params: '{"note":"non-null"}',
+      }],
+      metricTimeBindings: [{
+        metricCode: "metric_gmv",
+        field: "order_date",
+        grain: "day",
+        role: "order",
+        timezone: "UTC",
+        alignment: "start_inclusive_end_exclusive",
+        requiredFilter: false,
+      }],
+    }
+    fs.writeFileSync(absolute, createDocumentFromDesignDocModel(model, domain), "utf8")
+    fs.mkdirSync(path.join(root, "ddl/hive/olist_dwd"), { recursive: true })
+    fs.writeFileSync(path.join(root, "ddl/hive/olist_dwd/dwd_bind_order.sql"), [
+      "-- @entity: olist_dwd.dwd_bind_order",
+      "-- @layer: dwd",
+      "CREATE TABLE IF NOT EXISTS olist_dwd.dwd_bind_order (",
+      "  order_id BIGINT,",
+      "  user_id BIGINT,",
+      "  pay_amt DECIMAL(18,2),",
+      "  order_date STRING",
+      ") PARTITIONED BY (dt STRING) STORED AS PARQUET",
+      "TBLPROPERTIES ('primary_key'='order_id', 'table_type'='fact', 'business_domains'='order');",
+    ].join("\n"), "utf8")
+
+    const pack = await host.call("code_taskPackage", { task: "绑定验证", designDoc: docPath }, codeAgent) as {
+      ok: boolean
+      data?: { tableSchemas?: Array<{ table: string; columns: string[]; primaryKey: string[]; partitionKeys: string[] }> }
+    }
+    expect(pack.ok).toBe(true)
+    expect(pack.data?.tableSchemas?.find(item => item.table === "dwd_bind_order")).toMatchObject({
+      columns: ["order_id", "user_id", "pay_amt", "order_date", "dt"],
+      primaryKey: ["order_id"],
+      partitionKeys: ["dt"],
+    })
+
+    const scaffold = await host.call("code_scaffold", {
+      templateId: "etl-dwd-hive-sql",
+      engine: "hive",
+      targetTable: "olist_dwd.dwd_bind_order",
+      metricId: "metric_gmv",
+      designDoc: docPath,
+      datasource: "ctx_hive_prod",
+    }, codeAgent) as { ok: boolean; data?: { file?: string; warnings?: string[] } }
+    expect(scaffold.ok).toBe(true)
+    const content = fs.readFileSync(path.join(root, scaffold.data!.file!), "utf8")
+    expect(content).toContain("-- 目标表列（来自目标表 DDL，输出列名/顺序须对齐）：order_id, user_id, pay_amt, order_date, dt")
+    expect(content).toContain("-- @metric-time: field=order_date, grain=day, role=order, timezone=UTC, alignment=start_inclusive_end_exclusive, required_filter=false")
+    expect(content).toContain('-- @cleaning: r1 action=fill-missing version=v2 target=user_id params={"strategy":"constant","value":"0"}')
+    expect(content).not.toContain("<timezone>")
+
+    const dq = await host.call("code_scaffold", {
+      templateId: "dq-job-hive",
+      engine: "hive",
+      targetTable: "dwd_bind_order",
+      designDoc: docPath,
+      datasource: "ctx_hive_prod",
+    }, codeAgent) as { ok: boolean; data?: { file?: string } }
+    expect(dq.ok).toBe(true)
+    const dqContent = fs.readFileSync(path.join(root, dq.data!.file!), "utf8")
+    expect(dqContent).toContain('-- 质检参数（2.8.2 params={"note":"non-null"}）：检查 SQL 条件阈值以设计文档 2.8.2 为准')
   })
 
   it("code_scaffold：design.tableMappings.engine 与目标表 payload.engine 不一致报 E_ENGINE_MISMATCH", async () => {

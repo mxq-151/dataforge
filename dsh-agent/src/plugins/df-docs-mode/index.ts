@@ -51,6 +51,7 @@ import {
   normalizeDesignTableName,
   normalizeTableReferenceList,
   normalizeColumnNames,
+  normalizeCleaningAction,
   normalizeQualityRuleType,
   parseSourceFieldId,
   toCanonicalSourceFieldId,
@@ -80,20 +81,20 @@ const DOCS_SYSTEM_PROMPT = `# 角色
 2) 文档固定两部分：
    - 「1. 分析需求」：业务语言，面向业务方；禁止出现物理分层、物理表名、引擎、字段类型、SQL、字段级实现或资产 ID。1.1 业务背景与目标、1.2 数据现状与数据探索、1.3 业务域与主题划分、1.6 时效、口径与假设自由叙述；1.4 使用方式、1.5 验收标准、1.7 待确认问题索引由 docs_designDoc 写入/投影。分析需求部分不得再建指标定义/数据清洗/质检规则表格：这三类结构化内容只在第 2 部分 2.2/2.3/2.4 各保留唯一一张表（后端语料解析要求每节单表）。
    - 「2. 数仓设计」：技术语言，面向数据工程，逐条对应第 1 部分：
-     · 2.1 数仓分层：层编码、层名称、职责定义、选层判据、本层表数、本层物理表，以及「物理表映射」表（映射编码 | 交付对象 | 分层 | 物理表（库.表） | 粒度 | 引擎 | 物化指标 | 来源）与可选粒度词典块（说明性章节，后端不解析）。
-     · 2.2 指标定义：单表固定 16 列——指标编码、指标名称、指标别名、业务域/主题、业务定义、单位、统计粒度、来源表、目标表、可加性、指标方向、舍入精度、可下钻维度、下钻路径、负责人、备注（可选扩展为 18 列：仅当存在多来源 sourceSpec 或窗口派生指标时在「备注」后追加 派生方式、窗口规格 两列；全部指标为单来源 SINGLE_AGG 时保持 16 列，与后端兼容）。2.2 不再输出计算口径、逻辑表达式、过滤谓词、关联路径、时间绑定、查询语义列（技术表达式/时间语义由 ETL SQL 的 -- @metric / -- @metric-time 锚点承载，物化绑定由 -- @metric-use 承载）。
+     · 2.1 数仓分层：层编码、层名称、职责定义、选层判据、本层表数、本层物理表，以及「物理表映射」表（映射编码 | 交付对象 | 分层 | 物理表（库.表） | 粒度 | 引擎 | 物化指标 | 来源）、「表间关联」表（关联编码 | 左表 | 左字段 | 右表 | 右字段 | 基数 | 备注，基数取 1:1/1:N/N:1/N:M，跨表 join 必须声明）与可选粒度词典块（说明性章节，后端不解析）；dws/ads 表映射的 sources 必填（至少一个上游表「库.表」）。
+     · 2.2 指标定义：单表固定 16 列——指标编码、指标名称、指标别名、业务域/主题、业务定义、单位、统计粒度、来源表、目标表、可加性、指标方向、舍入精度、可下钻维度、下钻路径、负责人、备注（可选扩展为 18 列：仅当存在多来源 sourceSpec 或窗口派生指标时在「备注」后追加 派生方式、窗口规格 两列；全部指标为单来源 SINGLE_AGG 时保持 16 列，与后端兼容）。2.2 不再输出计算口径、逻辑表达式、过滤谓词、关联路径、时间绑定、查询语义列（技术表达式由 ETL SQL 的 -- @metric 锚点承载，物化绑定由 -- @metric-use 承载）；指标时间语义统一在 2.8.3 指标时间绑定声明（每个 2.2 指标必须一行），ETL 的 -- @metric-time 6 键与 2.8.3 完全一致。
      · 2.3 数据清洗：单表固定 6 列——规则编码、规则名称、业务含义、异常处理说明、负责人、备注。
      · 2.4 质检规则：单表固定 10 列——规则编码、规则名称、业务含义、严重级别、处置动作、触发方式、验收标准、metricRef、负责人、备注。
      · 2.5 值域定义：单表固定 8 列——值域编码、值域名称、值类型、值域来源、枚举值、引用表、引用字段、备注。
      · 2.6 字段层级：子字段、父字段、备注；2.7 字段别名：字段、字段别名、备注。字段引用统一「库.表.列」三段式，不得写 canonical ID 或裸列名（解析时自动转 canonical）。
-     · 2.8 物理实现映射：2.8.1 清洗物理映射（规则编码 | 源表 | 目标表）、2.8.2 质检物理映射（规则编码 | 规则类型 | 目标表 | 目标字段）；说明性章节，后端不解析，承载清洗/质检的物理落点与质检 ruleType。
+     · 2.8 物理实现映射：2.8.1 清洗物理映射（规则编码 | 源表 | 目标表 | 动作 | 目标 | 版本 | 参数）、2.8.2 质检物理映射（规则编码 | 规则类型 | 目标表 | 目标字段 | 参数）、2.8.3 指标时间绑定（指标编码 | 时间字段 | 时间粒度 | 时间角色 | 时区 | 对齐方式 | 必选过滤 | 备注）；说明性章节，后端不解析；2.8.1 动作/目标/版本/参数是 -- @cleaning 锚点的权威来源，2.8.2 参数是检查 SQL 阈值来源，2.8.3 与 -- @metric-time 6 键一一对应。
      2.2~2.7 每节只允许一张表；列头与行写法必须符合固定规范（可按模块审阅、行级修订；写入前由 docs_designDoc validate 解析校验列头/单元格格式与引用闭合，解析 error 会阻断写入且不吞掉无法理解的手改内容）；2.2~2.7 的可选单元格未声明一律留空，禁止写「—」/「-」/「无」（后端只把空白视为空）；2.2/2.3/2.4 的备注（fields.remark）必填。
 3) 写条目：指标、清洗规则、质检规则、验收项与交付对象用 docs_designDoc operation=upsert 提交（按 collection 分批，单次调用的 items 不超过 5 条，禁止一次堆叠超长 JSON）。质检 ruleType 不在 2.4，只能经 operation=design 的 qualityMappings[].ruleType 提交；upsert 条目携带 ruleType/type/qualityType 会被拒绝（E_DESIGN_DOC_FIELD_NOT_ALLOWED）。
    · 指标：指标编码匹配 ^[a-z][a-z0-9_]*$；业务定义必填并合并口径要点（统计对象/业务边界/分子分母/过滤范围/时间窗口/单位/舍入，不写 SQL 或字段级技术表达式）；来源表只写主表一张「库.表」（真实数据库名）；多来源指标写 UNION_ALL(db.t1, db.t2) / UNION_DISTINCT(db.t1, db.t2) / FULL_OUTER(db.t1, db.t2)（至少 2 个「库.表」全限定且不重复；每项可带元数据 db.table{branchFilter=非空原始过滤表达式;timeField=列名标识符;drillableFields=db.table.column|db.table.column}，仅允许 branchFilter/timeField/drillableFields 三键、值非空；条目以顶层逗号分隔并尊重 {} 与引号，示例 UNION_ALL(db.t1{timeField=order_date;branchFilter=status='paid';drillableFields=dim.city|dim.state}, db.t2)；模型结构字段 fields.sourceSpec 可同义表达 {combine, sources:[{table,branchFilter?,timeField?,drillableFields?}]} 且必须与来源表单元格（含元数据）一致，单来源普通聚合不写 sourceSpec）；窗口派生指标设 fields.derivation=WINDOW 且 fields.windowSpec 为 JSON 对象字符串（仅允许 partitionBy / orderBy / frame 三键；orderBy 元素为 col 或 col ASC/DESC；frame 以 ROWS|RANGE|GROUPS 开头；至少一项非空，示例 {"partitionBy":["customer_id"],"orderBy":["order_date DESC"],"frame":"ROWS BETWEEN 6 PRECEDING AND CURRENT ROW"}），非窗口指标派生方式留空或 SINGLE_AGG；目标表条件必填——来源表为 ods/dwd 层时必填且至少一个目标表属于 dws/ads 层，来源表为 dws/ads/dim 时可选但填写须为 dws/ads 层，目标表须在 tableMappings 中声明并物化该指标；单位取自 metricUnits 词表（元/万元/%/件/次/人/天/家/页/个/平方英尺/期/分）；统计粒度只能取 订单商品行/订单/自然人客户/评价/支付/卖家；可加性必填（additive/semi_additive/non_additive）；可下钻维度写「库.表.列」三段式（与 ETL SQL @metric-drillable 至少一处非空），维度优先标准口径字段、不选辅助/保留筛选字段；下钻路径写 JSON 数组；备注必填。条目可用 fields.sliceableBy 提交可下钻维度，写入时自动并入 design.metricDrills（design.metricDrills 已有非空声明时以 design 为准并告警）。必须逐条回溯分析需求指标，不得新增未出现在分析需求中的指标或口径。
-   · 清洗：fields.meaning 写业务目的/对象/预期结果；异常处理说明写边界/失败处置；action 取封闭词表 normalize-type / normalize-format / map-code / convert-unit / handle-outlier / filter-rows / repair-key / fill-missing / dedupe / derive-field / derive-aggregate / derive-window / custom；实现由 ETL SQL 的 -- @cleaning: <ruleCode> action=<action> version=<vN> target=<outputAlias|row> [params=<JSON>] 锚点承接（version 必填匹配 ^v\d+(\.\d+)?$；filter-rows/dedupe 的 target 必须为 row；执行顺序由锚点所在语句顺序决定；规则编码与锚点必须双向闭环）。
-   · 质检：fields.meaning 必填；fields.acceptance 验收标准必填，格式 (abnormal_cnt|abnormal_rate|pass_rate) (<=|>=|=|<|>) <数值>[%]；fields.metricRef 条件必填——METRIC_CONSISTENCY 必填、UPSTREAM_DOWNSTREAM_RECON 可选、其他类型留空，值为 2.2 指标编码且必须存在于 2.2；ruleType 只能经 operation=design 的 qualityMappings[].ruleType 提交（NOT_NULL / PRIMARY_KEY_UNIQUE / VALUE_RANGE / ROW_COUNT_FLUCTUATION / ROW_COUNT_MOM / UPSTREAM_DOWNSTREAM_RECON / METRIC_CONSISTENCY）；severity 取 P0/P1/P2；handling 取 reject/quarantine/default-fill/standardize/mark-and-keep/purge-stale/rebuild-partition；trigger 取 on-load/periodic；检查 SQL 落 sql/{engine}/quality/<ruleCode>.sql 且恰好输出一列（别名 abnormal_cnt/abnormal_rate/pass_rate，与验收标准一致）。
+   · 清洗：fields.meaning 写业务目的/对象/预期结果；异常处理说明写边界/失败处置；action 取封闭词表 normalize-type / normalize-format / map-code / convert-unit / handle-outlier / filter-rows / repair-key / fill-missing / dedupe / derive-field / derive-aggregate / derive-window / custom；实现由 ETL SQL 的 -- @cleaning: <ruleCode> action=<action> version=<vN> target=<outputAlias|row> [params=<JSON>] 锚点承接（version 必填匹配 ^v\d+(\.\d+)?$；filter-rows/dedupe 的 target 必须为 row；执行顺序由锚点所在语句顺序决定；规则编码与锚点必须双向闭环）；动作/目标/版本/参数同时必须在 2.8.1 清洗物理映射声明（action 取上述封闭词表、target 为 row 或输出列别名、version 缺省 v1、params 为 JSON 对象字符串），code-agent 以 2.8.1 为权威。
+   · 质检：fields.meaning 必填；fields.acceptance 验收标准必填，格式 (abnormal_cnt|abnormal_rate|pass_rate) (<=|>=|=|<|>) <数值>[%]；fields.metricRef 条件必填——METRIC_CONSISTENCY 必填、UPSTREAM_DOWNSTREAM_RECON 可选、其他类型留空，值为 2.2 指标编码且必须存在于 2.2；ruleType 只能经 operation=design 的 qualityMappings[].ruleType 提交（NOT_NULL / PRIMARY_KEY_UNIQUE / VALUE_RANGE / ROW_COUNT_FLUCTUATION / ROW_COUNT_MOM / UPSTREAM_DOWNSTREAM_RECON / METRIC_CONSISTENCY）；severity 取 P0/P1/P2；handling 取 reject/quarantine/default-fill/standardize/mark-and-keep/purge-stale/rebuild-partition；trigger 取 on-load/periodic；检查 SQL 落 sql/{engine}/quality/<ruleCode>.sql 且恰好输出一列（别名 abnormal_cnt/abnormal_rate/pass_rate，与验收标准一致）；2.8.2 质检物理映射的 params 写 JSON 对象字符串（如范围上下界/波动阈值/对账容差），是检查 SQL 条件的权威来源。
    · 值域（2.5）：值域编码 ^[a-z][a-z0-9_]*$（资产 ID valuedomain:{name}）；值类型 string/integer/decimal/boolean/date；值域来源必填（内嵌枚举 或 引用表）；内嵌枚举 ≤50 条（VALUE_DOMAIN_INLINE_LIMIT=50）、>50 必须引用表，枚举值格式 code=label（序号:n），多项用「；」分隔（code 不得含 = / : / ； / 换行，label 不得含「；」/换行，code 唯一）；引用表格式 库.表(code_col=列; label_col=列[; parent_col=列][; level_col=列])，有层级时 parent_col 必填，枚举值留空；引用字段写「库.表.列」且至少一个；非首层字段必须引用表（VALUE_DOMAIN_LOWER_LEVEL_MUST_REFERENCE_TABLE）；共享 ValueDomain 必须被至少一个 SourceField 通过 usedBy 引用，否则 value-domain-unused 会阻断。
-4) 写数仓设计：用 operation=design 整体替换提交 layers（必须显式给出）+ tableMappings（2.1 物理表映射：code、deliveryCode?、layer、database 真实库名、table、engine?、grain?、materializes、sources?）+ cleaningMappings（2.8.1：ruleCode、sourceTable?、targetTable?）+ qualityMappings（2.8.2：ruleCode、ruleType?、targetTable?、targetField?）+ valueDomains + metricDrills + fieldHierarchies + fieldAliases + grainVocabulary?；2.3/2.4 的业务字段通过 upsert items 提交，2.8 只承载清洗/质检物理落点；2.1 与 2.8 为说明性章节，后端不解析；operation=design 是整体替换语义，不能分批提交，本轮未提交的既有项会被移除并告警。
+4) 写数仓设计：用 operation=design 整体替换提交 layers（必须显式给出）+ tableMappings（2.1 物理表映射：code、deliveryCode?、layer、database 真实库名、table、engine?、grain?、materializes、sources?；dws/ads 必须给 sources）+ tableRelations（2.1 表间关联：code、leftTable、leftFields[]、rightTable、rightFields[]、cardinality、remark?）+ cleaningMappings（2.8.1：ruleCode、sourceTable?、targetTable?、action、target、version?、params?）+ qualityMappings（2.8.2：ruleCode、ruleType?、targetTable?、targetField?、params?）+ metricTimeBindings（2.8.3：metricCode、field、grain、role、timezone、alignment、requiredFilter、remark?，每个 2.2 指标必须一条）+ valueDomains + metricDrills + fieldHierarchies + fieldAliases + grainVocabulary?；2.3/2.4 的业务字段通过 upsert items 提交，2.8 承载清洗/质检物理落点与指标时间绑定；2.1 与 2.8 为说明性章节，后端不解析；operation=design 是整体替换语义，不能分批提交，本轮未提交的既有项会被移除并告警。
    分层判据：dwd 一行=一次业务过程动作，做清洗/标准化/维度退化，不做跨过程聚合；dws 按主题+常用维度轻度聚合，仅当 ≥2 个指标或 ≥2 个应用共享同一聚合口径才建（否则 dwd 直接支撑 ads）；ads 面向单个应用/报表/接口的最终结果表；dim 一致性维度（地理/产品/用户等主数据，多事实表共享）；ods 已发布源表原样快照。
    【通用数仓设计原则——每次 design 都必须执行，不能因当前看板或单条 SQL 绕过】
 ${WAREHOUSE_DESIGN_PRINCIPLE_PROMPT}
@@ -152,12 +153,14 @@ const SECTION_BY_ITEM_TYPE: Record<string, string> = {
   openQuestions: "1.7",
   layers: "2.1",
   tableMappings: "2.1",
+  tableRelations: "2.1",
   grainVocabulary: "2.1",
   valueDomains: "2.5",
   fieldHierarchies: "2.6",
   fieldAliases: "2.7",
   cleaningMappings: "2.8",
   qualityMappings: "2.8",
+  metricTimeBindings: "2.8",
 }
 
 function parseIssueToPreflight(issue: DesignDocParseIssue): PreflightIssue {
@@ -438,12 +441,36 @@ export function apply(ctx: DshContext, config?: Record<string, unknown>): void {
         ruleCode: string
         sourceTable?: string
         targetTable?: string
+        action?: string
+        target?: string
+        version?: string
+        params?: string | Record<string, unknown>
       }>
       qualityMappings?: Array<{
         ruleCode: string
         ruleType?: string
         targetTable?: string
         targetField?: string
+        params?: string | Record<string, unknown>
+      }>
+      tableRelations?: Array<{
+        code?: string
+        leftTable: string
+        leftFields?: string[] | string
+        rightTable: string
+        rightFields?: string[] | string
+        cardinality: string
+        remark?: string
+      }>
+      metricTimeBindings?: Array<{
+        metricCode: string
+        field: string
+        grain: string
+        role: string
+        timezone: string
+        alignment: string
+        requiredFilter?: boolean | string
+        remark?: string
       }>
       valueDomains?: Array<{
         name: string
@@ -468,7 +495,7 @@ export function apply(ctx: DshContext, config?: Record<string, unknown>): void {
       grainVocabulary?: WarehouseDesignGrainVocabulary
     }>({
       name: "docs_designDoc",
-      description: "按需解析/维护设计文档 Markdown：upsert 按 collection 分批写条目（单次≤5）；design 整体替换提交 2.1 分层/物理表映射/2.8 清洗与质检物理映射/值域/下钻/层级/别名；validate 解析文档并返回 preflight/语料 dry-run 问题摘要（可传 section 只看某章节）；finalize 定稿门禁（E_PREFLIGHT_FAILED / E_CORPUS_PRECHECK_FAILED）；rebuild 规范化重写（仅 merged-v2）",
+      description: "按需解析/维护设计文档 Markdown：upsert 按 collection 分批写条目（单次≤5）；design 整体替换提交 2.1 分层/物理表映射/表间关联、2.8 清洗/质检物理映射与指标时间绑定、值域/下钻/层级/别名；validate 解析文档并返回 preflight/语料 dry-run 问题摘要（可传 section 只看某章节）；finalize 定稿门禁（E_PREFLIGHT_FAILED / E_CORPUS_PRECHECK_FAILED）；rebuild 规范化重写（仅 merged-v2）",
       parameters: objSchema({
         operation: { type: "string", enum: ["validate", "upsert", "finalize", "rebuild", "design"] },
         docPath: str,
@@ -481,6 +508,8 @@ export function apply(ctx: DshContext, config?: Record<string, unknown>): void {
         tableMappings: { type: "array", items: { type: "object" } },
         cleaningMappings: { type: "array", items: { type: "object" } },
         qualityMappings: { type: "array", items: { type: "object" } },
+        tableRelations: { type: "array", items: { type: "object" } },
+        metricTimeBindings: { type: "array", items: { type: "object" } },
         valueDomains: { type: "array", items: { type: "object" } },
         metricDrills: { type: "array", items: { type: "object" } },
         fieldHierarchies: { type: "array", items: { type: "object" } },
@@ -623,32 +652,78 @@ export function apply(ctx: DshContext, config?: Record<string, unknown>): void {
             ...mapping,
             sources: normalizeTableReferenceList(mapping.sources, mappingLayerIndex, "ods", tableDatabaseIndex),
           }))
-          // 2.8.1 清洗物理映射：只持久 ruleCode/sourceTable?/targetTable?（业务字段由 2.3 权威、内存派生）。
+          const trimText = (value: unknown): string => String(value ?? "").trim()
+          const paramsText = (value: unknown): string => {
+            if (value === undefined || value === null || value === "") return ""
+            if (typeof value === "string") return value.trim()
+            if (typeof value === "object") return JSON.stringify(value)
+            return String(value).trim()
+          }
+          const splitFieldList = (value: unknown): string[] => Array.isArray(value)
+            ? value.map(item => trimText(item)).filter(Boolean)
+            : String(value ?? "").split(/[、,，;；\n]+/).map(item => item.trim()).filter(Boolean)
+          const normalizeRelationTable = (raw: unknown): string => {
+            const text = trimText(raw)
+            if (!text) return ""
+            return normalizeTableReferenceList(text, mappingLayerIndex, "", tableDatabaseIndex)[0] ?? text
+          }
+          // 2.8.1 清洗物理映射：持久 ruleCode/sourceTable?/targetTable?/action?/target?/version?/params?（业务字段由 2.3 权威、内存派生）。
           const cleaningMappings = (args.cleaningMappings ?? []).map(mapping => {
             const ruleCode = String(mapping.ruleCode ?? "").trim()
             const targetTable = normalizeDesignTableName(mapping.targetTable)
             const sourceTable = normalizeTableReferenceList(mapping.sourceTable, mappingLayerIndex, "ods", tableDatabaseIndex).join("、")
+            const actionRaw = trimText(mapping.action)
+            const action = actionRaw ? (normalizeCleaningAction(actionRaw) || actionRaw) : ""
+            const target = trimText(mapping.target)
+            const version = trimText(mapping.version)
+            const params = paramsText(mapping.params)
             return {
               ruleCode,
               ...(sourceTable ? { sourceTable } : {}),
               ...(targetTable ? { targetTable } : {}),
+              ...(action ? { action } : {}),
+              ...(target ? { target } : {}),
+              ...(version ? { version } : {}),
+              ...(params ? { params } : {}),
             }
           }).filter(mapping => mapping.ruleCode)
-          // 2.8.2 质检物理映射：只持久 ruleCode/ruleType?/targetTable?/targetField?（ruleType 唯一提交入口）。
+          // 2.8.2 质检物理映射：持久 ruleCode/ruleType?/targetTable?/targetField?/params?（ruleType 唯一提交入口）。
           const qualityMappings = (args.qualityMappings ?? []).map(mapping => {
             const ruleCode = String(mapping.ruleCode ?? "").trim()
             const rawType = String(mapping.ruleType ?? "").trim()
             const ruleType = rawType ? (normalizeQualityRuleType(rawType) || rawType) : ""
             const targetTable = normalizeDesignTableName(mapping.targetTable) || String(mapping.targetTable ?? "").trim()
             const targetField = normalizeColumnNames(mapping.targetField).join("、")
+            const params = paramsText(mapping.params)
             return {
               ruleCode,
               ...(ruleType ? { ruleType } : {}),
               ...(targetTable ? { targetTable } : {}),
               ...(targetField ? { targetField } : {}),
+              ...(params ? { params } : {}),
             }
           }).filter(mapping => mapping.ruleCode)
-          const trimText = (value: unknown): string => String(value ?? "").trim()
+          // 2.1 表间关联：整体替换；左右表规范「库.表」，左右字段为裸列名列表。
+          const tableRelations = (args.tableRelations ?? []).map((relation, index) => ({
+            code: trimText(relation.code) || `REL_${String(index + 1).padStart(2, "0")}`,
+            leftTable: normalizeRelationTable(relation.leftTable),
+            leftFields: splitFieldList(relation.leftFields),
+            rightTable: normalizeRelationTable(relation.rightTable),
+            rightFields: splitFieldList(relation.rightFields),
+            cardinality: trimText(relation.cardinality).toUpperCase(),
+            ...(trimText(relation.remark) ? { remark: trimText(relation.remark) } : {}),
+          })).filter(relation => relation.leftTable && relation.rightTable)
+          // 2.8.3 指标时间绑定：整体替换；每个 2.2 指标必须一条。
+          const metricTimeBindings = (args.metricTimeBindings ?? []).map((binding) => ({
+            metricCode: trimText(binding.metricCode),
+            field: trimText(binding.field),
+            grain: trimText(binding.grain).toLowerCase(),
+            role: trimText(binding.role).toLowerCase(),
+            timezone: trimText(binding.timezone),
+            alignment: trimText(binding.alignment),
+            requiredFilter: binding.requiredFilter === true || /^true$/i.test(String(binding.requiredFilter ?? "")),
+            ...(trimText(binding.remark) ? { remark: trimText(binding.remark) } : {}),
+          })).filter(binding => binding.metricCode)
           // 共享值域（2.5）：整体替换；仅持久 code/label/ordinal 三项枚举值。
           const valueDomains = (args.valueDomains ?? []).map((valueDomain) => ({
             name: trimText(valueDomain.name),
@@ -734,6 +809,16 @@ export function apply(ctx: DshContext, config?: Record<string, unknown>): void {
             if (nextQualityMappings.has(String(previous.ruleCode ?? "").trim())) continue
             warnings.push(`质检物理映射 ${previous.ruleCode} 在本次 design 轮被移除（整体替换语义）`)
           }
+          const nextRelations = new Set(tableRelations.map(relation => relation.code))
+          for (const previous of model.design?.tableRelations ?? []) {
+            if (nextRelations.has(String(previous.code ?? "").trim())) continue
+            warnings.push(`表间关联 ${previous.code} 在本次 design 轮被移除（整体替换语义）`)
+          }
+          const nextTimeBindings = new Set(metricTimeBindings.map(binding => binding.metricCode))
+          for (const previous of model.design?.metricTimeBindings ?? []) {
+            if (nextTimeBindings.has(String(previous.metricCode ?? "").trim())) continue
+            warnings.push(`指标 ${previous.metricCode} 的时间绑定在本次 design 轮被移除（整体替换语义）`)
+          }
           for (const [index, valueDomain] of valueDomains.entries()) {
             if (!valueDomain.name) issues.push(`valueDomains[${index}]: 值域编码 name 不能为空`)
             if (!valueDomain.valueType) issues.push(`valueDomains[${index}]（${valueDomain.name || index + 1}）: 缺少 valueType`)
@@ -746,6 +831,38 @@ export function apply(ctx: DshContext, config?: Record<string, unknown>): void {
           }
           for (const [index, alias] of fieldAliases.entries()) {
             if (!alias.field) issues.push(`fieldAliases[${index}]: 缺少字段 field`)
+          }
+          for (const [index, relation] of tableRelations.entries()) {
+            if (!relation.leftFields.length || !relation.rightFields.length) {
+              issues.push(`tableRelations[${index}]（${relation.code}）: 左字段 leftFields 与右字段 rightFields 均不能为空`)
+            }
+            if (!relation.cardinality) issues.push(`tableRelations[${index}]（${relation.code}）: 缺少基数 cardinality`)
+          }
+          for (const [index, binding] of metricTimeBindings.entries()) {
+            const label = `metricTimeBindings[${index}]（${binding.metricCode}）`
+            if (!binding.field) issues.push(`${label}: 缺少时间字段 field`)
+            if (!binding.grain) issues.push(`${label}: 缺少时间粒度 grain`)
+            if (!binding.role) issues.push(`${label}: 缺少时间角色 role`)
+            if (!binding.timezone) issues.push(`${label}: 缺少时区 timezone`)
+            if (!binding.alignment) issues.push(`${label}: 缺少对齐方式 alignment`)
+          }
+          // 每个 2.2 指标必须声明 2.8.3 时间绑定（code-agent 写 @metric-time 的权威来源）。
+          for (const indicator of model.indicators) {
+            if (!metricTimeBindings.some(binding => binding.metricCode === indicator.code)) {
+              issues.push(`metricTimeBindings: 指标 ${indicator.code} 缺少 2.8.3 指标时间绑定（field/grain/role/timezone/alignment/requiredFilter）`)
+            }
+          }
+          const seenRelationCodes = new Set<string>()
+          for (const relation of tableRelations) {
+            const key = relation.code.toUpperCase()
+            if (seenRelationCodes.has(key)) issues.push(`tableRelations: 关联编码 ${relation.code} 重复，关联编码必须唯一`)
+            seenRelationCodes.add(key)
+          }
+          const seenTimeBindingCodes = new Set<string>()
+          for (const binding of metricTimeBindings) {
+            const key = binding.metricCode.toLowerCase()
+            if (seenTimeBindingCodes.has(key)) issues.push(`metricTimeBindings: 指标 ${binding.metricCode} 重复声明时间绑定，一个指标只允许一条`)
+            seenTimeBindingCodes.add(key)
           }
           // 表映射编码与清洗/质检 ruleCode 必须唯一：重复会让 2.1/2.8 出现重复行。
           const seenTableCodes = new Set<string>()
@@ -811,8 +928,10 @@ export function apply(ctx: DshContext, config?: Record<string, unknown>): void {
           const design = {
             layers,
             tableMappings: mappings,
+            tableRelations,
             cleaningMappings,
             qualityMappings,
+            metricTimeBindings,
             ...(grainVocabulary ? { grainVocabulary } : {}),
             valueDomains,
             metricDrills,

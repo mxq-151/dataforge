@@ -91,6 +91,10 @@ export const warehouseDesignCleaningMappingSchema = z.object({
   ruleCode: z.string().trim().min(1),
   sourceTable: z.string().optional(),
   targetTable: z.string().optional(),
+  action: z.string().optional(),
+  target: z.string().optional(),
+  version: z.string().optional(),
+  params: z.string().optional(),
   targetLayer: z.string().optional(),
   meaning: z.string().optional(),
   exception: z.string().optional(),
@@ -102,6 +106,7 @@ export const warehouseDesignQualityMappingSchema = z.object({
   targetTable: z.string().optional(),
   targetField: z.string().optional(),
   ruleType: z.string().optional(),
+  params: z.string().optional(),
   threshold: z.string().optional(),
   acceptance: z.string().optional(),
   metricRef: z.string().optional(),
@@ -111,6 +116,27 @@ export const warehouseDesignQualityMappingSchema = z.object({
   handling: z.string().optional(),
   trigger: z.string().optional(),
 }).passthrough();
+
+export const warehouseDesignMetricTimeBindingSchema = z.object({
+  metricCode: z.string().trim().min(1),
+  field: z.string().trim().min(1),
+  grain: z.string().trim().min(1),
+  role: z.string().trim().min(1),
+  timezone: z.string().trim().min(1),
+  alignment: z.string().trim().min(1),
+  requiredFilter: z.boolean().default(false),
+  remark: z.string().optional(),
+}).strict();
+
+export const warehouseDesignTableRelationSchema = z.object({
+  code: z.string().trim().min(1),
+  leftTable: z.string().trim().min(1),
+  leftFields: z.array(z.string().trim().min(1)).default([]),
+  rightTable: z.string().trim().min(1),
+  rightFields: z.array(z.string().trim().min(1)).default([]),
+  cardinality: z.string().trim().min(1),
+  remark: z.string().optional(),
+}).strict();
 
 export const warehouseDesignGrainVocabularySchema = z.object({
   entities: z.array(z.object({
@@ -166,6 +192,8 @@ export const warehouseDesignSchema = z.object({
   grainVocabulary: warehouseDesignGrainVocabularySchema.optional(),
   valueDomains: z.array(warehouseDesignValueDomainSchema).default([]),
   metricDrills: z.array(warehouseDesignMetricDrillSchema).default([]),
+  metricTimeBindings: z.array(warehouseDesignMetricTimeBindingSchema).default([]),
+  tableRelations: z.array(warehouseDesignTableRelationSchema).default([]),
   fieldHierarchies: z.array(warehouseDesignFieldHierarchySchema).default([]),
   fieldAliases: z.array(warehouseDesignFieldAliasSchema).default([]),
 }).passthrough();

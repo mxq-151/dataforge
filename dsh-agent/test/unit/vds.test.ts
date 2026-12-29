@@ -26,7 +26,7 @@ const DOC = `# 设计文档
 |---|---|---|
 | metric_gmv | 成交总额 | 订单成交 |
 
-\`\`\`df-entity CleaningVersion cleanver_v1
+\`\`\`df-entity CleaningRule cln_v1
 rules:
   - trim
 \`\`\`
@@ -66,8 +66,8 @@ describe("块解析与 outline", () => {
     const m2 = outline.modules[1]!
     expect(m2.blocks.some((b) => b.type === "table-row" && b.entityId === "metric_gmv")).toBe(true)
     const fence = outline.modules[1]!.blocks.find((b) => b.type === "fence")
-    expect(fence?.entityType).toBe("CleaningVersion")
-    expect(fence?.entityId).toBe("cleanver_v1")
+    expect(fence?.entityType).toBe("CleaningRule")
+    expect(fence?.entityId).toBe("cln_v1")
     expect(outline.version).toBe(1)
   })
 })
@@ -76,7 +76,7 @@ describe("行锚定 patch 协议", () => {
   it("replace：指纹+上下文校验通过后应用", () => {
     const store = newStore()
     const artifact = writeDoc()
-    const fence = store.searchBlocks(artifact, "df-entity CleaningVersion")[0]!
+    const fence = store.searchBlocks(artifact, "df-entity CleaningRule")[0]!
     expect(fence).toBeTruthy()
     const block = store.readBlock(fence.blockId)
     const patch = patchOf({
@@ -122,7 +122,7 @@ describe("行锚定 patch 协议", () => {
   it("批量 patch：坐标以应用前状态为基准，降序应用互不干扰", () => {
     const store = newStore()
     const artifact = writeDoc()
-    const hits = store.searchBlocks(artifact, "metric_gmv|cleanver_v1")
+    const hits = store.searchBlocks(artifact, "metric_gmv|cln_v1")
     expect(hits.length).toBe(2)
     const patches = hits.map((hit) =>
       patchOf({
@@ -137,7 +137,7 @@ describe("行锚定 patch 协议", () => {
     expect(outcomes.every((o) => o.applied)).toBe(true)
     const text = store.readArtifact(artifact)
     expect(text).not.toContain("metric_gmv")
-    expect(text).not.toContain("cleanver_v1")
+    expect(text).not.toContain("cln_v1")
   })
 
   it("上下文失配拒绝", () => {

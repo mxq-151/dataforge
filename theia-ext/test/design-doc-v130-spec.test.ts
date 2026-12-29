@@ -566,3 +566,106 @@ describe('2.2 P2：来源表元数据子语法（branchFilter/timeField/drillabl
     ]);
   });
 });
+
+describe('2.8 物理实现映射与 2.1 表间关联校验（v4）', () => {
+  const baseTimeBinding = {
+    metricCode: 'm01_gmv',
+    field: 'order_purchase_timestamp',
+    grain: 'day',
+    role: 'order',
+    timezone: 'America/Sao_Paulo',
+    alignment: 'start_inclusive_end_exclusive',
+    requiredFilter: false,
+  };
+
+  test('2.8.3 指标时间绑定必填且词表/格式校验', () => {
+    assert.ok(specCodes(model([metric()], { metricTimeBindings: [] })).includes('metric-time-binding-missing'));
+    const ok = model([metric()], { metricTimeBindings: [baseTimeBinding] });
+    assert.ok(!specCodes(ok).includes('metric-time-binding-missing'));
+    const bad = model([metric()], {
+      metricTimeBindings: [{ ...baseTimeBinding, grain: 'second', role: 'unknown', timezone: '8', alignment: 'x' }],
+    });
+    const codes = specCodes(bad);
+    for (const code of ['metric-time-grain-invalid', 'metric-time-role-invalid', 'metric-time-timezone-invalid', 'metric-time-alignment-invalid']) {
+      assert.ok(codes.includes(code), code);
+    }
+    const unknown = model([metric()], { metricTimeBindings: [{ ...baseTimeBinding, metricCode: 'm99' }] });
+    assert.ok(specCodes(unknown).includes('metric-time-binding-unknown-metric'));
+  });
+
+  test('2.8.1 清洗动作/目标/版本/参数校验；2.8.2 参数 JSON 对象校验', () => {
+    const ok = model([metric()], {
+      metricTimeBindings: [baseTimeBinding],
+      cleaningMappings: [{ ruleCode: 'cln_a', targetTable: 'dws_order_d', action: 'fill-missing', target: 'order_id', version: 'v2.1', params: '{"value":"0"}' }],
+    });
+    const okCodes = specCodes(ok);
+    for (const code of ['cleaning-action-missing', 'invalid-cleaning-action', 'cleaning-target-missing', 'cleaning-target-invalid', 'cleaning-version-invalid', 'cleaning-params-invalid']) {
+      assert.ok(!okCodes.includes(code), code);
+    }
+    const missing = model([metric()], {
+      metricTimeBindings: [baseTimeBinding],
+      cleaningMappings: [{ ruleCode: 'cln_a', targetTable: 'dws_order_d' }],
+    });
+    assert.ok(specCodes(missing).includes('cleaning-action-missing'));
+    assert.ok(specCodes(missing).includes('cleaning-target-missing'));
+    const bad = model([metric()], {
+      metricTimeBindings: [baseTimeBinding],
+      cleaningMappings: [{ ruleCode: 'cln_a', targetTable: 'dws_order_d', action: 'trim-whitespace', target: 'order_id', version: '1.0', params: '[1]' }],
+    });
+    const badCodes = specCodes(bad);
+    assert.ok(badCodes.includes('invalid-cleaning-action'));
+    assert.ok(badCodes.includes('cleaning-version-invalid'));
+    assert.ok(badCodes.includes('cleaning-params-invalid'));
+    const rowMismatch = model([metric()], {
+      metricTimeBindings: [baseTimeBinding],
+      cleaningMappings: [{ ruleCode: 'cln_a', targetTable: 'dws_order_d', action: 'filter-rows', target: 'order_id' }],
+    });
+    assert.ok(specCodes(rowMismatch).includes('cleaning-target-invalid'));
+    const quality = model([metric()], {
+      metricTimeBindings: [baseTimeBinding],
+      qualityMappings: [{ ruleCode: 'q01', ruleType: 'NOT_NULL', targetTable: 'dws_order_d', targetField: 'order_id', params: 'not-json' }],
+    });
+    assert.ok(specCodes(quality).includes('quality-params-invalid'));
+  });
+
+  test('2.1 表间关联：编码/表/字段/数量/基数校验', () => {
+    const relation = {
+      code: 'REL_1',
+      leftTable: 'olist_dws.dws_order_d',
+      leftFields: ['customer_id'],
+      rightTable: 'olist_dwd.dwd_order',
+      rightFields: ['customer_id'],
+      cardinality: 'N:1',
+    };
+    const ok = model([metric()], { metricTimeBindings: [baseTimeBinding], tableRelations: [relation] });
+    assert.ok(!specCodes(ok).includes('relation-cardinality-invalid'));
+    const badTable = model([metric()], {
+      metricTimeBindings: [baseTimeBinding],
+      tableRelations: [{ ...relation, leftTable: 'dws_order_d' }],
+    });
+    assert.ok(specCodes(badTable).includes('relation-table-invalid'));
+    const missingFields = model([metric()], {
+      metricTimeBindings: [baseTimeBinding],
+      tableRelations: [{ ...relation, leftFields: [], rightFields: ['a', 'b'] }],
+    });
+    assert.ok(specCodes(missingFields).includes('relation-fields-missing'));
+    const badKeys = model([metric()], {
+      metricTimeBindings: [baseTimeBinding],
+      tableRelations: [{ ...relation, leftFields: ['customer_id'], rightFields: ['a', 'b'], cardinality: '1:N:' }],
+    });
+    const keyCodes = specCodes(badKeys);
+    assert.ok(keyCodes.includes('relation-fields-mismatch'));
+    assert.ok(keyCodes.includes('relation-cardinality-invalid'));
+    const dup = model([metric()], {
+      metricTimeBindings: [baseTimeBinding],
+      tableRelations: [relation, { ...relation, code: 'rel_1' }],
+    });
+    assert.ok(specCodes(dup).includes('duplicate-table-relation'));
+  });
+
+  test('2.1 dws/ads 表映射缺少 sources 阻断', () => {
+    const noSources = model([metric()], { metricTimeBindings: [baseTimeBinding] });
+    noSources.design!.tableMappings[0]!.sources = [];
+    assert.ok(specCodes(noSources).includes('mapping-sources-missing'));
+  });
+});

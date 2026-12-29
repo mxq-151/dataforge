@@ -6,6 +6,7 @@ import { ErrCodes, ToolFailure } from "../../shared/errors"
 import type { VdsStore } from "../vds/store"
 import type { SemspecClient, SemspecEntityVO } from "../gateway/client"
 import { listWorkspaceFiles } from "../../shared/workspace-paths"
+import { readWorkspaceTableSchemas, type TargetTableSchema } from "./target-schema"
 
 export interface TaskPackageInput {
   task: string
@@ -45,6 +46,8 @@ export interface TaskPackage {
   engine?: string
   /** 数仓设计段（来自已验证设计文档模型 design；分层、物理表映射与规则元数据映射的唯一权威）。 */
   design?: WarehouseDesign
+  /** 工作区 ddl/ 产物解析出的目标表 schema（列/主键/分区/外键），供 SQL 输出列对齐。 */
+  tableSchemas?: TargetTableSchema[]
   warnings: string[]
 }
 
@@ -223,6 +226,7 @@ export async function buildTaskPackage(
     userEdits: [],
     transitionalEntities: transitional.map((t) => t.id),
     engine,
+    tableSchemas: Object.values(readWorkspaceTableSchemas(opts.workspaceRoot)),
     warnings,
   }
 

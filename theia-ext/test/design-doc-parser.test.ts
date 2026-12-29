@@ -484,6 +484,8 @@ describe('设计文档反解析器：空模型骨架与占位符', () => {
       metricDrills: [],
       fieldHierarchies: [],
       fieldAliases: [],
+      tableRelations: [],
+      metricTimeBindings: [],
     });
     assert.equal(projectDesignDocModel(parsed.model, doc), doc);
   });
@@ -698,7 +700,7 @@ describe('设计文档反解析器：2.8 物理实现映射', () => {
 
   test('重复 ruleCode 报 E_DESIGN_DOC_MAPPING_DUPLICATE 并保留首条', () => {
     const doc = project(fullModel());
-    const cleaningRow = '| cln_order_is_valid | olist_ods.olist_orders | dwd_olist_order_fact_d |';
+    const cleaningRow = '| cln_order_is_valid | olist_ods.olist_orders | dwd_olist_order_fact_d |  |  |  |  |';
     const duplicateCleaning = replaceInSection(doc, '2.8', cleaningRow, `${cleaningRow}\n${cleaningRow}`);
     const parsedCleaning = parseDesignDocModel(duplicateCleaning);
     const cleaningIssue = parsedCleaning.issues.find(item => item.code === E_DESIGN_DOC_MAPPING_DUPLICATE);
@@ -708,7 +710,7 @@ describe('设计文档反解析器：2.8 物理实现映射', () => {
     assert.equal(cleaningIssue!.line, lineNumberOf(duplicateCleaning, cleaningRow) + 1);
     assert.equal(parsedCleaning.model.design?.cleaningMappings?.length, 2);
 
-    const qualityRow = '| q01_order_pk | PRIMARY_KEY_UNIQUE | dwd_olist_order_fact_d | order_id |';
+    const qualityRow = '| q01_order_pk | PRIMARY_KEY_UNIQUE | dwd_olist_order_fact_d | order_id |  |';
     const duplicateQuality = replaceInSection(doc, '2.8', qualityRow, `${qualityRow}\n${qualityRow}`);
     const parsedQuality = parseDesignDocModel(duplicateQuality);
     const qualityIssue = parsedQuality.issues.find(item => item.code === E_DESIGN_DOC_MAPPING_DUPLICATE);
@@ -716,6 +718,64 @@ describe('设计文档反解析器：2.8 物理实现映射', () => {
     assert.equal(qualityIssue!.section, '2.8');
     assert.equal(qualityIssue!.line, lineNumberOf(duplicateQuality, qualityRow) + 1);
     assert.equal(parsedQuality.model.design?.qualityMappings?.length, 2);
+  });
+
+  test('2.8.1/2.8.2 扩展列、2.8.3 指标时间绑定与 2.1 表间关联 round-trip', () => {
+    const model = fullModel();
+    model.design!.cleaningMappings = [{
+      ruleCode: 'cln_order_is_valid',
+      sourceTable: 'olist_ods.olist_orders',
+      targetTable: 'dwd_olist_order_fact_d',
+      action: 'derive-field',
+      target: 'is_valid',
+      version: 'v2',
+      params: '{"flag":1}',
+    }];
+    model.design!.qualityMappings = [{
+      ruleCode: 'q01_order_pk',
+      ruleType: 'PRIMARY_KEY_UNIQUE',
+      targetTable: 'dwd_olist_order_fact_d',
+      targetField: 'order_id',
+      params: '{"key":["order_id"]}',
+    }];
+    model.design!.metricTimeBindings = [{
+      metricCode: 'olist_m01_gmv',
+      field: 'order_purchase_timestamp',
+      grain: 'day',
+      role: 'order',
+      timezone: 'America/Sao_Paulo',
+      alignment: 'start_inclusive_end_exclusive',
+      requiredFilter: false,
+      remark: '下单时间',
+    }];
+    model.design!.tableRelations = [{
+      code: 'REL_1',
+      leftTable: 'olist_dwd.dwd_olist_order_fact_d',
+      leftFields: ['customer_id'],
+      rightTable: 'olist_dim.dim_olist_customer',
+      rightFields: ['customer_id'],
+      cardinality: 'N:1',
+      remark: '关联客户',
+    }];
+    const doc = project(model);
+    const section28 = doc.slice(sectionRange(doc, '2.8').start, sectionRange(doc, '2.8').end);
+    assert.ok(section28.includes('#### 2.8.3 指标时间绑定'), section28);
+    assert.ok(section28.includes('| 规则编码 | 源表 | 目标表 | 动作 | 目标 | 版本 | 参数 |'), section28);
+    assert.ok(section28.includes('| 规则编码 | 规则类型 | 目标表 | 目标字段 | 参数 |'), section28);
+    const section21 = doc.slice(sectionRange(doc, '2.1').start, sectionRange(doc, '2.1').end);
+    assert.ok(section21.includes('#### 表间关联'), section21);
+    const parsed = parseDesignDocModel(doc);
+    assert.deepEqual(parsed.issues, []);
+    const cleaning = parsed.model.design?.cleaningMappings?.[0]!;
+    assert.equal(cleaning.action, 'derive-field');
+    assert.equal(cleaning.target, 'is_valid');
+    assert.equal(cleaning.version, 'v2');
+    assert.equal(cleaning.params, '{"flag":1}');
+    const quality = parsed.model.design?.qualityMappings?.[0]!;
+    assert.equal(quality.params, '{"key":["order_id"]}');
+    assert.deepEqual(parsed.model.design?.metricTimeBindings, model.design!.metricTimeBindings);
+    assert.deepEqual(parsed.model.design?.tableRelations, model.design!.tableRelations);
+    assert.equal(projectDesignDocModel(parsed.model, doc), doc);
   });
 });
 

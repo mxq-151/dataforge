@@ -141,6 +141,15 @@ function closureModel(overrides: {
         metricCode: code,
         sliceableBy: ["table:hive/olist_dim/dim_olist_customer/customer_state"],
       })),
+      metricTimeBindings: indicatorCodes.map(code => ({
+        metricCode: code,
+        field: "order_purchase_timestamp",
+        grain: "day",
+        role: "order",
+        timezone: "America/Sao_Paulo",
+        alignment: "start_inclusive_end_exclusive",
+        requiredFilter: false,
+      })),
     },
   } as DesignDocModel
 }
@@ -666,5 +675,83 @@ describe("preflight P2：来源表元数据子语法、sourceSpec 一致性与 b
     const unresolvedResult = preflightDesignDocModel(unresolvedModel, context)
     const sourceIssue = unresolvedResult.issues.find(item => item.code === "unresolved-source-table")
     expect(sourceIssue?.backendCode).toBe("DEPENDENCY_MISSING_DDL")
+  })
+})
+
+describe("preflight v4：表间关联 / 指标时间绑定 / 目标表 DDL 门禁", () => {
+  const baseContext: PreflightReferenceContext = {
+    ...context,
+    artifactTables: ["ads_olist_sales_overview_d", "dim_olist_customer"],
+    tableFields: {
+      ads_olist_sales_overview_d: ["customer_id"],
+      dim_olist_customer: ["customer_id", "customer_unique_id", "customer_state"],
+    },
+  }
+
+  it("表间关联引用已声明表与真实列 → 通过；未知表/未知列 → error", () => {
+    const okModel = closureModel()
+    okModel.design!.tableRelations = [{
+      code: "REL_1",
+      leftTable: "olist_ads.ads_olist_sales_overview_d",
+      leftFields: ["customer_id"],
+      rightTable: "olist_dim.dim_olist_customer",
+      rightFields: ["customer_id"],
+      cardinality: "N:1",
+    }]
+    const okResult = preflightDesignDocModel(okModel, baseContext)
+    expect(okResult.issues.filter(item => item.code.startsWith("unresolved-relation") || item.code === "unknown-relation-field")).toEqual([])
+    expect(okResult.ok, JSON.stringify(okResult.issues)).toBe(true)
+
+    const unknownTable = closureModel()
+    unknownTable.design!.tableRelations = [{
+      code: "REL_2",
+      leftTable: "olist_ads.ads_olist_sales_overview_d",
+      leftFields: ["customer_id"],
+      rightTable: "olist_dim.dim_missing",
+      rightFields: ["customer_id"],
+      cardinality: "1:1",
+    }]
+    const tableResult = preflightDesignDocModel(unknownTable, baseContext)
+    expect(tableResult.issues.find(item => item.code === "unresolved-relation-table")?.severity).toBe("error")
+    expect(tableResult.ok).toBe(false)
+
+    const unknownField = closureModel()
+    unknownField.design!.tableRelations = [{
+      code: "REL_3",
+      leftTable: "olist_ads.ads_olist_sales_overview_d",
+      leftFields: ["customer_id"],
+      rightTable: "olist_dim.dim_olist_customer",
+      rightFields: ["missing_col"],
+      cardinality: "N:1",
+    }]
+    const fieldResult = preflightDesignDocModel(unknownField, baseContext)
+    expect(fieldResult.issues.find(item => item.code === "unknown-relation-field")?.severity).toBe("error")
+    expect(fieldResult.ok).toBe(false)
+  })
+
+  it("2.8.3 时间字段不在来源表列清单 → unresolved-metric-time-field", () => {
+    const model = closureModel()
+    const result = preflightDesignDocModel(model, {
+      ...baseContext,
+      tableFields: {
+        ...baseContext.tableFields,
+        olist_orders: ["order_id"],
+      },
+    })
+    const issue = result.issues.find(item => item.code === "unresolved-metric-time-field")
+    expect(issue?.severity).toBe("error")
+    expect(issue?.itemRef).toBe("m01")
+    expect(result.ok).toBe(false)
+  })
+
+  it("非 ODS 表映射缺少目标表 DDL 产物 → error（不再是 warning）", () => {
+    const result = preflightDesignDocModel(closureModel(), {
+      ...baseContext,
+      artifactTables: ["dim_olist_customer"],
+    })
+    const issue = result.issues.find(item => item.code === "mapping-table-without-artifact")
+    expect(issue?.severity).toBe("error")
+    expect(issue?.itemRef).toBe("TM01")
+    expect(result.ok).toBe(false)
   })
 })

@@ -4,9 +4,11 @@
  * 与 projector.ts 互为镜像：规范投影文档满足 projectDesignDocModel(parse(doc).model, doc) === doc。
  * 除精确空占位符外，任何无法解析的内容都产出带 section/line 的解析诊断（不静默丢弃、不抛异常）。
  *
- * 2.8 物理实现映射只解析文档持久字段（ruleCode / sourceTable / targetTable 与
- * ruleCode / ruleType / targetTable / targetField），业务与层信息由
- * `hydrateDesignMappingDerivations` 从 2.1/2.3/2.4 回填为内存派生字段（不落文档）。
+ * 2.8 物理实现映射只解析文档持久字段（2.8.1 清洗：ruleCode / sourceTable / targetTable /
+ * action / target / version / params；2.8.2 质检：ruleCode / ruleType / targetTable / targetField /
+ * params；2.8.3 指标时间绑定：metricCode / field / grain / role / timezone / alignment /
+ * requiredFilter / remark），业务与层信息由 `hydrateDesignMappingDerivations` 从 2.1/2.3/2.4
+ * 回填为内存派生字段（不落文档）。
  */
 import type {
   DesignDocItem,
@@ -18,8 +20,10 @@ import type {
   WarehouseDesignGrainVocabulary,
   WarehouseDesignLayer,
   WarehouseDesignMetricDrill,
+  WarehouseDesignMetricTimeBinding,
   WarehouseDesignQualityMapping,
   WarehouseDesignTableMapping,
+  WarehouseDesignTableRelation,
   WarehouseDesignValueDomain,
   WarehouseDesignValueDomainValue,
 } from './types';
@@ -48,7 +52,7 @@ import {
   toCanonicalSourceFieldId,
   validateMetricSourceTable,
 } from './design-spec';
-import { normalizeQualityRuleType } from './record-gate';
+import { normalizeCleaningAction, normalizeQualityRuleType } from './record-gate';
 import { warehouseDesignGrainVocabularySchema } from './schema';
 
 // ── 解析诊断码 ──────────────────────────────────────────────────────
@@ -803,8 +807,10 @@ function parseLayersSection(raw: RawSection, model: DesignDocModel, issues: Desi
   if (vocabularyBlock) parseGrainVocabularyBlock(vocabularyBlock, model, issues);
 
   const mappingBlock = blocks.find(block => block.title.includes('物理表映射'));
+  const relationBlock = blocks.find(block => block.title.includes('表间关联'));
   if (!mappingBlock) {
     design.tableMappings = [];
+    parseTableRelationsBlock(relationBlock, design, issues);
     return;
   }
   const { tables } = extractTables(mappingBlock.lines);
@@ -827,6 +833,7 @@ function parseLayersSection(raw: RawSection, model: DesignDocModel, issues: Desi
       }
     }
     design.tableMappings = [];
+    parseTableRelationsBlock(relationBlock, design, issues);
     return;
   }
   const base = specLabels('physicalTableMappings');
@@ -897,6 +904,126 @@ function parseLayersSection(raw: RawSection, model: DesignDocModel, issues: Desi
   }
   mappings.sort(compareTableMappings);
   design.tableMappings = mappings;
+  parseTableRelationsBlock(relationBlock, design, issues);
+}
+
+/** 2.1 表间关联块（可选）：缺失视为空；存在时必须为规范表格或空占位。 */
+function parseTableRelationsBlock(
+  block: HeadingBlock | undefined,
+  design: NonNullable<DesignDocModel['design']>,
+  issues: DesignDocParseIssue[],
+): void {
+  if (!block) {
+    design.tableRelations = [];
+    return;
+  }
+  const { tables } = extractTables(block.lines);
+  if (tables.length === 0) {
+    const hasPlaceholder = block.lines.some(line => {
+      const text = line.text.trim();
+      return text === '（暂无表间关联）' || text === '（待设计轮定义）';
+    });
+    if (!hasPlaceholder) {
+      const firstText = block.lines.find(line => line.text.trim());
+      if (firstText) {
+        pushIssue(
+          issues,
+          E_DESIGN_DOC_TABLE_HEADER_INVALID,
+          'error',
+          '2.1 表间关联块缺少规范表格（或占位「（暂无表间关联）」）',
+          { section: '2.1', line: firstText.no },
+        );
+      }
+    }
+    design.tableRelations = [];
+    return;
+  }
+  const databaseByTable = new Map<string, string>();
+  for (const mapping of design.tableMappings ?? []) {
+    const bare = normalizeDesignTableName(mapping.table);
+    const database = String(mapping.database ?? '').trim().toLowerCase();
+    if (bare && database && !databaseByTable.has(bare)) databaseByTable.set(bare, database);
+  }
+  const resolveRelationTable = (raw: string): string => {
+    const parsed = parseTableReference(raw);
+    if (!parsed?.table) return '';
+    const database = parsed.database || databaseByTable.get(parsed.table) || '';
+    return database ? `${database}.${parsed.table}` : '';
+  };
+  const base = specLabels('tableRelations');
+  const index = columnIndex('tableRelations');
+  const relations: WarehouseDesignTableRelation[] = [];
+  const seen = new Set<string>();
+  for (const table of tables) {
+    if (!sameLabels(table.header, base)) {
+      pushIssue(
+        issues,
+        E_DESIGN_DOC_TABLE_HEADER_INVALID,
+        'error',
+        `2.1 表间关联表列头不符合规范：期望 ${base.join(' | ')}；实际 ${table.header.join(' | ')}`,
+        { section: '2.1', line: table.headerLine },
+      );
+      continue;
+    }
+    for (const row of table.rows) {
+      if (row.cells.length !== base.length) {
+        pushIssue(
+          issues,
+          E_DESIGN_DOC_TABLE_ROW_INVALID,
+          'error',
+          `2.1 表间关联表行列数不符：期望 ${base.length} 列，实际 ${row.cells.length} 列`,
+          { section: '2.1', line: row.line },
+        );
+        continue;
+      }
+      const get = rowGetter(row.cells, index);
+      const code = get('code').trim();
+      if (!code) {
+        pushIssue(issues, E_DESIGN_DOC_CELL_INVALID, 'error', '2.1 表间关联 关联编码 不能为空', { section: '2.1', line: row.line, field: 'code' });
+        continue;
+      }
+      if (seen.has(code.toUpperCase())) {
+        pushIssue(issues, E_DESIGN_DOC_DUPLICATE, 'error', `2.1 表间关联编码重复：${code}`, { section: '2.1', line: row.line, field: 'code' });
+        continue;
+      }
+      const leftRaw = get('leftTable').trim();
+      const rightRaw = get('rightTable').trim();
+      const leftTable = resolveRelationTable(leftRaw);
+      if (!leftTable) {
+        pushIssue(issues, E_DESIGN_DOC_CELL_INVALID, 'error', `2.1 表间关联 ${code} 的左表 "${leftRaw || '<空>'}" 必须是「库.表」`, { section: '2.1', line: row.line, field: 'leftTable' });
+        continue;
+      }
+      const rightTable = resolveRelationTable(rightRaw);
+      if (!rightTable) {
+        pushIssue(issues, E_DESIGN_DOC_CELL_INVALID, 'error', `2.1 表间关联 ${code} 的右表 "${rightRaw || '<空>'}" 必须是「库.表」`, { section: '2.1', line: row.line, field: 'rightTable' });
+        continue;
+      }
+      const leftFields = parseDesignCellList(get('leftFields'));
+      const rightFields = parseDesignCellList(get('rightFields'));
+      if (leftFields.length === 0 || rightFields.length === 0) {
+        pushIssue(issues, E_DESIGN_DOC_CELL_INVALID, 'error', `2.1 表间关联 ${code} 的左字段/右字段不能为空`, { section: '2.1', line: row.line, field: 'leftFields' });
+        continue;
+      }
+      const cardinality = get('cardinality').trim().toUpperCase();
+      if (!cardinality) {
+        pushIssue(issues, E_DESIGN_DOC_CELL_INVALID, 'error', `2.1 表间关联 ${code} 缺少基数 cardinality`, { section: '2.1', line: row.line, field: 'cardinality' });
+        continue;
+      }
+      seen.add(code.toUpperCase());
+      const remark = get('remark').trim();
+      relations.push({
+        code,
+        leftTable,
+        leftFields,
+        rightTable,
+        rightFields,
+        cardinality,
+        ...(remark ? { remark } : {}),
+      });
+    }
+  }
+  relations.sort((left, right) => left.code.localeCompare(right.code));
+  design.tableRelations = relations;
 }
 
 // ── 字段引用 canonical 化 ────────────────────────────────────────────
@@ -1336,30 +1463,37 @@ function parseImplementationMappingsSection(raw: RawSection, model: DesignDocMod
   if (!trimmed || trimmed === '（暂无物理实现映射）') {
     design.cleaningMappings = [];
     design.qualityMappings = [];
+    design.metricTimeBindings = [];
     return;
   }
   const { blocks } = splitH4Blocks(raw.body);
   const cleaningBlock = blocks.find(block => /^2\.8\.1(?:\s|$)/.test(block.title) || block.title.includes('清洗物理映射'));
   const qualityBlock = blocks.find(block => /^2\.8\.2(?:\s|$)/.test(block.title) || block.title.includes('质检物理映射'));
+  const timeBlock = blocks.find(block => /^2\.8\.3(?:\s|$)/.test(block.title) || block.title.includes('指标时间绑定'));
   let cleaningEntries: RowEntry[] = [];
   let qualityEntries: RowEntry[] = [];
+  let timeEntries: RowEntry[] = [];
   if (cleaningBlock) cleaningEntries = collectBlockRows(cleaningBlock, 'cleaningPhysicalMappings', '（暂无清洗物理映射）', issues);
   if (qualityBlock) qualityEntries = collectBlockRows(qualityBlock, 'qualityPhysicalMappings', '（暂无质检物理映射）', issues);
-  if (!cleaningBlock && !qualityBlock) {
-    // 列头匹配兜底：H4 标题缺失时按表头区分两张表。
+  if (timeBlock) timeEntries = collectBlockRows(timeBlock, 'metricTimeBindings', '（暂无指标时间绑定）', issues);
+  if (!cleaningBlock && !qualityBlock && !timeBlock) {
+    // 列头匹配兜底：H4 标题缺失时按表头区分三张表。
     const cleaningSpec = specLabels('cleaningPhysicalMappings');
     const qualitySpec = specLabels('qualityPhysicalMappings');
+    const timeSpec = specLabels('metricTimeBindings');
     for (const table of extractTables(raw.body).tables) {
       if (sameLabels(table.header, cleaningSpec)) {
         cleaningEntries.push(...rowsFromTables([table], 'cleaningPhysicalMappings', issues));
       } else if (sameLabels(table.header, qualitySpec)) {
         qualityEntries.push(...rowsFromTables([table], 'qualityPhysicalMappings', issues));
+      } else if (sameLabels(table.header, timeSpec)) {
+        timeEntries.push(...rowsFromTables([table], 'metricTimeBindings', issues));
       } else {
         pushIssue(
           issues,
           E_DESIGN_DOC_TABLE_HEADER_INVALID,
           'error',
-          `2.8 表格列头不符合规范：期望 ${cleaningSpec.join(' | ')}（或 ${qualitySpec.join(' | ')}）；实际 ${table.header.join(' | ')}`,
+          `2.8 表格列头不符合规范：期望 ${cleaningSpec.join(' | ')}（或 ${qualitySpec.join(' | ')} / ${timeSpec.join(' | ')}）；实际 ${table.header.join(' | ')}`,
           { section: '2.8', line: table.headerLine },
         );
       }
@@ -1387,6 +1521,11 @@ function parseImplementationMappingsSection(raw: RawSection, model: DesignDocMod
     seenCleaning.add(key);
     const sourceTable = get('sourceTable').trim();
     const targetTable = get('targetTable').trim();
+    const actionRaw = get('action').trim();
+    const action = actionRaw ? (normalizeCleaningAction(actionRaw) || actionRaw) : '';
+    const target = get('target').trim();
+    const version = get('version').trim();
+    const params = get('params').trim();
     if (!cleaningRuleByCode.has(ruleCode)) {
       pushIssue(
         issues,
@@ -1400,6 +1539,10 @@ function parseImplementationMappingsSection(raw: RawSection, model: DesignDocMod
       ruleCode,
       ...(sourceTable ? { sourceTable } : {}),
       ...(targetTable ? { targetTable } : {}),
+      ...(action ? { action } : {}),
+      ...(target ? { target } : {}),
+      ...(version ? { version } : {}),
+      ...(params ? { params } : {}),
     });
   }
   design.cleaningMappings = cleaningMappings;
@@ -1424,6 +1567,7 @@ function parseImplementationMappingsSection(raw: RawSection, model: DesignDocMod
     const ruleType = normalizeQualityRuleType(ruleTypeCell) || ruleTypeCell;
     const targetTable = get('targetTable').trim();
     const targetField = get('targetField').trim();
+    const params = get('params').trim();
     if (!qualityRuleByCode.has(ruleCode)) {
       pushIssue(
         issues,
@@ -1438,9 +1582,57 @@ function parseImplementationMappingsSection(raw: RawSection, model: DesignDocMod
       ...(ruleType ? { ruleType } : {}),
       ...(targetTable ? { targetTable } : {}),
       ...(targetField ? { targetField } : {}),
+      ...(params ? { params } : {}),
     });
   }
   design.qualityMappings = qualityMappings;
+
+  const indicatorCodes = new Set(model.indicators.map(item => item.code));
+  const metricTimeBindings: WarehouseDesignMetricTimeBinding[] = [];
+  const seenTimeMetrics = new Set<string>();
+  for (const { get, line } of timeEntries) {
+    const metricCode = get('metricCode').trim();
+    if (!metricCode) {
+      pushIssue(issues, E_DESIGN_DOC_CELL_INVALID, 'error', '2.8.3 指标时间绑定 指标编码 不能为空', { section: '2.8', line, field: 'metricCode' });
+      continue;
+    }
+    const key = metricCode.toLowerCase();
+    if (seenTimeMetrics.has(key)) {
+      pushIssue(issues, E_DESIGN_DOC_MAPPING_DUPLICATE, 'error', `2.8.3 指标时间绑定 指标编码重复：${metricCode}`, { section: '2.8', line, field: 'metricCode' });
+      continue;
+    }
+    seenTimeMetrics.add(key);
+    if (!indicatorCodes.has(metricCode)) {
+      pushIssue(
+        issues,
+        E_DESIGN_DOC_MAPPING_UNKNOWN_RULE,
+        'error',
+        `2.8.3 指标时间绑定 指标编码 ${metricCode} 不在 2.2 指标定义中`,
+        { section: '2.8', line, field: 'metricCode' },
+      );
+    }
+    const field = get('field').trim();
+    const grain = get('grain').trim().toLowerCase();
+    const role = get('role').trim().toLowerCase();
+    const timezone = get('timezone').trim();
+    const alignment = get('alignment').trim();
+    const requiredFilterRaw = get('requiredFilter').trim();
+    if (requiredFilterRaw && !/^(?:true|false)$/i.test(requiredFilterRaw)) {
+      pushIssue(issues, E_DESIGN_DOC_CELL_INVALID, 'error', `2.8.3 指标 ${metricCode} 的必选过滤 "${requiredFilterRaw}" 非法（只允许 true / false）`, { section: '2.8', line, field: 'requiredFilter' });
+    }
+    const remark = get('remark').trim();
+    metricTimeBindings.push({
+      metricCode,
+      field,
+      grain,
+      role,
+      timezone,
+      alignment,
+      requiredFilter: /^true$/i.test(requiredFilterRaw),
+      ...(remark ? { remark } : {}),
+    });
+  }
+  design.metricTimeBindings = metricTimeBindings;
 }
 
 /**
@@ -1450,7 +1642,8 @@ function parseImplementationMappingsSection(raw: RawSection, model: DesignDocMod
  * - cleaningMappings: targetLayer（targetTable 在 tableMappings 中对应的层）、meaning / exception / owner（2.3 条目）
  * - qualityMappings: metricRef / severity / handling / trigger / acceptance / meaning / owner（2.4 条目）
  *
- * 文档持久字段保持原样（ruleCode / sourceTable / targetTable 与 ruleCode / ruleType / targetTable / targetField）。
+ * 文档持久字段保持原样（2.8.1 ruleCode / sourceTable / targetTable / action / target / version / params；
+ * 2.8.2 ruleCode / ruleType / targetTable / targetField / params）。
  */
 export function hydrateDesignMappingDerivations(model: DesignDocModel): DesignDocModel {
   const design = model.design;
@@ -1480,6 +1673,10 @@ export function hydrateDesignMappingDerivations(model: DesignDocModel): DesignDo
           ruleCode,
           ...(mapping.sourceTable ? { sourceTable: mapping.sourceTable } : {}),
           ...(mapping.targetTable ? { targetTable: mapping.targetTable } : {}),
+          ...(mapping.action ? { action: mapping.action } : {}),
+          ...(mapping.target ? { target: mapping.target } : {}),
+          ...(mapping.version ? { version: mapping.version } : {}),
+          ...(mapping.params ? { params: mapping.params } : {}),
           ...(targetLayer ? { targetLayer } : {}),
           ...(meaning ? { meaning } : {}),
           ...(exception ? { exception } : {}),
@@ -1505,6 +1702,7 @@ export function hydrateDesignMappingDerivations(model: DesignDocModel): DesignDo
           ...(mapping.ruleType ? { ruleType: mapping.ruleType } : {}),
           ...(mapping.targetTable ? { targetTable: mapping.targetTable } : {}),
           ...(mapping.targetField ? { targetField: mapping.targetField } : {}),
+          ...(mapping.params ? { params: mapping.params } : {}),
           ...(metricRef ? { metricRef } : {}),
           ...(severity ? { severity } : {}),
           ...(handling ? { handling } : {}),

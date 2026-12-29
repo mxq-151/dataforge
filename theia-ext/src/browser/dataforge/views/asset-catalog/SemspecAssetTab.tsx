@@ -4,8 +4,8 @@
  * ── 数据来源 ────────────────────────────────────────────────
  * 三类资产统一读发布版资源清单（GET /api/semspec/releases/assets）：
  * - 数据指标  → entityType=Metric（口径/单位/刷新/计算式，relations.fromField 指向来源字段）；
- * - 清洗规则  → entityType=CleaningRule,CleaningVersion（ruleCode/action/phase，
- *   relations.targetsField 指向作用字段；版本 sourceTable/rulesetCode + appliesToField/hasRule）；
+ * - 清洗规则  → entityType=CleaningRule（ruleCode/action/phase，
+ *   relations.targetsField 指向作用字段）；
  * - 质检规则  → entityType=QualityRule（ruleType/severity，relations.on 指向表/字段）。
  *
  * entityType 支持逗号分隔多类型，一个页签一次清单请求即可；includePayload=true 时
@@ -171,8 +171,7 @@ const SemspecAssetTab: React.FC<SemspecAssetTabProps> = ({ kind }) => {
     setTotalCount(0);
     try {
       const directory = await loadTableDirectory();
-      // 一个页签一次清单请求：entityType 逗号合并（清洗页签为 CleaningRule,CleaningVersion），
-      // 内容随清单行带回，无需逐条取详情。
+      // 一个页签一次清单请求：entityType 逗号合并，内容随清单行带回，无需逐条取详情。
       const result = await collectPublishedAssets<PublishedAssetVO>(async (offset, limit) => {
         const res = await semspecApi.listPublishedAssets({
           entityType: config.entityTypes.join(','),
@@ -425,41 +424,7 @@ const SemspecAssetTab: React.FC<SemspecAssetTabProps> = ({ kind }) => {
           {chipsSection('可切片维度（sliceableBy）', relList(relations, 'sliceableBy'))}
           {chipsSection('衍生自（derivedFrom）', relList(relations, 'derivedFrom'))}
           {chipsSection('服务场景（serves）', relList(relations, 'serves'))}
-          {chipsSection('使用清洗版本（usesCleaning）', relList(relations, 'usesCleaning'))}
-        </>
-      );
-    }
-
-    if (kind === 'cleaning' && row.entityType === 'CleaningVersion') {
-      return (
-        <>
-          <div className="semspec-panel__badges">
-            {badge(STATUS_LABEL[row.state] || row.state, `semspec-panel__badge--status-${row.state}`)}
-            {tableBadge}
-            {domainBadge}
-            {textOf(payload, 'rulesetCode') && badge(`规则集 ${textOf(payload, 'rulesetCode')}`)}
-            {textOf(payload, 'scope') && badge(`范围 ${textOf(payload, 'scope')}`)}
-            {textOf(payload, 'materialization') && badge(`物化 ${textOf(payload, 'materialization')}`)}
-            {textOf(payload, 'status') && badge(`status ${textOf(payload, 'status')}`)}
-            {badge(`版本 v${row.assetVersion}`)}
-          </div>
-          {textOf(payload, 'specDigest') && (
-            <p className="semspec-panel__description" title={textOf(payload, 'specDigest')}>
-              specDigest {textOf(payload, 'specDigest')}
-            </p>
-          )}
-          {infoGrid([
-            ['sourceTable', textOf(payload, 'sourceTable')],
-            ['outputTable', textOf(payload, 'outputTable')],
-            ['jobRef', textOf(payload, 'jobRef')],
-            ['outputSnapshotPolicy', textOf(payload, 'outputSnapshotPolicy')],
-            ['replaySafe', payload.replaySafe],
-            ['inputSnapshotRef', textOf(payload, 'inputSnapshotRef')]
-          ])}
-          {chipsSection('生效字段（appliesToField）', relList(relations, 'appliesToField'))}
-          {chipsSection('包含规则（hasRule）', relList(relations, 'hasRule'))}
-          {chipsSection('规则集（includes）', relList(relations, 'includes'))}
-          {chipsSection('引擎绑定（bindsEngine）', relList(relations, 'bindsEngine'))}
+          {chipsSection('使用清洗规则（usesCleaning）', relList(relations, 'usesCleaning'))}
         </>
       );
     }

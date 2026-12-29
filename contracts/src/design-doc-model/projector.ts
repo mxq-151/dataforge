@@ -404,6 +404,18 @@ function renderDesignSection(model: DesignDocModel, no: string): string {
       (mapping.sources ?? []).join(DESIGN_LIST_SEPARATOR),
     ]);
     lines.push(mappingRows.length ? tableText(specHeaders('physicalTableMappings'), mappingRows) : '（暂无物理表映射）');
+    lines.push('', '#### 表间关联', '');
+    const relations = [...(model.design?.tableRelations ?? [])].sort((left, right) => String(left.code ?? '').localeCompare(String(right.code ?? '')));
+    const relationRows = relations.map(relation => [
+      relation.code ?? '',
+      relation.leftTable ?? '',
+      (relation.leftFields ?? []).join(DESIGN_LIST_SEPARATOR),
+      relation.rightTable ?? '',
+      (relation.rightFields ?? []).join(DESIGN_LIST_SEPARATOR),
+      relation.cardinality ?? '',
+      relation.remark ?? '',
+    ]);
+    lines.push(relationRows.length ? tableText(specHeaders('tableRelations'), relationRows) : '（暂无表间关联）');
     lines.push('', '通用设计与覆盖原则：', '', ...WAREHOUSE_DESIGN_PRINCIPLES.map((principle, index) => `${index + 1}. ${principle}`));
     return lines.join('\n');
   }
@@ -548,6 +560,10 @@ function renderDesignSection(model: DesignDocModel, no: string): string {
       mapping.ruleCode || '',
       mapping.sourceTable ?? '',
       mapping.targetTable ?? '',
+      mapping.action ?? '',
+      mapping.target ?? '',
+      mapping.version ?? '',
+      mapping.params ?? '',
     ]));
     const cleaningText = cleaningRows.length
       ? tableText(specHeaders('cleaningPhysicalMappings'), cleaningRows)
@@ -562,11 +578,26 @@ function renderDesignSection(model: DesignDocModel, no: string): string {
         ruleType,
         mapping.targetTable ?? '',
         mapping.targetField ?? '',
+        mapping.params ?? '',
       ];
     });
     const qualityText = qualityRows.length
       ? tableText(specHeaders('qualityPhysicalMappings'), qualityRows)
       : '（暂无质检物理映射）';
+    const timeBindings = model.design?.metricTimeBindings ?? [];
+    const timeRows = timeBindings.map(binding => ([
+      binding.metricCode ?? '',
+      binding.field ?? '',
+      binding.grain ?? '',
+      binding.role ?? '',
+      binding.timezone ?? '',
+      binding.alignment ?? '',
+      binding.requiredFilter ? 'true' : 'false',
+      binding.remark ?? '',
+    ]));
+    const timeText = timeRows.length
+      ? tableText(specHeaders('metricTimeBindings'), timeRows)
+      : '（暂无指标时间绑定）';
     return [
       '#### 2.8.1 清洗物理映射',
       '',
@@ -575,6 +606,10 @@ function renderDesignSection(model: DesignDocModel, no: string): string {
       '#### 2.8.2 质检物理映射',
       '',
       qualityText,
+      '',
+      '#### 2.8.3 指标时间绑定',
+      '',
+      timeText,
     ].join('\n');
   }
 

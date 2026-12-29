@@ -359,7 +359,7 @@ describe("新协议锚点（@metric / @metric-time / @metric-drillable / @metric
         code: "olist_m01_gmv",
         computation: { kind: "agg", fn: "sum", fromField: ["dwd_order/pay_amt"] },
         sourceTable: "dwd_order",
-        metricTime: { field: "pay_time", grain: "day", role: "pay" },
+        metricTime: { field: "pay_time", grain: "day", role: "pay", timezone: "America/Sao_Paulo", alignment: "start_inclusive_end_exclusive", requiredFilter: false },
         drillable: ["olist_dim.dim_olist_customer.customer_state"],
       },
       cleaning: [
@@ -371,6 +371,16 @@ describe("新协议锚点（@metric / @metric-time / @metric-drillable / @metric
     expect(skeleton.content).toContain("-- @cleaning: cln_d action=dedupe version=v3 target=row")
     expect(skeleton.content).toContain("-- @metric: olist_m01_gmv")
     expect(skeleton.content).toContain("-- @metric-time: field=pay_time, grain=day, role=pay, timezone=America/Sao_Paulo, alignment=start_inclusive_end_exclusive, required_filter=false")
+    // 缺少时间绑定（2.8.3）时不静默套默认时区/角色，保留占位符由调用方按设计补齐。
+    const missingTime = renderSkeleton({
+      templateId: "etl-dwd-hive-sql",
+      baseline: 12,
+      targetTable: "dwd_olist_order_detail_d",
+      database: "olist_dwd",
+      layer: "dwd",
+      metric: { entityId: "metric:m1", code: "m1", computation: { kind: "agg", fn: "sum", fromField: ["t/a"] } },
+    }, "hive")
+    expect(missingTime.content).toContain("-- @metric-time: field=<column>, grain=<grain>, role=<role>, timezone=<timezone>, alignment=<alignment>, required_filter=<required_filter>")
     expect(skeleton.content).toContain("-- @metric-drillable: olist_dim.dim_olist_customer.customer_state")
     // 列形式 @metric 块必须紧邻输出列：@metric → @metric-time → @metric-drillable → 输出项；同列不再写 @metric-use。
     expect(skeleton.content).toMatch(/-- @metric: olist_m01_gmv\n\s+-- @metric-time: [^\n]+\n\s+-- @metric-drillable: olist_dim\.dim_olist_customer\.customer_state\n\s+sum\(pay_amt\) AS metric_value,/)

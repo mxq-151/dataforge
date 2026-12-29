@@ -156,6 +156,16 @@ describe("docs-agent 系统提示词命名契约（精简版）", () => {
     expect(prompt).toContain("不得通过删除 2.2 指标或改坏设计文档模型规避 SQL 锚点错误")
   })
 
+  it("包含 2.8.3 指标时间绑定、2.8.1 清洗实现语义与 2.1 表间关联/来源约束", () => {
+    expect(prompt).toContain("2.8.3 指标时间绑定")
+    expect(prompt).toContain("表间关联")
+    expect(prompt).toContain("sources 必填")
+    expect(prompt).toContain("metricTimeBindings")
+    expect(prompt).toContain("tableRelations")
+    expect(prompt).toContain("动作/目标/版本/参数")
+    expect(prompt).toContain("2.8.2 质检物理映射的 params")
+  })
+
   it("包含文档先落盘、用户手动回写语料的工作流约束", () => {
     expect(prompt).toContain("文档内容先落盘，不依赖语义规约后端是否已发布")
     expect(prompt).toContain("在文档右键「回写语义规约」手动触发")

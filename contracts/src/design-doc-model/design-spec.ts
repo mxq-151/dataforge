@@ -229,8 +229,12 @@ export const WAREHOUSE_DESIGN_TABLE_SPECS: DesignTableSpec[] = [
       col('ruleCode', '规则编码', '必须存在于 2.3 清洗规则；一条规则只允许一条映射'),
       col('sourceTable', '源表', '「库.表」列表，用「、」分隔；可留空', false),
       col('targetTable', '目标表', '不带库前缀的裸表名（模型 targetTable 原值）'),
+      col('action', '动作', '封闭词表：normalize-type / normalize-format / map-code / convert-unit / handle-outlier / filter-rows / repair-key / fill-missing / dedupe / derive-field / derive-aggregate / derive-window / custom；与 ETL SQL -- @cleaning action= 一致'),
+      col('target', '目标', 'row（filter-rows / dedupe 整行处理）或输出列别名（字段级派生，标识符 [A-Za-z_][A-Za-z0-9_]*）；与 -- @cleaning target= 一致'),
+      col('version', '版本', 'vN 或 vN.M（如 v1 / v2.1）；未声明留空（默认 v1）', false),
+      col('params', '参数', 'JSON 对象字符串（如 {"keys":["order_id"],"keep":"last"}）；未声明留空', false),
     ],
-    rowRule: '一条清洗规则一行，按 cleaningMappings 数组顺序；目标表写裸表名，带库前缀由设计规范告警。',
+    rowRule: '一条清洗规则一行，按 cleaningMappings 数组顺序；动作/目标/版本/参数是 ETL SQL -- @cleaning 锚点的权威来源；目标表写裸表名，带库前缀由设计规范告警。',
   },
   {
     id: 'qualityPhysicalMappings',
@@ -241,8 +245,40 @@ export const WAREHOUSE_DESIGN_TABLE_SPECS: DesignTableSpec[] = [
       col('ruleType', '规则类型', '封闭词表：NOT_NULL / PRIMARY_KEY_UNIQUE / VALUE_RANGE / ROW_COUNT_FLUCTUATION / ROW_COUNT_MOM / UPSTREAM_DOWNSTREAM_RECON / METRIC_CONSISTENCY / VALUE_DOMAIN_CONFORM / UNIQUE_KEY / FOREIGN_KEY / REGEX_FORMAT'),
       col('targetTable', '目标表', '不带库前缀的裸表名'),
       col('targetField', '目标字段', '不带表前缀的裸列名；单字段规则（NOT_NULL/VALUE_RANGE）必填', false),
+      col('params', '参数', 'JSON 对象字符串（如 {"min":0,"max":100} / {"tolerance":0.01}）；未声明留空', false),
     ],
-    rowRule: '一条质检规则一行，按 qualityMappings 数组顺序；规则类型只在 2.8.2 承载（2.4 无规则类型列）。',
+    rowRule: '一条质检规则一行，按 qualityMappings 数组顺序；规则类型只在 2.8.2 承载（2.4 无规则类型列）；参数是检查 SQL 条件阈值的权威来源。',
+  },
+  {
+    id: 'metricTimeBindings',
+    section: '2.8',
+    title: '指标时间绑定',
+    columns: [
+      col('metricCode', '指标编码', '必须存在于 2.2 指标定义；每个指标恰好一条时间绑定'),
+      col('field', '时间字段', '事件时间列名标识符 [A-Za-z_][A-Za-z0-9_]*（来源表列）'),
+      col('grain', '时间粒度', 'minute / hour / day / week / month / quarter / year 之一'),
+      col('role', '时间角色', 'order / pay / ship / refund / snapshot / other 之一'),
+      col('timezone', '时区', 'IANA 时区，如 America/Sao_Paulo / UTC'),
+      col('alignment', '对齐方式', 'start_inclusive_end_exclusive / start_inclusive_end_inclusive'),
+      col('requiredFilter', '必选过滤', 'true / false（指标计算是否强制时间过滤）'),
+      col('remark', '备注', '时间口径说明；未声明留空', false),
+    ],
+    rowRule: '一个指标编码一行，按 2.2 指标顺序；与 ETL SQL -- @metric-time 的 6 键（field/grain/role/timezone/alignment/required_filter）一一对应；2.8.3 只允许这一张表。',
+  },
+  {
+    id: 'tableRelations',
+    section: '2.1',
+    title: '表间关联',
+    columns: [
+      col('code', '关联编码', '关联唯一编码（^[A-Za-z0-9][A-Za-z0-9_.:-]*$），一条关联一行'),
+      col('leftTable', '左表', '规范「库.表」；须在 2.1 物理表映射或已发布资产中'),
+      col('leftFields', '左字段', '左表关联列名，多列用「、」分隔；数量与右字段一致'),
+      col('rightTable', '右表', '规范「库.表」'),
+      col('rightFields', '右字段', '右表关联列名，多列用「、」分隔'),
+      col('cardinality', '基数', '1:1 / 1:N / N:1 / N:M 之一（左:右）'),
+      col('remark', '备注', '关联语义/过滤条件说明；未声明留空', false),
+    ],
+    rowRule: '一条跨表关联一行，按关联编码排序；DWS/ADS 跨表 join 必须在此声明左右表、关联键与基数；2.1 只允许「数仓分层」「物理表映射」「表间关联」三张表。',
   },
 ];
 
@@ -683,10 +719,33 @@ export function resolveQualityDesignFields(
 const SINGLE_FIELD_QUALITY_TYPES = new Set(['NOT_NULL', 'VALUE_RANGE']);
 const METRIC_ADDITIVITIES = new Set(['additive', 'semi_additive', 'non_additive']);
 const METRIC_DIRECTIONS = new Set(['higher_better', 'lower_better', 'neutral', 'target_range']);
-const CLEANING_CLOSED_ACTIONS = new Set([
+export const CLEANING_ACTION_VALUES = [
   'normalize-type', 'normalize-format', 'map-code', 'convert-unit', 'handle-outlier', 'filter-rows',
   'repair-key', 'fill-missing', 'dedupe', 'derive-field', 'derive-aggregate', 'derive-window', 'custom',
-]);
+] as const;
+const CLEANING_CLOSED_ACTIONS = new Set<string>(CLEANING_ACTION_VALUES);
+const CLEANING_ROW_ACTIONS = new Set(['filter-rows', 'dedupe']);
+export const TABLE_RELATION_CARDINALITIES = ['1:1', '1:N', 'N:1', 'N:M'] as const;
+const TABLE_RELATION_CARDINALITY_SET = new Set<string>(TABLE_RELATION_CARDINALITIES);
+const DESIGN_IDENTIFIER_PATTERN = /^[A-Za-z_][A-Za-z0-9_]*$/;
+const DESIGN_TIMEZONE_PATTERN = /^(?:UTC|[A-Za-z_]+(?:\/[A-Za-z0-9_+-]+)+)$/;
+const CLEANING_VERSION_PATTERN = /^v\d+(\.\d+)?$/;
+
+/** 校验 JSON 对象字符串（空对象也合法）；返回错误描述或 null。 */
+export function validateJsonObjectCell(raw: unknown): string | null {
+  const text = String(raw ?? '').trim();
+  if (!text) return null;
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(text);
+  } catch (error) {
+    return `不是合法 JSON：${error instanceof Error ? error.message : String(error)}`;
+  }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    return '必须是 JSON 对象（{...}），不能是数组或标量';
+  }
+  return null;
+}
 
 // ── v1.29 值域 / 指标下钻约束 / 字段层级规范校验 ────────────────────
 
@@ -2516,6 +2575,14 @@ export function warehouseDesignSpecIssues(model: DesignDocModel): WarehouseDesig
         );
       }
     }
+    const layerLower = String(mapping.layer ?? '').trim().toLowerCase();
+    const declaredSources = (mapping.sources ?? []).map(source => String(source ?? '').trim()).filter(Boolean);
+    if ((layerLower === 'dws' || layerLower === 'ads') && declaredSources.length === 0) {
+      push(
+        'error', 'mapping-sources-missing', 'tableMappings', mapping.code,
+        `表映射 ${mapping.code}（${layerLower}.${rawTable}）缺少上游来源 sources：${layerLower} 层表必须声明至少一个来源表（「库.表」列表）`,
+      );
+    }
   }
 
   const activeCleaning = new Map(model.cleaningRules.map(item => [item.code, item]));
@@ -2577,7 +2644,41 @@ export function warehouseDesignSpecIssues(model: DesignDocModel): WarehouseDesig
         );
       }
     }
-    // 2.3 仅保留规则元数据；实现表达式 SQL 由 ETL SQL 的 @cleaning 锚点承接。
+    // 2.8.1 清洗实现元数据：动作/目标/版本/参数是 ETL SQL -- @cleaning 锚点的权威来源。
+    const ruleFields = rule?.fields ?? {};
+    const actionRaw = String(mapping.action ?? ruleFields.action ?? ruleFields.phase ?? '').trim();
+    const action = normalizeCleaningAction(actionRaw) || actionRaw;
+    if (!action) {
+      push('error', 'cleaning-action-missing', 'cleaningMappings', ruleCode,
+        `清洗规则 ${ruleCode} 缺少 2.8.1 动作 action（必填：normalize-type / map-code / filter-rows / dedupe 等封闭词表）`);
+    } else if (!CLEANING_CLOSED_ACTIONS.has(action)) {
+      push('error', 'invalid-cleaning-action', 'cleaningMappings', ruleCode,
+        `清洗规则 ${ruleCode} 的动作 "${actionRaw}" 不在封闭词表（${CLEANING_ACTION_VALUES.join(' / ')}）`);
+    }
+    const isRowAction = CLEANING_ROW_ACTIONS.has(action);
+    const declaredTarget = String(mapping.target ?? '').trim();
+    const fallbackTarget = isRowAction ? 'row' : (normalizeColumnNames(ruleFields.targetFields ?? ruleFields.targetField)[0] ?? '');
+    const target = declaredTarget || fallbackTarget;
+    if (!target) {
+      push('error', 'cleaning-target-missing', 'cleaningMappings', ruleCode,
+        `清洗规则 ${ruleCode} 缺少 2.8.1 目标 target（整行动作写 row，字段级动作写输出列别名）`);
+    } else if (isRowAction && target !== 'row') {
+      push('error', 'cleaning-target-invalid', 'cleaningMappings', ruleCode,
+        `清洗规则 ${ruleCode} 的动作 ${action} 为整行处理：target 必须为 row（当前 ${target}）`);
+    } else if (!isRowAction && !DESIGN_IDENTIFIER_PATTERN.test(target)) {
+      push('error', 'cleaning-target-invalid', 'cleaningMappings', ruleCode,
+        `清洗规则 ${ruleCode} 的目标 "${target}" 非法：字段级动作必须写输出列别名（标识符 [A-Za-z_][A-Za-z0-9_]*）或 row`);
+    }
+    const versionRaw = String(mapping.version ?? '').trim();
+    if (versionRaw && !CLEANING_VERSION_PATTERN.test(versionRaw)) {
+      push('error', 'cleaning-version-invalid', 'cleaningMappings', ruleCode,
+        `清洗规则 ${ruleCode} 的版本 "${versionRaw}" 非法（只允许 vN 或 vN.M，如 v1 / v2.1）`);
+    }
+    const cleaningParamsIssue = validateJsonObjectCell(mapping.params);
+    if (cleaningParamsIssue) {
+      push('error', 'cleaning-params-invalid', 'cleaningMappings', ruleCode,
+        `清洗规则 ${ruleCode} 的 2.8.1 参数非法：${cleaningParamsIssue}`);
+    }
   }
 
   const activeQuality = new Map(model.qualityRules.map(item => [item.code, item]));
@@ -2592,6 +2693,11 @@ export function warehouseDesignSpecIssues(model: DesignDocModel): WarehouseDesig
       );
     }
     seenQuality.add(key);
+    const qualityParamsIssue = validateJsonObjectCell(mapping.params);
+    if (qualityParamsIssue) {
+      push('error', 'quality-params-invalid', 'qualityMappings', ruleCode,
+        `质检规则 ${ruleCode} 的 2.8.2 参数非法：${qualityParamsIssue}`);
+    }
     const rule = activeQuality.get(ruleCode);
     if (!rule) {
       push(
@@ -2710,8 +2816,114 @@ export function warehouseDesignSpecIssues(model: DesignDocModel): WarehouseDesig
     if (action && !CLEANING_CLOSED_ACTIONS.has(action)) {
       push(
         'error', 'invalid-cleaning-action', 'cleaningRules', rule.code,
-        `清洗规则 ${rule.code} 的动作 "${actionRaw}" 不在封闭词表（normalize-type / normalize-format / map-code / convert-unit / handle-outlier / filter-rows / repair-key / fill-missing / dedupe / derive-field / derive-aggregate / derive-window / custom）`,
+        `清洗规则 ${rule.code} 的动作 "${actionRaw}" 不在封闭词表（${CLEANING_ACTION_VALUES.join(' / ')}）`,
       );
+    }
+  }
+
+  // 2.8.3 指标时间绑定：每个 2.2 指标必须有且仅有一条合法绑定，供 code-agent 写 @metric-time。
+  const indicatorCodes = new Set(model.indicators.map(item => String(item.code ?? '').trim()));
+  const boundMetrics = new Set<string>();
+  for (const binding of design.metricTimeBindings ?? []) {
+    const metricCode = String(binding.metricCode ?? '').trim();
+    if (!metricCode) {
+      push('error', 'metric-time-binding-metric-missing', 'metricTimeBindings', '', '2.8.3 指标时间绑定缺少指标编码 metricCode');
+      continue;
+    }
+    if (boundMetrics.has(metricCode)) {
+      push('error', 'duplicate-metric-time-binding', 'metricTimeBindings', metricCode,
+        `指标 ${metricCode} 存在多条 2.8.3 时间绑定（一个指标只允许一行）`);
+    }
+    boundMetrics.add(metricCode);
+    if (!indicatorCodes.has(metricCode)) {
+      push('error', 'metric-time-binding-unknown-metric', 'metricTimeBindings', metricCode,
+        `2.8.3 指标时间绑定的指标编码 ${metricCode} 不在 2.2 指标定义中`);
+    }
+    const field = String(binding.field ?? '').trim();
+    if (!DESIGN_IDENTIFIER_PATTERN.test(field)) {
+      push('error', 'metric-time-field-invalid', 'metricTimeBindings', metricCode,
+        `指标 ${metricCode} 的时间字段 "${field || '<空>'}" 非法：必须是列名标识符 [A-Za-z_][A-Za-z0-9_]*`);
+    }
+    const grain = String(binding.grain ?? '').trim();
+    if (!(METRIC_TIME_GRAINS as readonly string[]).includes(grain)) {
+      push('error', 'metric-time-grain-invalid', 'metricTimeBindings', metricCode,
+        `指标 ${metricCode} 的时间粒度 "${grain || '<空>'}" 非法（只允许 ${METRIC_TIME_GRAINS.join(' / ')}）`);
+    }
+    const role = String(binding.role ?? '').trim();
+    if (!(EVENT_TIME_ROLES as readonly string[]).includes(role)) {
+      push('error', 'metric-time-role-invalid', 'metricTimeBindings', metricCode,
+        `指标 ${metricCode} 的时间角色 "${role || '<空>'}" 非法（只允许 ${EVENT_TIME_ROLES.join(' / ')}）`);
+    }
+    const timezone = String(binding.timezone ?? '').trim();
+    if (!DESIGN_TIMEZONE_PATTERN.test(timezone)) {
+      push('error', 'metric-time-timezone-invalid', 'metricTimeBindings', metricCode,
+        `指标 ${metricCode} 的时区 "${timezone || '<空>'}" 非法：必须写 IANA 时区（如 America/Sao_Paulo 或 UTC）`);
+    }
+    const alignment = String(binding.alignment ?? '').trim();
+    if (!(TIME_BINDING_ALIGNMENTS as readonly string[]).includes(alignment)) {
+      push('error', 'metric-time-alignment-invalid', 'metricTimeBindings', metricCode,
+        `指标 ${metricCode} 的对齐方式 "${alignment || '<空>'}" 非法（只允许 ${TIME_BINDING_ALIGNMENTS.join(' / ')}）`);
+    }
+  }
+  for (const item of model.indicators) {
+    const code = String(item.code ?? '').trim();
+    if (!code || boundMetrics.has(code)) continue;
+    push('error', 'metric-time-binding-missing', 'metricTimeBindings', code,
+      `指标 ${code} 缺少 2.8.3 指标时间绑定（每个指标必须声明 field/grain/role/timezone/alignment/requiredFilter）`);
+  }
+
+  // 2.1 表间关联：左右表规范引用、关联键列名、键数量与基数封闭词表。
+  const relationCodes = new Set<string>();
+  for (const relation of design.tableRelations ?? []) {
+    const code = String(relation.code ?? '').trim();
+    if (!code) {
+      push('error', 'relation-code-missing', 'tableRelations', '', '2.1 表间关联缺少关联编码 code');
+      continue;
+    }
+    const codeKey = code.toUpperCase();
+    if (relationCodes.has(codeKey)) {
+      push('error', 'duplicate-table-relation', 'tableRelations', code, `表间关联编码重复：${code}`);
+      continue;
+    }
+    relationCodes.add(codeKey);
+    const leftFields = (relation.leftFields ?? []).map(field => String(field ?? '').trim()).filter(Boolean);
+    const rightFields = (relation.rightFields ?? []).map(field => String(field ?? '').trim()).filter(Boolean);
+    for (const [side, tableRef, fields] of [
+      ['左表', relation.leftTable, leftFields],
+      ['右表', relation.rightTable, rightFields],
+    ] as const) {
+      const rawTable = String(tableRef ?? '').trim();
+      if (!isCanonicalTableReference(rawTable)) {
+        push('error', 'relation-table-invalid', 'tableRelations', code,
+          `关联 ${code} 的${side} "${rawTable || '<空>'}" 不是规范「库.表」（真实数据库名.物理表名）`);
+      } else {
+        const bare = normalizeDesignTableName(rawTable);
+        const expectedDb = tableDatabaseIndex.get(bare);
+        const declaredDb = parseTableReference(rawTable)?.database;
+        if (expectedDb && declaredDb && declaredDb !== expectedDb) {
+          push('error', 'relation-table-database-mismatch', 'tableRelations', code,
+            `关联 ${code} 的${side} ${rawTable} 的数据库 ${declaredDb} 与表映射 database=${expectedDb} 不一致`);
+        }
+      }
+      if (fields.length === 0) {
+        push('error', 'relation-fields-missing', 'tableRelations', code,
+          `关联 ${code} 的${side}字段不能为空（写裸列名，多列用「、」分隔）`);
+      }
+      for (const field of fields) {
+        if (!DESIGN_IDENTIFIER_PATTERN.test(field)) {
+          push('error', 'relation-field-invalid', 'tableRelations', code,
+            `关联 ${code} 的${side}字段 "${field}" 非法：必须写裸列名（标识符 [A-Za-z_][A-Za-z0-9_]*）`);
+        }
+      }
+    }
+    if (leftFields.length > 0 && rightFields.length > 0 && leftFields.length !== rightFields.length) {
+      push('error', 'relation-fields-mismatch', 'tableRelations', code,
+        `关联 ${code} 的左右关联键数量不一致（左 ${leftFields.length} 列，右 ${rightFields.length} 列）`);
+    }
+    const cardinality = String(relation.cardinality ?? '').trim().toUpperCase();
+    if (!TABLE_RELATION_CARDINALITY_SET.has(cardinality)) {
+      push('error', 'relation-cardinality-invalid', 'tableRelations', code,
+        `关联 ${code} 的基数 "${relation.cardinality || '<空>'}" 非法（只允许 ${TABLE_RELATION_CARDINALITIES.join(' / ')}，左:右）`);
     }
   }
   return issues;

@@ -682,7 +682,7 @@ dw_batch_id
 
 - 分层表保留「层编码 | 层名称 | 职责定义 | 选层判据 | 本层表数 | 本层物理表」，解析只取 `层编码` 与 `职责定义`；其余列与表后的「通用设计与覆盖原则」为派生展示，不进入模型。
 - 粒度词典为可选块（`#### 粒度词典` + json 代码围栏，内容为 `{ "entities": [...], "rollups": [...] }` 的 JSON），仅在 `grainVocabulary` 非空时输出；块存在但 JSON 非法报 `E_DESIGN_DOC_GRAIN_VOCAB_INVALID`。
-- 2.1 物理表映射表（`#### 物理表映射`）承载 `tableMappings` 全字段：
+- 2.1 物理表映射表（`#### 物理表映射`）承载 `tableMappings` 全字段（`dws` / `ads` 表映射的 `sources` 必填，至少一个上游表「库.表」，缺失报 `mapping-sources-missing`）：
 
   | 列 | 对应模型字段 | 说明 |
   |---|---|---|
@@ -696,6 +696,7 @@ dw_batch_id
   | 来源 | `sources` | 「、」分隔的上游表「库.表」列表，可选 |
 
 - 行顺序：按层顺序 `ods→dwd→dws→ads→dim→dqc→tmp`、同层按表名字典序；无映射时输出 `（暂无物理表映射）`。物理表映射由 `docs_designDoc` 的 `operation=design` 维护，不再落 JSON 模型。
+- 2.1 表间关联表（`#### 表间关联`，承载 `design.tableRelations`）：固定 7 列 `关联编码 | 左表 | 左字段 | 右表 | 右字段 | 基数 | 备注`；左右表写「库.表」、左右字段写裸列名（多列用「、」分隔，数量一致）、基数为 `1:1 / 1:N / N:1 / N:M`（左:右）；跨表 join 必须在此声明；无关联时输出 `（暂无表间关联）`。
 
 ### 9.1 2.2 指标定义（固定 16 列；可选扩展为 18 列）
 
@@ -721,8 +722,8 @@ dw_batch_id
 
 - 规则编码 `^[a-z][a-z0-9_]*$`，与 ETL SQL `-- @cleaning:` 编码一致且双向闭环。
 - 业务含义必填（自然语言说明业务目的/作用对象/预期结果，覆盖清洗、转换、过滤）；备注必填。
-- 不再写动作/清洗版本/执行顺序/目标表/目标字段层级/参数列；实现元数据由 ETL SQL 锚点承接：`-- @cleaning: <ruleCode> action=<action> version=<vN> target=<outputAlias|row> [params=<JSON>]`（`version` 匹配 `^v\d+(\.\d+)?$`；`filter-rows`/`dedupe` 的 `target` 必须为 `row`；执行顺序由锚点所在语句顺序决定）。
-- **2.3 是清洗规则业务字段的唯一权威**（`meaning / exception / owner / remark`）；物理落点在 2.8.1 清洗物理映射（`ruleCode` 唯一、`targetLayer` 不提交，由 `targetTable` 反查 2.1 物理表映射得到）。
+- 2.3 不写动作/版本/目标/参数列：清洗实现元数据（`action` / `target` / `version` / `params`）统一在 2.8.1 清洗物理映射声明，并由 ETL SQL 锚点承接：`-- @cleaning: <ruleCode> action=<action> version=<vN> target=<outputAlias|row> [params=<JSON>]`（`version` 匹配 `^v\d+(\.\d+)?$`；`filter-rows`/`dedupe` 的 `target` 必须为 `row`；执行顺序由锚点所在语句顺序决定）。
+- **2.3 是清洗规则业务字段的唯一权威**（`meaning / exception / owner / remark`）；物理落点与实现元数据在 2.8.1 清洗物理映射（`ruleCode` 唯一、`targetLayer` 不提交，由 `targetTable` 反查 2.1 物理表映射得到）。
 
 ### 9.3 2.4 质检规则（固定 10 列）
 
@@ -757,14 +758,17 @@ dw_batch_id
 
 ### 9.6 2.8 物理实现映射（说明性章节，投影托管）
 
-> 设计期权威：清洗/质检的物理落点在设计文档 2.8 声明；实现期元数据（`action / params / version`、规则参数等）由 SQL 锚点（`-- @cleaning` / `-- @quality`）承接并做交叉校验。
+> 设计期权威：清洗/质检的物理落点与实现元数据（`action / target / version / params`、质检参数）以及指标时间绑定统一在设计文档 2.8 声明；code-agent 直接消费，SQL 锚点（`-- @cleaning` / `-- @quality` / `-- @metric-time`）与 2.8 一致并由语料预检做交叉校验。
 
-- 2.8.1 清洗物理映射（`#### 2.8.1 清洗物理映射`）：固定 3 列 `规则编码 | 源表 | 目标表`。
+- 2.8.1 清洗物理映射（`#### 2.8.1 清洗物理映射`）：固定 7 列 `规则编码 | 源表 | 目标表 | 动作 | 目标 | 版本 | 参数`。
   - `ruleCode` 必填且必须存在于 2.3；源表为「库.表」列表（「、」分隔，可留空）；目标表为不带库前缀的裸表名。
-- 2.8.2 质检物理映射（`#### 2.8.2 质检物理映射`）：固定 4 列 `规则编码 | 规则类型 | 目标表 | 目标字段`。
-  - `ruleCode` 必填且必须存在于 2.4；规则类型取封闭词表（`NOT_NULL` / `PRIMARY_KEY_UNIQUE` / `VALUE_RANGE` / `ROW_COUNT_FLUCTUATION` / `ROW_COUNT_MOM` / `UPSTREAM_DOWNSTREAM_RECON` / `METRIC_CONSISTENCY` / `VALUE_DOMAIN_CONFORM` / `UNIQUE_KEY` / `FOREIGN_KEY` / `REGEX_FORMAT`）；目标表为裸表名；目标字段为裸列名（单字段规则如 `NOT_NULL` / `VALUE_RANGE` 必填）。
+  - 动作取封闭词表（`normalize-type / normalize-format / map-code / convert-unit / handle-outlier / filter-rows / repair-key / fill-missing / dedupe / derive-field / derive-aggregate / derive-window / custom`，缺失报 `cleaning-action-missing`，非法报 `invalid-cleaning-action`）；目标写 `row`（`filter-rows` / `dedupe` 必须为 `row`）或输出列别名（字段级动作，标识符 `[A-Za-z_][A-Za-z0-9_]*`，缺失/非法报 `cleaning-target-missing` / `cleaning-target-invalid`）；版本可留空（默认 `v1`），填写须匹配 `^v\d+(\.\d+)?$`（否则 `cleaning-version-invalid`）；参数为 JSON 对象字符串，可留空（非法报 `cleaning-params-invalid`）。
+- 2.8.2 质检物理映射（`#### 2.8.2 质检物理映射`）：固定 5 列 `规则编码 | 规则类型 | 目标表 | 目标字段 | 参数`。
+  - `ruleCode` 必填且必须存在于 2.4；规则类型取封闭词表（`NOT_NULL` / `PRIMARY_KEY_UNIQUE` / `VALUE_RANGE` / `ROW_COUNT_FLUCTUATION` / `ROW_COUNT_MOM` / `UPSTREAM_DOWNSTREAM_RECON` / `METRIC_CONSISTENCY` / `VALUE_DOMAIN_CONFORM` / `UNIQUE_KEY` / `FOREIGN_KEY` / `REGEX_FORMAT`）；目标表为裸表名；目标字段为裸列名（单字段规则如 `NOT_NULL` / `VALUE_RANGE` 必填）；参数为 JSON 对象字符串（如范围上下界/波动阈值/对账容差），可留空（非法报 `quality-params-invalid`），是检查 SQL 条件阈值的权威来源。
+- 2.8.3 指标时间绑定（`#### 2.8.3 指标时间绑定`）：固定 8 列 `指标编码 | 时间字段 | 时间粒度 | 时间角色 | 时区 | 对齐方式 | 必选过滤 | 备注`。
+  - 每个 2.2 指标必须恰好一行（缺失报 `metric-time-binding-missing`，重复报 `duplicate-metric-time-binding`，未知指标报 `metric-time-binding-unknown-metric`）；字段须为列名标识符 `[A-Za-z_][A-Za-z0-9_]*`（preflight 结合来源表列清单校验存在性）；粒度取 `minute/hour/day/week/month/quarter/year`；角色取 `order/pay/ship/refund/snapshot/other`；时区写 IANA 时区（如 `America/Sao_Paulo` / `UTC`）；对齐方式取 `start_inclusive_end_exclusive` / `start_inclusive_end_inclusive`；必选过滤写 `true` / `false`。与 ETL SQL `-- @metric-time` 的 6 键一一对应。
 - **`ruleCode` 是映射唯一键**：一条规则只允许一行映射（重复报 `duplicate-cleaning-mapping` / `duplicate-quality-mapping`）；映射不再有独立编码（`mapping.code` 已删除）。**`targetLayer` 不落文档**：解析时由 `targetTable` 反查 2.1 物理表映射得到（查不到为空串）。
-- 一张映射表为空时输出占位符 `（暂无清洗物理映射）` / `（暂无质检物理映射）`。
+- 一张映射表为空时输出占位符 `（暂无清洗物理映射）` / `（暂无质检物理映射）` / `（暂无指标时间绑定）`。
 
 ### 9.7 ETL / 质检 SQL 锚点协议
 

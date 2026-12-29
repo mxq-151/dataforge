@@ -235,7 +235,6 @@ describe('资源类型清单', () => {
       'Metric',
       'ValueDomain',
       'CleaningRule',
-      'CleaningVersion',
       'QualityRule'
     ]);
   });
@@ -376,7 +375,6 @@ describe('域展开：资源类型与域归属', () => {
         ['SourceEntity', false],
         ['Metric', true],
         ['CleaningRule', true],
-        ['CleaningVersion', true],
         ['QualityRule', true]
       ]
     );
@@ -427,14 +425,10 @@ describe('域展开：资源类型与域归属', () => {
     assert.deepEqual(resolveDomainsFor('Metric', 'metric:orphan', detailOf('metric:orphan', {})), []);
   });
 
-  test('清洗规则 targetsField、清洗版本 appliesToField/sourceTable、质检规则 on', () => {
+  test('清洗规则 targetsField、质检规则 on', () => {
     assert.deepEqual(
       resolveDomainsFor('CleaningRule', 'cleaning:r1', detailOf('cleaning:r1', { targetsField: [`${TABLE2}/customer_id`] })),
       ['customer']
-    );
-    assert.deepEqual(
-      resolveDomainsFor('CleaningVersion', 'cleaning:v1', detailOf('cleaning:v1', { appliesToField: [FIELD] })),
-      ['sales']
     );
     assert.deepEqual(
       resolveDomainsFor('QualityRule', 'qualityrule:q1', detailOf('qualityrule:q1', { on: [TABLE] })),
@@ -455,7 +449,7 @@ describe('域展开：按域分组', () => {
       { entityType: 'SourceEntity', assetId: 'table:a/b', domainCodes: ['sales'] },
       { entityType: 'SourceEntity', assetId: 'table:c/d', domainCodes: ['customer'] },
       { entityType: 'QualityRule', assetId: 'qualityrule:q1', domainCodes: ['customer'] },
-      { entityType: 'CleaningVersion', assetId: 'cleaning:v1', domainCodes: [] }
+      { entityType: 'QualityRule', assetId: 'qualityrule:q2', domainCodes: [] }
     ];
     const sales = buildDomainGroups(entries, 'sales');
     assert.deepEqual(sales.map(g => g.entityType), ['SourceEntity', 'Metric']);
@@ -466,7 +460,7 @@ describe('域展开：按域分组', () => {
     assert.deepEqual(customer.map(g => g.entityType), ['SourceEntity', 'QualityRule']);
 
     const unclassified = buildDomainGroups(entries, null);
-    assert.deepEqual(unclassified.map(g => g.entityType), ['CleaningVersion']);
+    assert.deepEqual(unclassified.map(g => g.entityType), ['QualityRule']);
   });
 
   test('多域条目出现在其归属的每个域下', () => {

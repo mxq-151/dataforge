@@ -4,7 +4,7 @@
  *
  * 背景：v1.28 统一九类资源为 name/remark 并移除 code/ruleCode/entityCode/relationCode/
  * canonicalName 等编码属性，删除 MetricIntentPolicy。存量资产按旧模型写入，需要：
- *   1. delete   删除按文档回写的规则资产（Metric/CleaningRule/QualityRule/CleaningVersion）
+ *   1. delete   删除按文档回写的规则资产（Metric/CleaningRule/QualityRule）
  *              与已废弃的 MetricIntentPolicy；
  *   2. migrate  原地迁移保留资产（Concept/BusinessEntity/BusinessRelation/Dimension/
  *              DimensionLevel）的 payload 字段命名（名称统一 name，去编码字段）；
@@ -146,7 +146,7 @@ async function backupAll(entityTypes) {
 }
 
 // ── Phase 1：删除按旧规范写入的规则资产 ───────────────────────────
-const DELETE_TYPES = ['Metric', 'CleaningRule', 'QualityRule', 'CleaningVersion', 'MetricIntentPolicy'];
+const DELETE_TYPES = ['Metric', 'CleaningRule', 'QualityRule', 'MetricIntentPolicy'];
 
 async function phaseDelete() {
   for (const entityType of DELETE_TYPES) {
@@ -263,7 +263,7 @@ async function phaseVerify() {
   const counts = {};
   for (const entityType of ['Concept', 'BusinessDomain', 'SemanticBinding', 'BusinessEntity',
     'BusinessRelation', 'Dimension', 'DimensionLevel', 'SourceEntity', 'SourceField',
-    'Metric', 'CleaningRule', 'CleaningVersion', 'QualityRule', 'MetricIntentPolicy',
+    'Metric', 'CleaningRule', 'QualityRule', 'MetricIntentPolicy',
     'DataTask', 'LineageEdge']) {
     const heads = await listIds(entityType, false);
     counts[entityType] = heads.length;

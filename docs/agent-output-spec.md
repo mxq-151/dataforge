@@ -23,13 +23,13 @@
 | 部分 | 章节 | 内容与格式 |
 |---|---|---|
 | 1. 分析需求 | 1.1~1.7 | 业务语言、面向业务方；禁止物理分层、物理表名、引擎、字段类型、SQL、字段级实现或资产 ID。1.4 使用方式、1.5 验收标准、1.7 待确认问题索引由 `docs_designDoc` 写入 / 投影；1.1 业务背景与目标、1.2 数据现状与数据探索、1.3 业务域与主题划分、1.6 时效、口径与假设自由叙述；不再建指标/清洗/质检表格 |
-| 2. 数仓设计 | 2.1 | 数仓分层 + 「物理表映射」表（映射编码 \| 交付对象 \| 分层 \| 物理表（库.表）\| 粒度 \| 引擎 \| 物化指标 \| 来源）；可选粒度词典块；说明性章节，后端不解析 |
+| 2. 数仓设计 | 2.1 | 数仓分层 + 「物理表映射」表（映射编码 \| 交付对象 \| 分层 \| 物理表（库.表）\| 粒度 \| 引擎 \| 物化指标 \| 来源；dws/ads 的 sources 必填）+ 「表间关联」表（关联编码 \| 左表 \| 左字段 \| 右表 \| 右字段 \| 基数 \| 备注；基数 1:1/1:N/N:1/N:M）；可选粒度词典块；说明性章节，后端不解析 |
 | | 2.2 | 指标定义：单表固定 16 列（指标编码、指标名称、指标别名、业务域/主题、业务定义、单位、统计粒度、来源表、目标表、可加性、指标方向、舍入精度、可下钻维度、下钻路径、负责人、备注）；仅存在多来源 `sourceSpec` 或窗口派生指标时，在备注后追加「派生方式、窗口规格」两列扩为 18 列 |
 | | 2.3 | 数据清洗：单表固定 6 列（规则编码、规则名称、业务含义、异常处理说明、负责人、备注） |
 | | 2.4 | 质检规则：单表固定 10 列（规则编码、规则名称、业务含义、严重级别、处置动作、触发方式、验收标准、metricRef、负责人、备注） |
 | | 2.5 | 值域定义：单表固定 8 列（值域编码、值域名称、值类型、值域来源、枚举值、引用表、引用字段、备注） |
 | | 2.6 / 2.7 | 字段层级（子字段、父字段、备注）、字段别名（字段、字段别名、备注）；字段引用统一「库.表.列」三段式 |
-| | 2.8 | 物理实现映射（说明性章节，后端不解析）：2.8.1 清洗物理映射（规则编码 \| 源表 \| 目标表）、2.8.2 质检物理映射（规则编码 \| 规则类型 \| 目标表 \| 目标字段） |
+| | 2.8 | 物理实现映射（说明性章节，后端不解析）：2.8.1 清洗物理映射（规则编码 \| 源表 \| 目标表 \| 动作 \| 目标 \| 版本 \| 参数）、2.8.2 质检物理映射（规则编码 \| 规则类型 \| 目标表 \| 目标字段 \| 参数）、2.8.3 指标时间绑定（指标编码 \| 时间字段 \| 时间粒度 \| 时间角色 \| 时区 \| 对齐方式 \| 必选过滤 \| 备注，每个 2.2 指标必须一行） |
 
 - **通用写法约束**：2.2~2.7 每节只允许一张表；可选单元格未声明一律留空，禁止写「—」「-」「无」；2.2 / 2.3 / 2.4 的备注必填；指标编码、规则编码、值域编码统一 `^[a-z][a-z0-9_]*$`，与 SQL 锚点编码一致。
 - **门禁**：写入后统一 `docs_designDoc operation=validate`，收尾执行一次 `finalize`；本地 preflight 与后端语料 dry-run 存在阻断级错误时拒绝定稿，基于上一版本快照的「静默改口径」只给告警不阻断。
@@ -39,6 +39,7 @@
 - **路径**：`ddl/<engine>/<库名>/<表名>.sql`。`<engine>` 只取存储引擎 `hive / doris / starrocks / clickhouse / mysql / pg`（Flink/Spark 是计算引擎，不作为 DDL 目录）；库目录取 `tableMappings[].database` / `@entity` 的库名。
 - **文件规则**：一表一文件、文件名 = 表名、每文件仅一条 `CREATE TABLE`；文件头必须带 `-- @entity: <库>.<表>` 与 `-- @layer: <层>`；同一张表只写一种引擎，不得跨文件 / 跨引擎重复建表，不得覆盖源表 `*_ods.sql`。
 - **引擎结构**：Hive 用 `TBLPROPERTIES` + `PARTITIONED BY (dt STRING)` + `STORED AS PARQUET`；Doris / StarRocks 用键模型 + `PROPERTIES`（`ENGINE=OLAP` + `DISTRIBUTED BY HASH`）；ClickHouse 用 `MergeTree + ORDER BY + COMMENT JSON`；MySQL / PG 用原生 `PRIMARY KEY / FOREIGN KEY` + 表 `COMMENT JSON`（PG 用 `COMMENT ON TABLE ... IS JSON`）。`table_type` 按层取 `dim→dim`、`dwd→fact`、`dws·ads→other`。
+- **强制门禁**：2.1 中所有非 ODS 表映射必须在工作区存在对应目标表 DDL（`mapping-table-without-artifact` 为 error）；目标表列清单、主键、分区键以 DDL 为准，`code_taskPackage.tableSchemas` 会返回解析结果。
 
 ### 1.3 版本与语义规约边界
 
@@ -69,6 +70,7 @@
   - `-- @cleaning: <ruleCode> action=<封闭动作> version=<vN|vN.M> target=<outputAlias|row> [params=<JSON>]`，`filter-rows / dedupe` 必须 `target=row`；
   - 质检 SQL 用 `-- @quality: <ruleCode> type=<ruleType> target=<db.table> [fields=<col,...>] [metricRef=<metricCode>]`，仅允许这四个键。
 - **SQL 正文**：允许单条或多条 `INSERT OVERWRITE / INSERT INTO ... SELECT`（多语句仅限 `@entity` 主目标集合，禁止同目标多条 OVERWRITE 或 OVERWRITE/APPEND 混用）；禁止 DDL 与 `UPDATE / DELETE / MERGE / TRUNCATE`；每个取数分支带分区过滤，除法用 `NULLIF(分母, 0)`；不得覆盖 `provenance=user` 的代码行。
+- **设计契约消费**：`@metric-time` 6 键取设计文档 2.8.3 指标时间绑定；`@cleaning` 的 action/target/version/params 取 2.8.1；质检 SQL 条件阈值取 2.8.2 params；跨表 join 键与基数取 2.1 表间关联；目标表列/主键/分区取目标表 DDL（`code_taskPackage.tableSchemas`）。
 
 ### 2.3 门禁与输出报告
 

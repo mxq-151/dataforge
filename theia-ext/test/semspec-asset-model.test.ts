@@ -170,22 +170,6 @@ describe('toRow 主表归属与业务域', () => {
     assert.equal(row.domainCode, null);
   });
 
-  test('清洗版本：sourceTable 是主表，appliesToField 的其他表保留在 tableIds', () => {
-    const row = toRow(
-      'cleaning',
-      summary('cleaningversion:v1', 'CleaningVersion'),
-      detailOf(
-        'cleaningversion:v1',
-        { sourceTable: TABLE2, rulesetCode: 'RS1' },
-        { appliesToField: [FIELD] }
-      ),
-      directory
-    );
-    assert.equal(row.tableId, TABLE2);
-    assert.deepEqual(row.tableIds, [TABLE2, TABLE]);
-    assert.deepEqual(row.domainCodes, ['customer', 'sales']);
-  });
-
   test('质检规则：sourceTable 优先于 on 中的维度表，跨表只归主表一次', () => {
     const row = toRow(
       'quality',
@@ -396,13 +380,10 @@ describe('行标题 / 副标题', () => {
     assert.equal(rowSubtitle('metric', noName), 'GMV');
   });
 
-  test('清洗规则取 ruleCode，清洗版本取 cleaningVersion', () => {
+  test('清洗规则取 ruleCode', () => {
     const rule = { assetId: 'cleaning:r1', entityType: 'CleaningRule', payload: { ruleCode: 'R1', action: 'dedupe' }, relations: {}, ...base };
-    const version = { assetId: 'cleaning:v1', entityType: 'CleaningVersion', payload: { cleaningVersion: 'v2026.1', rulesetCode: 'RS1' }, relations: {}, ...base };
     assert.equal(rowTitle('cleaning', rule), 'R1');
     assert.equal(rowSubtitle('cleaning', rule), 'dedupe');
-    assert.equal(rowTitle('cleaning', version), 'v2026.1');
-    assert.equal(rowSubtitle('cleaning', version), 'RS1');
   });
 
   test('质检规则回退次序 name → ruleName → ruleCode → 末段', () => {
@@ -417,7 +398,7 @@ describe('行标题 / 副标题', () => {
 describe('页签配置', () => {
   test('三类页签的实体类型与后端提案三类对应', () => {
     assert.deepEqual(KIND_CONFIG.metric.entityTypes, ['Metric']);
-    assert.deepEqual(KIND_CONFIG.cleaning.entityTypes, ['CleaningRule', 'CleaningVersion']);
+    assert.deepEqual(KIND_CONFIG.cleaning.entityTypes, ['CleaningRule']);
     assert.deepEqual(KIND_CONFIG.quality.entityTypes, ['QualityRule']);
     const kinds: SemspecAssetKind[] = ['metric', 'cleaning', 'quality'];
     assert.equal(Object.keys(KIND_CONFIG).length, kinds.length);
@@ -481,7 +462,7 @@ describe('toRowFromPublished（/publish/assets 行 → 行）', () => {
     assert.deepEqual(row.relations, {});
   });
 
-  test('清洗页签两类实体（Rule/Version）都能建行', () => {
+  test('清洗页签实体（CleaningRule）能建行', () => {
     const directory = createTableDirectory([TABLE, TABLE2]);
     const rule = toRowFromPublished(
       'cleaning',
@@ -491,22 +472,9 @@ describe('toRowFromPublished（/publish/assets 行 → 行）', () => {
       }),
       directory
     );
-    const version = toRowFromPublished(
-      'cleaning',
-      publishedOf('cleaningversion:v1', 'CleaningVersion', {
-        payload: { cleaningVersion: 'v2026.1', rulesetCode: 'RS1', sourceTable: 'dw.dwd_payment_trade_d' },
-        relations: { appliesToField: [FIELD2] }
-      }),
-      directory
-    );
     assert.equal(rowTitle('cleaning', rule), 'R1');
     assert.equal(rule.tableId, TABLE);
     assert.equal(rule.domainCode, 'sales');
-    assert.equal(rowTitle('cleaning', version), 'v2026.1');
-    // sourceTable 是主表（未发布但显式声明），关系中的 customer 表仍保留。
-    assert.equal(version.tableKey, 'name:dw.dwd_payment_trade_d');
-    assert.equal(version.domainCode, 'payment');
-    assert.ok(version.domainCodes.includes('customer'));
   });
 });
 

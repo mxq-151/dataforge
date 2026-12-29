@@ -5,7 +5,7 @@ export function fingerprint(text: string): string {
   return "sha256:" + crypto.createHash("sha256").update(text, "utf8").digest("hex")
 }
 
-/** 规范化 JSON（键序稳定），用于 specDigest 等确定性序列化。 */
+/** 规范化 JSON（键序稳定），用于确定性序列化与摘要计算。 */
 export function canonicalJson(value: unknown): string {
   if (value === null || typeof value !== "object") return JSON.stringify(value)
   if (Array.isArray(value)) return `[${value.map(canonicalJson).join(",")}]`

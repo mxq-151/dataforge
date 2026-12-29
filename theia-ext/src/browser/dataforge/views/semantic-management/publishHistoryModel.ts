@@ -23,7 +23,7 @@ export interface ResourceTypeInfo {
  * 新读面 GET /publish/assets 的 entityType 支持逗号分隔多类型，一个发布版的
  * 全部资源一次请求即可取回（offset 分页累加），再按行内 entityType 分组展示。
  * 覆盖发布工作区的业务可读资产：语义词典、物理（库表/字段）、指标、值域、
- * 清洗（规则/版本）与质检规则。
+ * 清洗规则与质检规则。
  */
 export const RESOURCE_TYPES: ResourceTypeInfo[] = [
   { entityType: 'SemanticLexicon', label: '语义词典' },
@@ -395,14 +395,13 @@ export interface DomainResourceTypeInfo {
 }
 
 /**
- * 域展开下的资源类型（按展示顺序）：库表 / 指标 / 清洗规则 / 清洗版本 / 质检规则。
+ * 域展开下的资源类型（按展示顺序）：库表 / 指标 / 清洗规则 / 质检规则。
  * 字段（SourceField）跟随其表、建模资源（术语/实体/关系/维度）不归属单一业务域，均不在此列。
  */
 export const DOMAIN_RESOURCE_TYPES: DomainResourceTypeInfo[] = [
   { entityType: 'SourceEntity', label: '库表', needDetail: false },
   { entityType: 'Metric', label: '指标', needDetail: true },
   { entityType: 'CleaningRule', label: '清洗规则', needDetail: true },
-  { entityType: 'CleaningVersion', label: '清洗版本', needDetail: true },
   { entityType: 'QualityRule', label: '质检规则', needDetail: true }
 ]
 
@@ -464,7 +463,7 @@ export function resolveDomainsFor(
       ? 'metric'
       : entityType === 'QualityRule'
         ? 'quality'
-        : entityType === 'CleaningRule' || entityType === 'CleaningVersion'
+        : entityType === 'CleaningRule'
           ? 'cleaning'
           : null;
   if (!kind) {

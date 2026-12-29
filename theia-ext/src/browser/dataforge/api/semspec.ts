@@ -121,7 +121,7 @@ export interface ListPublishedAssetsByIdsParams {
 }
 
 export interface ListPublishedAssetsParams {
-  /** 资源类型，支持逗号分隔多类型（如 CleaningRule,CleaningVersion）。 */
+  /** 资源类型，支持逗号分隔多类型（如 CleaningRule,QualityRule）。 */
   entityType: string;
   /** 发布版本；缺省由后端解析当前对外可见版本。 */
   publishVersion?: number;
@@ -159,7 +159,7 @@ export const semspecApi = {
   /**
    * 已发布资源清单（唯一发布版读面）：按实体类型分页查询指定发布版中的资源。
    *
-   * entityType 支持逗号分隔多类型（一次请求拉 CleaningRule,CleaningVersion）；
+   * entityType 支持逗号分隔多类型（一次请求拉 CleaningRule,QualityRule）；
    * includePayload=true 时 payload 直接带回 `{ payload, relations }` 内容，
    * 列表页无需再逐条取详情。尚无发布版本时后端返回 404（E_PUBLISH_VERSION_NOT_FOUND）。
    */
