@@ -170,11 +170,11 @@ function tableRows(text: string): string[] {
   return text.split('\n').filter(line => line.startsWith('| ') && !line.startsWith('| ---'));
 }
 
-describe('设计文档 2.2 指标定义投影（16 列业务/治理元数据）', () => {
-  test('表头固定为 16 列，不再输出计算口径/逻辑表达式/时间绑定等旧列', () => {
+describe('设计文档 2.2 指标定义投影（21 列业务/治理元数据与时间绑定）', () => {
+  test('表头固定为 21 列（含时间绑定列），不再输出计算口径/逻辑表达式/查询语义等旧列', () => {
     const doc = projectDesignDocModel(model(), createDocumentFromDesignDocModel(model(), 'DW'));
     const body = section(doc, '2.2');
-    assert.ok(body.includes('| 指标编码 | 指标名称 | 指标别名 | 业务域/主题 | 业务定义 | 单位 | 统计粒度 | 来源表 | 目标表 | 可加性 | 指标方向 | 舍入精度 | 可下钻维度 | 下钻路径 | 负责人 | 备注 |'), body);
+    assert.ok(body.includes('| 指标编码 | 指标名称 | 指标别名 | 业务域/主题 | 业务定义 | 单位 | 统计粒度 | 来源表 | 目标表 | 可加性 | 指标方向 | 舍入精度 | 可下钻维度 | 下钻路径 | 负责人 | 备注 | 时间字段 | 时间粒度 | 时间角色 | 必选过滤 | 时间备注 |'), body);
     for (const legacy of ['计算口径', '逻辑表达式', '过滤谓词', '关联路径', '时间绑定', '查询语义', '物化表达式', '@metric']) {
       assert.ok(!body.includes(legacy), `${legacy} 不应出现在 2.2:\n${body}`);
     }
@@ -189,7 +189,7 @@ describe('设计文档 2.2 指标定义投影（16 列业务/治理元数据）'
     assert.ok(m01.includes('| GMV、交易额 | 交易 | 平台成交金额与运费之和；口径：有效订单商品行金额+运费逐行求和 | 元 | 订单商品行 | olist_dwd.dwd_olist_order_item_fact_d | olist_dws.dws_olist_order_d | additive | higher_better | 2 |'), m01);
     assert.ok(m01.includes('olist_dim.dim_olist_customer.customer_state、olist_dim.dim_olist_customer.customer_city'), m01);
     assert.ok(m01.includes('[{"name":"by_state"'), m01);
-    assert.ok(m01.endsWith('| 数据组 | GMV 业务备注 |'), m01);
+    assert.ok(m01.endsWith('| 数据组 | GMV 业务备注 |  |  |  |  |  |'), m01);
     assert.ok(!m01.includes('SUM(t.price)'), m01);
     assert.ok(!m01.includes('table:hive/'), m01);
   });
@@ -198,38 +198,38 @@ describe('设计文档 2.2 指标定义投影（16 列业务/治理元数据）'
     const doc = projectDesignDocModel(model(), createDocumentFromDesignDocModel(model(), 'DW'));
     const rows = tableRows(section(doc, '2.2')).slice(1);
     const m02 = rows.find(line => line.startsWith('| olist_m02_item_revenue |'))!;
-    assert.ok(m02.endsWith('| 商品销售额备注 |'), m02);
+    assert.ok(m02.endsWith('| 商品销售额备注 |  |  |  |  |  |'), m02);
     assert.ok(!m02.includes('—'), m02);
     assert.ok(m02.includes('|  |  |'), m02);
   });
 });
 
 describe('设计文档 2.3/2.4 规则元数据投影', () => {
-  test('2.3 固定 6 列且不再输出动作/版本/目标表/参数列', () => {
+  test('2.3 固定 12 列（含清洗物理实现列）且不输出旧版列', () => {
     const doc = projectDesignDocModel(model(), createDocumentFromDesignDocModel(model(), 'DW'));
     const body = section(doc, '2.3');
-    assert.ok(body.includes('| 规则编码 | 规则名称 | 业务含义 | 异常处理说明 | 负责人 | 备注 |'), body);
-    for (const legacy of ['动作', '清洗版本', '执行顺序', '目标字段/层级', '参数 params', '实现表达式']) {
+    assert.ok(body.includes('| 规则编码 | 规则名称 | 业务含义 | 异常处理说明 | 负责人 | 备注 | 源表 | 目标表 | 动作 | 目标 | 版本 | 参数 |'), body);
+    for (const legacy of ['清洗版本', '执行顺序', '目标字段/层级', '实现表达式']) {
       assert.ok(!body.includes(legacy), `${legacy} 不应出现在 2.3:\n${body}`);
     }
     const row = tableRows(body).find(line => line.startsWith('| cln_customer_dedupe |'))!;
-    assert.ok(row.includes('| cln_customer_dedupe | 客户去重 | 按客户最新记录去重，保留最近一次有效记录 | 保留最新 | 数据组 | 客户去重备注 |'), row);
+    assert.ok(row.includes('| cln_customer_dedupe | 客户去重 | 按客户最新记录去重，保留最近一次有效记录 | 保留最新 | 数据组 | 客户去重备注 |  |  |  |  |  |  |'), row);
     const second = tableRows(body).find(line => line.startsWith('| cln_city_normalize |'))!;
-    assert.ok(second.includes('| cln_city_normalize | 城市标准化 | 城市名称去空白并统一大小写 | 异常入质检清单 |  | 城市标准化备注 |'), second);
+    assert.ok(second.includes('| cln_city_normalize | 城市标准化 | 城市名称去空白并统一大小写 | 异常入质检清单 |  | 城市标准化备注 |  |  |  |  |  |  |'), second);
     assert.ok(!second.includes('—'), second);
   });
 
-  test('2.4 固定 10 列且不再输出规则类型/参数/阈值/检查 SQL 列', () => {
+  test('2.4 固定 14 列（含质检物理实现列）且不输出旧版列', () => {
     const doc = projectDesignDocModel(model(), createDocumentFromDesignDocModel(model(), 'DW'));
     const body = section(doc, '2.4');
-    assert.ok(body.includes('| 规则编码 | 规则名称 | 业务含义 | 严重级别 | 处置动作 | 触发方式 | 验收标准 | metricRef | 负责人 | 备注 |'), body);
+    assert.ok(body.includes('| 规则编码 | 规则名称 | 业务含义 | 严重级别 | 处置动作 | 触发方式 | 验收标准 | metricRef | 负责人 | 备注 | 规则类型 | 目标表 | 目标字段 | 参数 |'), body);
     for (const legacy of ['规则类型 ruleType', '参数 params', '阈值/预期', '检查 SQL']) {
       assert.ok(!body.includes(legacy), `${legacy} 不应出现在 2.4:\n${body}`);
     }
     const row = tableRows(body).find(line => line.startsWith('| q01_order_pk_unique |'))!;
-    assert.ok(row.includes('| q01_order_pk_unique | 订单标识非空且唯一 | 检查订单事实表 order_id 唯一 | P0 | reject | periodic | abnormal_cnt <= 0 |  | 数据组 | 订单主键唯一 |'), row);
+    assert.ok(row.includes('| q01_order_pk_unique | 订单标识非空且唯一 | 检查订单事实表 order_id 唯一 | P0 | reject | periodic | abnormal_cnt <= 0 |  | 数据组 | 订单主键唯一 |  |  |  |  |'), row);
     const consistency = tableRows(body).find(line => line.startsWith('| q02_valid_order_consistency |'))!;
-    assert.ok(consistency.includes('| abnormal_cnt <= 0 | olist_m01_gmv |  | 指标一致性校验 |'), consistency);
+    assert.ok(consistency.includes('| abnormal_cnt <= 0 | olist_m01_gmv |  | 指标一致性校验 |  |  |  |  |'), consistency);
   });
 });
 
@@ -346,7 +346,7 @@ describe('设计文档后端解析对齐规范（merged-v2）', () => {
   });
 });
 
-describe('设计文档 2.2 P2 可选 18 列投影（多来源 sourceSpec / 窗口派生）', () => {
+describe('设计文档 2.2 P2 可选 23 列投影（多来源 sourceSpec / 窗口派生）', () => {
   function extendedModel(): DesignDocModel {
     const input = model();
     input.indicators[0]!.fields.sourceTable = 'UNION_ALL(olist_dwd.dwd_olist_order_item_fact_d, olist_dwd.dwd_olist_order_fact_d)';
@@ -366,25 +366,25 @@ describe('设计文档 2.2 P2 可选 18 列投影（多来源 sourceSpec / 窗�
     return input;
   }
 
-  test('存在多来源或窗口派生时在「备注」后追加 派生方式/窗口规格 两列并渲染多来源语法与窗口 JSON', () => {
+  test('存在多来源或窗口派生时在表尾追加 派生方式/窗口规格 两列并渲染多来源语法与窗口 JSON', () => {
     const input = extendedModel();
     const doc = projectDesignDocModel(input, createDocumentFromDesignDocModel(input, 'DW'));
     const body = section(doc, '2.2');
-    assert.ok(body.includes('| 指标编码 | 指标名称 | 指标别名 | 业务域/主题 | 业务定义 | 单位 | 统计粒度 | 来源表 | 目标表 | 可加性 | 指标方向 | 舍入精度 | 可下钻维度 | 下钻路径 | 负责人 | 备注 | 派生方式 | 窗口规格 |'), body);
+    assert.ok(body.includes('| 指标编码 | 指标名称 | 指标别名 | 业务域/主题 | 业务定义 | 单位 | 统计粒度 | 来源表 | 目标表 | 可加性 | 指标方向 | 舍入精度 | 可下钻维度 | 下钻路径 | 负责人 | 备注 | 时间字段 | 时间粒度 | 时间角色 | 必选过滤 | 时间备注 | 派生方式 | 窗口规格 |'), body);
     const rows = tableRows(body).slice(1);
     assert.equal(rows.length, 3, body);
     const m01 = rows.find(line => line.startsWith('| olist_m01_gmv |'))!;
     assert.ok(m01.includes('UNION_ALL(olist_dwd.dwd_olist_order_item_fact_d, olist_dwd.dwd_olist_order_fact_d)'), m01);
-    assert.ok(m01.endsWith('| GMV 业务备注 | SINGLE_AGG |  |'), m01);
+    assert.ok(m01.endsWith('| GMV 业务备注 |  |  |  |  |  | SINGLE_AGG |  |'), m01);
     const m02 = rows.find(line => line.startsWith('| olist_m02_item_revenue |'))!;
-    assert.ok(m02.endsWith('| 商品销售额备注 | WINDOW | {"partitionBy":["customer_id"],"orderBy":["order_date DESC"],"frame":"ROWS BETWEEN 6 PRECEDING AND CURRENT ROW"} |'), m02);
+    assert.ok(m02.endsWith('| 商品销售额备注 |  |  |  |  |  | WINDOW | {"partitionBy":["customer_id"],"orderBy":["order_date DESC"],"frame":"ROWS BETWEEN 6 PRECEDING AND CURRENT ROW"} |'), m02);
     const m03 = rows.find(line => line.startsWith('| olist_m03_freight_amt |'))!;
-    assert.ok(m03.endsWith('| 运费收入备注 | SINGLE_AGG |  |'), m03);
+    assert.ok(m03.endsWith('| 运费收入备注 |  |  |  |  |  | SINGLE_AGG |  |'), m03);
     // 再次投影应幂等往返
     assert.equal(projectDesignDocModel(input, doc), doc);
   });
 
-  test('仅 fields.sourceSpec 的多来源指标也输出 18 列并按 sourceSpec.sources 渲染来源表', () => {
+  test('仅 fields.sourceSpec 的多来源指标也输出 23 列并按 sourceSpec.sources 渲染来源表', () => {
     const input = model();
     delete input.indicators[0]!.fields.sourceTable;
     input.indicators[0]!.fields.sourceSpec = JSON.stringify({
@@ -393,13 +393,13 @@ describe('设计文档 2.2 P2 可选 18 列投影（多来源 sourceSpec / 窗�
     });
     const doc = projectDesignDocModel(input, createDocumentFromDesignDocModel(input, 'DW'));
     const body = section(doc, '2.2');
-    assert.ok(body.includes('| 备注 | 派生方式 | 窗口规格 |'), body);
+    assert.ok(body.includes('| 时间备注 | 派生方式 | 窗口规格 |'), body);
     const m01 = tableRows(body).slice(1).find(line => line.startsWith('| olist_m01_gmv |'))!;
     assert.ok(m01.includes('FULL_OUTER(olist_dwd.dwd_olist_order_fact_d, olist_dwd.dwd_olist_refund_fact_d)'), m01);
-    assert.ok(m01.endsWith('| SINGLE_AGG |  |'), m01);
+    assert.ok(m01.endsWith('| GMV 业务备注 |  |  |  |  |  | SINGLE_AGG |  |'), m01);
   });
 
-  test('单来源 SINGLE_AGG（含仅单来源 sourceSpec）仍保持 16 列，mock 字段可被 schema 解析', () => {
+  test('单来源 SINGLE_AGG（含仅单来源 sourceSpec）仍保持 21 列，mock 字段可被 schema 解析', () => {
     const input = model();
     input.indicators[0]!.fields.sourceSpec = JSON.stringify({
       combine: 'SINGLE',
@@ -413,7 +413,7 @@ describe('设计文档 2.2 P2 可选 18 列投影（多来源 sourceSpec / 窗�
     assert.ok(!body.includes('窗口规格'), body);
   });
 
-  test('多来源来源表元数据（branchFilter/timeField/drillableFields）在 18 列投影中正确输出并可往返', () => {
+  test('多来源来源表元数据（branchFilter/timeField/drillableFields）在 23 列投影中正确输出并可往返', () => {
     const input = model();
     const sources = [
       {
@@ -432,18 +432,18 @@ describe('设计文档 2.2 P2 可选 18 列投影（多来源 sourceSpec / 窗�
     assert.equal(designDocModelSchema.safeParse(input).success, true);
     const doc = projectDesignDocModel(input, createDocumentFromDesignDocModel(input, 'DW'));
     const body = section(doc, '2.2');
-    assert.ok(body.includes('| 备注 | 派生方式 | 窗口规格 |'), body);
+    assert.ok(body.includes('| 时间备注 | 派生方式 | 窗口规格 |'), body);
     const m01 = tableRows(body).slice(1).find(line => line.startsWith('| olist_m01_gmv |'))!;
     assert.ok(
       m01.includes("UNION_ALL(olist_dwd.dwd_olist_order_item_fact_d{timeField=order_date;branchFilter=status='paid,refunded';drillableFields=olist_dim.dim_olist_customer.customer_state}, olist_dwd.dwd_olist_order_fact_d{timeField=order_date})"),
       m01,
     );
-    assert.ok(m01.endsWith('| GMV 业务备注 | SINGLE_AGG |  |'), m01);
+    assert.ok(m01.endsWith('| GMV 业务备注 |  |  |  |  |  | SINGLE_AGG |  |'), m01);
     // 再次投影应幂等往返
     assert.equal(projectDesignDocModel(input, doc), doc);
   });
 
-  test('单来源带元数据仍保持 16 列并在来源表单元格输出 db.table{opts}', () => {
+  test('单来源带元数据仍保持 21 列并在来源表单元格输出 db.table{opts}', () => {
     const input = model();
     delete input.indicators[0]!.fields.sourceSpec;
     input.indicators[0]!.fields.sourceTable = "olist_dwd.dwd_olist_order_item_fact_d{timeField=order_date;branchFilter=status='paid'}";

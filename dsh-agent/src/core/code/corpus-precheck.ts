@@ -110,7 +110,7 @@ const FIX_HINTS: Record<string, string> = {
   QUALITY_TARGET_NOT_FOUND: "确认 @quality target 是质检 SQL FROM/JOIN 中的真实 db.table",
   ANCHOR_PLACEMENT_INVALID:
     "检查锚点紧邻关系：@metric 列形式紧邻最终 SELECT 输出项；filter-rows 下一行 WHERE；dedupe 下一行含 ROW_NUMBER；组件形式位于文件头",
-  ANCHOR_FORMAT_INVALID: "按协议补齐锚点编码、键与格式（target=db.table、6 键齐全、组件 numerator/denominator 非空）",
+  ANCHOR_FORMAT_INVALID: "按协议补齐锚点编码、键与格式（target=db.table、4 键齐全、组件 numerator/denominator 非空）",
   CLEANING_ON_AGGREGATE_COLUMN: "清洗锚点只能挂在 COALESCE/CASE/算术等真实值变换列，禁止聚合/透传/简单列",
   CLEANING_TARGET_NOT_FOUND: "检查 @cleaning target 是紧邻输出列别名（或整行动作 target=row）",
   CLEANING_ACTION_UNKNOWN: "使用封闭动作枚举（fill-missing / dedupe / filter-rows / normalize-format 等）",

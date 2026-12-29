@@ -6,9 +6,9 @@
  * 输出 warning（不阻断）：
  * - 指标：2.2 投影字段（definition/unit/metricGrain/sourceTable/sourceSpec/targetTable/
  *   additivity/direction/rounding/derivation/windowSpec/drillPaths）+ design.metricDrills[code].sliceableBy；
- * - 清洗规则：2.3 字段（meaning/exception/owner/remark）+ 2.8.1 的 sourceTable/targetTable；
+ * - 清洗规则：2.3 字段（meaning/exception/owner/remark）+ 2.3 的 sourceTable/targetTable；
  * - 质检规则：2.4 字段（meaning/severity/handling/trigger/acceptance/metricRef/owner/remark）+
- *   2.8.2 的 ruleType/targetTable/targetField。
+ *   2.4 的 ruleType/targetTable/targetField。
  *
  * 纯函数，不依赖 Node API（浏览器与 DSH 共用）。
  */
@@ -28,10 +28,10 @@ const QUALITY_CHANGE_KEYS = [
   'meaning', 'severity', 'handling', 'trigger', 'acceptance', 'metricRef', 'owner', 'remark',
 ] as const;
 
-/** 2.8.1 清洗物理映射对比键。 */
+/** 2.3 清洗物理映射对比键。 */
 const CLEANING_MAPPING_CHANGE_KEYS = ['sourceTable', 'targetTable'] as const;
 
-/** 2.8.2 质检物理映射对比键。 */
+/** 2.4 质检物理映射对比键。 */
 const QUALITY_MAPPING_CHANGE_KEYS = ['ruleType', 'targetTable', 'targetField'] as const;
 
 function text(value: unknown): string {

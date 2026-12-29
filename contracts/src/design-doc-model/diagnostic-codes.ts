@@ -48,8 +48,6 @@ export const LOCAL_TO_BACKEND_CODE: Record<string, string> = {
   'metric-time-grain-invalid': 'METRIC_TIME_MISSING',
   'metric-time-field-source-invalid': 'METRIC_TIME_MISSING',
   'metric-time-role-invalid': 'METRIC_TIME_MISSING',
-  'metric-time-alignment-invalid': 'METRIC_TIME_MISSING',
-  'metric-time-timezone-invalid': 'METRIC_TIME_MISSING',
   'metric-time-required-filter-invalid': 'METRIC_TIME_REQUIRED_FILTER_UNSATISFIED',
   // ── preflight 引用真实性 ────────────────────────────────────────
   'unresolved-source-table': 'DEPENDENCY_MISSING_DDL',

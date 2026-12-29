@@ -203,10 +203,6 @@ const QUALITY_REQUIRED_FIELD_TYPES = new Set<string>([
 const QUALITY_OUTPUT_ALIASES = new Set(["abnormal_cnt", "abnormal_rate", "pass_rate"])
 const METRIC_TIME_GRAINS = new Set(["minute", "hour", "day", "week", "month", "quarter", "year"])
 const METRIC_TIME_ROLES = new Set(["order", "pay", "ship", "refund", "snapshot", "other"])
-const METRIC_TIME_ALIGNMENTS = new Set([
-  "start_inclusive_end_exclusive",
-  "start_inclusive_end_inclusive",
-])
 const CLEANING_ACTIONS = new Set([
   "normalize-type",
   "normalize-format",
@@ -649,7 +645,7 @@ export function staticLint(content: string, filePath?: string): SandboxIssue[] {
         errors.push({
           code: "METRIC_TIME_MISSING",
           docLine: i + 1,
-          message: "@metric 缺少 @metric-time 时间语义声明（METRIC_TIME_MISSING）：每个 @metric 块必须紧跟 -- @metric-time: 6 键齐全",
+          message: "@metric 缺少 @metric-time 时间语义声明（METRIC_TIME_MISSING）：每个 @metric 块必须紧跟 -- @metric-time: 4 键齐全",
         })
       }
     }
@@ -877,7 +873,7 @@ export function staticLint(content: string, filePath?: string): SandboxIssue[] {
         const eq = part.indexOf("=")
         if (eq > 0) keys[part.slice(0, eq).trim().toLowerCase()] = part.slice(eq + 1).trim()
       }
-      const timeKeys = ["field", "grain", "role", "timezone", "alignment", "required_filter"]
+      const timeKeys = ["field", "grain", "role", "required_filter"]
       for (const key of Object.keys(keys)) {
         if (!timeKeys.includes(key)) {
           errors.push({ code: "ANCHOR_UNKNOWN_KEY", docLine: i + 1, message: `@metric-time 存在未知键: ${key}（只允许 ${timeKeys.join("/")}）` })
@@ -888,7 +884,7 @@ export function staticLint(content: string, filePath?: string): SandboxIssue[] {
         errors.push({
           code: "METRIC_TIME_MISSING",
           docLine: i + 1,
-          message: `@metric-time 缺少键 ${missing.join("/")}（6 键齐全：field/grain/role/timezone/alignment/required_filter）`,
+          message: `@metric-time 缺少键 ${missing.join("/")}（4 键齐全：field/grain/role/required_filter）`,
         })
       }
       const grain = keys["grain"]
@@ -905,14 +901,6 @@ export function staticLint(content: string, filePath?: string): SandboxIssue[] {
           code: "ANCHOR_FORMAT_INVALID",
           docLine: i + 1,
           message: `@metric-time role=${role} 非法（只允许 order/pay/ship/refund/snapshot/other）`,
-        })
-      }
-      const alignment = keys["alignment"]
-      if (alignment && !METRIC_TIME_ALIGNMENTS.has(alignment)) {
-        errors.push({
-          code: "ANCHOR_FORMAT_INVALID",
-          docLine: i + 1,
-          message: `@metric-time alignment=${alignment} 非法（只允许 start_inclusive_end_exclusive/start_inclusive_end_inclusive）`,
         })
       }
       const requiredFilter = keys["required_filter"]

@@ -205,7 +205,7 @@ describe("staticLint Phase 1：@cleaning 锚点", () => {
 })
 
 describe("staticLint Phase 1：@metric / @metric-time / @metric-drillable / @metric-use", () => {
-  const timeLine = "-- @metric-time: field=pay_time, grain=day, role=pay, timezone=UTC, alignment=start_inclusive_end_exclusive, required_filter=false"
+  const timeLine = "-- @metric-time: field=pay_time, grain=day, role=pay, required_filter=false"
 
   it("组件形式 @metric 必须在文件头且 numerator/denominator 同时非空", () => {
     const lateComponent = [
@@ -223,14 +223,11 @@ describe("staticLint Phase 1：@metric / @metric-time / @metric-drillable / @met
     const badRole = [timeLine.replace("role=pay", "role=boss")].join("\n")
     expect(codes(`-- @metric: m1\n${badRole}\nSELECT SUM(a) AS m1 FROM db.t;`)).toContain("ANCHOR_FORMAT_INVALID")
 
-    const badAlign = [timeLine.replace("alignment=start_inclusive_end_exclusive", "alignment=weird")]
-    expect(codes(`-- @metric: m1\n${badAlign}\nSELECT SUM(a) AS m1 FROM db.t;`)).toContain("ANCHOR_FORMAT_INVALID")
-
     const badRequired = [timeLine.replace("required_filter=false", "required_filter=maybe")]
     expect(codes(`-- @metric: m1\n${badRequired}\nSELECT SUM(a) AS m1 FROM db.t;`)).toContain("METRIC_TIME_MISSING")
 
-    const missingKey = [timeLine.replace(", timezone=UTC", "")]
-    expect(staticLint(`-- @metric: m1\n${missingKey}\nSELECT SUM(a) AS m1 FROM db.t;`).some((issue) => issue.code === "METRIC_TIME_MISSING" && issue.message.includes("timezone"))).toBe(true)
+    const missingKey = [timeLine.replace(", role=pay", "")]
+    expect(staticLint(`-- @metric: m1\n${missingKey}\nSELECT SUM(a) AS m1 FROM db.t;`).some((issue) => issue.code === "METRIC_TIME_MISSING" && issue.message.includes("role"))).toBe(true)
   })
 
   it("@metric-drillable 必须三段式；@metric-drill-paths 必须 JSON 数组", () => {

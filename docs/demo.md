@@ -47,7 +47,7 @@
 
 ```sql
 -- @metric: valid_order_count
--- @metric-time: field=order_date, grain=day, role=order, timezone=America/Sao_Paulo, alignment=start_inclusive_end_exclusive, required_filter=false
+-- @metric-time: field=order_date, grain=day, role=order, required_filter=false
 -- @metric-drillable: olist_dim.dim_olist_customer.customer_state
 SELECT
   COUNT(DISTINCT order_id) AS valid_order_count

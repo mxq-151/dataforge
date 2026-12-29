@@ -163,7 +163,7 @@ export function designDocRecordGateIssues(model: DesignDocModel): GateIssue[] {
     if (!QUALITY_TYPES[rawType.toUpperCase().replace(/\s+/g, '_')]) {
       issues.push({
         code: 'invalid-semantics', itemType: 'qualityRules', itemRef: code,
-        message: `质检规则 ${code} 的 ruleType=${rawType || '空'} 不在后端封闭词表（请经 2.8.2 质检物理映射 ruleType 提交 NOT_NULL / PRIMARY_KEY_UNIQUE / VALUE_RANGE 等合法类型）`,
+        message: `质检规则 ${code} 的 ruleType=${rawType || '空'} 不在后端封闭词表（请经 2.4 质检物理映射 ruleType 提交 NOT_NULL / PRIMARY_KEY_UNIQUE / VALUE_RANGE 等合法类型）`,
       });
     }
     const rawHandling = text(fields.handling ?? fields.remediation);

@@ -63,7 +63,7 @@ export interface WarehouseDesignTableMapping {
 }
 
 /**
- * 清洗规则 → 物理实现元数据（设计侧，2.8.1）；ruleCode 对应 cleaningRules.code。
+ * 清洗规则 → 物理实现元数据（设计侧，2.3）；ruleCode 对应 cleaningRules.code。
  *
  * 文档持久字段：ruleCode / sourceTable? / targetTable? / action? / target? / version? / params?；
  * 其余字段为解析阶段从 2.1 物理表映射与 2.3 清洗规则派生的内存字段（不落文档、不参与 round-trip）。
@@ -74,13 +74,13 @@ export interface WarehouseDesignCleaningMapping {
   sourceTable?: string;
   /** 目标物理表名（裸表名，不带库前缀）。 */
   targetTable?: string;
-  /** 2.8.1 清洗动作（封闭词表，与 ETL SQL -- @cleaning action= 一致）。 */
+  /** 2.3 清洗动作（封闭词表，与 ETL SQL -- @cleaning action= 一致）。 */
   action?: string;
-  /** 2.8.1 清洗目标：row（整行过滤/去重）或输出列别名（字段级派生）。 */
+  /** 2.3 清洗目标：row（整行过滤/去重）或输出列别名（字段级派生）。 */
   target?: string;
-  /** 2.8.1 清洗规则版本（默认 v1，与 ETL SQL -- @cleaning version= 一致）。 */
+  /** 2.3 清洗规则版本（默认 v1，与 ETL SQL -- @cleaning version= 一致）。 */
   version?: string;
-  /** 2.8.1 清洗参数（JSON 对象字符串，可留空）。 */
+  /** 2.3 清洗参数（JSON 对象字符串，可留空）。 */
   params?: string;
   /** 派生：目标表在 2.1 tableMappings 中对应的层。 */
   targetLayer?: string;
@@ -93,7 +93,7 @@ export interface WarehouseDesignCleaningMapping {
 }
 
 /**
- * 质检规则 → 物理检测目标元数据（设计侧，2.8.2）；ruleCode 对应 qualityRules.code。
+ * 质检规则 → 物理检测目标元数据（设计侧，2.4）；ruleCode 对应 qualityRules.code。
  *
  * 文档持久字段：ruleCode / ruleType? / targetTable? / targetField? / params?；其余字段为解析阶段
  * 从 2.4 质检规则派生的内存字段（不落文档、不参与 round-trip）。
@@ -103,7 +103,7 @@ export interface WarehouseDesignQualityMapping {
   targetTable?: string;
   targetField?: string;
   ruleType?: string;
-  /** 2.8.2 质检参数（JSON 对象字符串，如范围上下界/波动阈值/对账容差，可留空）。 */
+  /** 2.4 质检参数（JSON 对象字符串，如范围上下界/波动阈值/对账容差，可留空）。 */
   params?: string;
   /** 派生：2.4 验收标准（如 abnormal_cnt <= 0）。 */
   acceptance?: string;
@@ -118,8 +118,8 @@ export interface WarehouseDesignQualityMapping {
 }
 
 /**
- * 指标时间绑定（2.8.3）：指标 → 事件时间字段与时间语义，与 ETL SQL 的
- * -- @metric-time 6 键一一对应，code-agent 写锚点时直接消费，不再猜测时区/角色/对齐方式。
+ * 指标时间绑定（2.2）：指标 → 事件时间字段与时间语义，与 ETL SQL 的
+ * -- @metric-time 4 键一一对应，code-agent 写锚点时直接消费，不再猜测时间角色。
  */
 export interface WarehouseDesignMetricTimeBinding {
   metricCode: string;
@@ -129,10 +129,6 @@ export interface WarehouseDesignMetricTimeBinding {
   grain: string;
   /** 时间角色：order/pay/ship/refund/snapshot/other。 */
   role: string;
-  /** IANA 时区（如 America/Sao_Paulo / UTC）。 */
-  timezone: string;
-  /** 对齐方式：start_inclusive_end_exclusive / start_inclusive_end_inclusive。 */
-  alignment: string;
   /** 指标计算是否强制要求时间过滤。 */
   requiredFilter: boolean;
   remark?: string;
@@ -288,7 +284,7 @@ export interface WarehouseDesign {
   valueDomains?: WarehouseDesignValueDomain[];
   /** 指标下钻维度约束（2.2 可下钻维度 sliceableBy）。 */
   metricDrills?: WarehouseDesignMetricDrill[];
-  /** 指标时间绑定（2.8.3 指标时间绑定）。 */
+  /** 指标时间绑定（2.2 指标时间绑定）。 */
   metricTimeBindings?: WarehouseDesignMetricTimeBinding[];
   /** 物理表间关联（2.1 表间关联）。 */
   tableRelations?: WarehouseDesignTableRelation[];
@@ -306,7 +302,7 @@ export interface DesignDocModel {
   acceptanceItems: DesignDocItem[];
   deliveryObjects: DesignDocItem[];
   openQuestions: DesignDocOpenQuestion[];
-  /** 数仓设计段（含 2.1 分层/物理表映射、2.8 物理实现映射等）。 */
+  /** 数仓设计段（含 2.1 分层/物理表映射/表间关联、2.2/2.3/2.4 物理实现列等）。 */
   design?: WarehouseDesign;
 }
 

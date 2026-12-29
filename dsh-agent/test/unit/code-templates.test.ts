@@ -359,7 +359,7 @@ describe("新协议锚点（@metric / @metric-time / @metric-drillable / @metric
         code: "olist_m01_gmv",
         computation: { kind: "agg", fn: "sum", fromField: ["dwd_order/pay_amt"] },
         sourceTable: "dwd_order",
-        metricTime: { field: "pay_time", grain: "day", role: "pay", timezone: "America/Sao_Paulo", alignment: "start_inclusive_end_exclusive", requiredFilter: false },
+        metricTime: { field: "pay_time", grain: "day", role: "pay", requiredFilter: false },
         drillable: ["olist_dim.dim_olist_customer.customer_state"],
       },
       cleaning: [
@@ -370,8 +370,8 @@ describe("新协议锚点（@metric / @metric-time / @metric-drillable / @metric
     expect(skeleton.content).toContain("-- @cleaning: cln_a action=fill-missing version=v2 target=order_id")
     expect(skeleton.content).toContain("-- @cleaning: cln_d action=dedupe version=v3 target=row")
     expect(skeleton.content).toContain("-- @metric: olist_m01_gmv")
-    expect(skeleton.content).toContain("-- @metric-time: field=pay_time, grain=day, role=pay, timezone=America/Sao_Paulo, alignment=start_inclusive_end_exclusive, required_filter=false")
-    // 缺少时间绑定（2.8.3）时不静默套默认时区/角色，保留占位符由调用方按设计补齐。
+    expect(skeleton.content).toContain("-- @metric-time: field=pay_time, grain=day, role=pay, required_filter=false")
+    // 缺少时间绑定（2.2 时间绑定列）时不静默套默认角色，保留占位符由调用方按设计补齐。
     const missingTime = renderSkeleton({
       templateId: "etl-dwd-hive-sql",
       baseline: 12,
@@ -380,7 +380,7 @@ describe("新协议锚点（@metric / @metric-time / @metric-drillable / @metric
       layer: "dwd",
       metric: { entityId: "metric:m1", code: "m1", computation: { kind: "agg", fn: "sum", fromField: ["t/a"] } },
     }, "hive")
-    expect(missingTime.content).toContain("-- @metric-time: field=<column>, grain=<grain>, role=<role>, timezone=<timezone>, alignment=<alignment>, required_filter=<required_filter>")
+    expect(missingTime.content).toContain("-- @metric-time: field=<column>, grain=<grain>, role=<role>, required_filter=<required_filter>")
     expect(skeleton.content).toContain("-- @metric-drillable: olist_dim.dim_olist_customer.customer_state")
     // 列形式 @metric 块必须紧邻输出列：@metric → @metric-time → @metric-drillable → 输出项；同列不再写 @metric-use。
     expect(skeleton.content).toMatch(/-- @metric: olist_m01_gmv\n\s+-- @metric-time: [^\n]+\n\s+-- @metric-drillable: olist_dim\.dim_olist_customer\.customer_state\n\s+sum\(pay_amt\) AS metric_value,/)
@@ -434,8 +434,8 @@ describe("新协议锚点（@metric / @metric-time / @metric-drillable / @metric
 
   it("staticLint 校验 @metric-time grain / @cleaning version / @quality target 与 ETL @entity+@layer", () => {
     const componentHeader = "-- @metric: m_rate numerator=a denominator=b\n"
-    expect(staticLint(`${componentHeader}-- @metric-time: field=pay_time, grain=minute, role=pay, timezone=UTC, alignment=start_inclusive_end_exclusive, required_filter=false\nSELECT 1`).length).toBe(0)
-    expect(staticLint(`${componentHeader}-- @metric-time: field=pay_time, grain=second, role=pay, timezone=UTC, alignment=start_inclusive_end_exclusive, required_filter=false\nSELECT 1`).some((issue) => issue.message.includes("grain"))).toBe(true)
+    expect(staticLint(`${componentHeader}-- @metric-time: field=pay_time, grain=minute, role=pay, required_filter=false\nSELECT 1`).length).toBe(0)
+    expect(staticLint(`${componentHeader}-- @metric-time: field=pay_time, grain=second, role=pay, required_filter=false\nSELECT 1`).some((issue) => issue.message.includes("grain"))).toBe(true)
     expect(staticLint("-- @cleaning: c action=dedupe version=v1.2 target=row\nSELECT ROW_NUMBER() OVER () AS rn").length).toBe(0)
     expect(staticLint("-- @cleaning: c action=dedupe version=1 target=row\nSELECT ROW_NUMBER() OVER () AS rn").some((issue) => issue.message.includes("version"))).toBe(true)
     expect(staticLint("-- @quality: q type=NOT_NULL target=olist_dwd.dwd_order fields=order_id\nSELECT 1").length).toBe(0)
@@ -446,7 +446,7 @@ describe("新协议锚点（@metric / @metric-time / @metric-drillable / @metric
   })
 
   it("staticLint 校验列形式 @metric / @metric-use 紧邻 SELECT 输出项（ANCHOR_PLACEMENT_INVALID 前移）", () => {
-    const time = "-- @metric-time: field=pay_time, grain=day, role=pay, timezone=UTC, alignment=start_inclusive_end_exclusive, required_filter=false"
+    const time = "-- @metric-time: field=pay_time, grain=day, role=pay, required_filter=false"
     const drillable = "-- @metric-drillable: olist_dwd.dwd_order.pay_time"
     const valid = [
       "INSERT OVERWRITE TABLE olist_dwd.dwd_order PARTITION (dt = '${dt}')",

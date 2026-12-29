@@ -250,7 +250,7 @@ describe("W1 新指标全链路", () => {
     expect(etlContent).toContain("-- @cleaning: r1 action=fill-missing version=v3 target=user_id")
     expect(etlContent).toContain("-- @cleaning: r2 action=dedupe version=v3 target=row")
     expect(etlContent).toContain("-- @metric: metric_gmv")
-    expect(etlContent).toContain("-- @metric-time: field=<column>, grain=<grain>, role=<role>, timezone=<timezone>, alignment=<alignment>, required_filter=<required_filter>")
+    expect(etlContent).toContain("-- @metric-time: field=<column>, grain=<grain>, role=<role>, required_filter=<required_filter>")
     expect(etlContent).toContain("-- @metric-drillable:")
     // 列形式 @metric 块（@metric → @metric-time → @metric-drillable）紧邻输出列；同列不再生成 @metric-use。
     expect(etlContent).toMatch(/-- @metric: metric_gmv\n\s+-- @metric-time: [^\n]+\n\s+-- @metric-drillable: [^\n]+\n\s+sum\(pay_amt\) AS metric_value,/)
@@ -277,7 +277,7 @@ describe("W1 新指标全链路", () => {
     const patched = await host.call("vds_patchCode", {
       file,
       patches: [
-        { blockId: `${file}#C0#main`, op: "replace", lineStart: timeLine, lineEnd: timeLine, oldFingerprint: timeFp, newContent: ["       -- @metric-time: field=order_purchase_timestamp, grain=day, role=order, timezone=America/Sao_Paulo, alignment=start_inclusive_end_exclusive, required_filter=false"] },
+        { blockId: `${file}#C0#main`, op: "replace", lineStart: timeLine, lineEnd: timeLine, oldFingerprint: timeFp, newContent: ["       -- @metric-time: field=order_purchase_timestamp, grain=day, role=order, required_filter=false"] },
         { blockId: `${file}#C0#main`, op: "replace", lineStart: todoLine, lineEnd: todoLine, oldFingerprint: fp, newContent: ["       sum(pay_amt) AS metric_value,"] },
       ],
     })
@@ -624,7 +624,7 @@ describe("DataForge designDoc 输入门禁", () => {
     expect(scaffold.data?.incrementalPlan?.missing.qualityRules).toEqual(expect.arrayContaining(["q_map_rule"]))
   })
 
-  it("code_scaffold 消费设计文档 2.8.1/2.8.2/2.8.3 与目标表 DDL：时间绑定、清洗动作、质检参数、目标表列", async () => {
+  it("code_scaffold 消费设计文档 2.2/2.3/2.4 物理实现列与目标表 DDL：时间绑定、清洗动作、质检参数、目标表列", async () => {
     const codeAgent = { id: acpId, session: { id: acpId, header: { id: acpId, cwd: root } } }
     const domain = "BIND"
     const docPath = `docs/${domain}/${domain}_数仓设计.md`
@@ -674,8 +674,6 @@ describe("DataForge designDoc 输入门禁", () => {
         field: "order_date",
         grain: "day",
         role: "order",
-        timezone: "UTC",
-        alignment: "start_inclusive_end_exclusive",
         requiredFilter: false,
       }],
     }
@@ -715,9 +713,9 @@ describe("DataForge designDoc 输入门禁", () => {
     expect(scaffold.ok).toBe(true)
     const content = fs.readFileSync(path.join(root, scaffold.data!.file!), "utf8")
     expect(content).toContain("-- 目标表列（来自目标表 DDL，输出列名/顺序须对齐）：order_id, user_id, pay_amt, order_date, dt")
-    expect(content).toContain("-- @metric-time: field=order_date, grain=day, role=order, timezone=UTC, alignment=start_inclusive_end_exclusive, required_filter=false")
+    expect(content).toContain("-- @metric-time: field=order_date, grain=day, role=order, required_filter=false")
     expect(content).toContain('-- @cleaning: r1 action=fill-missing version=v2 target=user_id params={"strategy":"constant","value":"0"}')
-    expect(content).not.toContain("<timezone>")
+    expect(content).not.toContain("<grain>")
 
     const dq = await host.call("code_scaffold", {
       templateId: "dq-job-hive",
@@ -728,7 +726,7 @@ describe("DataForge designDoc 输入门禁", () => {
     }, codeAgent) as { ok: boolean; data?: { file?: string } }
     expect(dq.ok).toBe(true)
     const dqContent = fs.readFileSync(path.join(root, dq.data!.file!), "utf8")
-    expect(dqContent).toContain('-- 质检参数（2.8.2 params={"note":"non-null"}）：检查 SQL 条件阈值以设计文档 2.8.2 为准')
+    expect(dqContent).toContain('-- 质检参数（2.4 params={"note":"non-null"}）：检查 SQL 条件阈值以设计文档 2.4 为准')
   })
 
   it("code_scaffold：design.tableMappings.engine 与目标表 payload.engine 不一致报 E_ENGINE_MISMATCH", async () => {
@@ -1363,8 +1361,8 @@ describe("静态 lint", () => {
     expect(staticLint("-- @rule: NOT_NULL(x)\nSELECT 1").some((e) => e.message.includes("@rule"))).toBe(true)
     expect(staticLint("-- @segment dq\nSELECT 1").some((e) => e.message.includes("@segment dq"))).toBe(true)
     expect(staticLint("-- @metric-binding: m target=x\nSELECT 1").some((e) => e.message.includes("@metric-binding"))).toBe(true)
-    expect(staticLint("-- @metric: m numerator=a denominator=b\n-- @metric-time: field=pay_time, grain=day, role=pay, timezone=America/Sao_Paulo, alignment=start_inclusive_end_exclusive, required_filter=false\nSELECT 1").length).toBe(0)
-    expect(staticLint("-- @metric-time: field=pay_time, grain=按月, role=pay, timezone=America/Sao_Paulo, alignment=start_inclusive_end_exclusive, required_filter=false\nSELECT 1").some((e) => e.message.includes("grain"))).toBe(true)
+    expect(staticLint("-- @metric: m numerator=a denominator=b\n-- @metric-time: field=pay_time, grain=day, role=pay, required_filter=false\nSELECT 1").length).toBe(0)
+    expect(staticLint("-- @metric-time: field=pay_time, grain=按月, role=pay, required_filter=false\nSELECT 1").some((e) => e.message.includes("grain"))).toBe(true)
     expect(staticLint("-- @cleaning: cln_x action=derive-field version=v2 target=x\nCOALESCE(a, 0) AS x").length).toBe(0)
     expect(staticLint("-- @cleaning: cln_x action=derive-field target=x\nSELECT 1").some((e) => e.message.includes("version"))).toBe(true)
     expect(staticLint("-- @cleaning: cln_x action=filter-rows version=v1 target=row\nWHERE dt = '${dt}'\nSELECT 1").length).toBe(0)

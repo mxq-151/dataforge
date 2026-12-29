@@ -122,8 +122,6 @@ export const warehouseDesignMetricTimeBindingSchema = z.object({
   field: z.string().trim().min(1),
   grain: z.string().trim().min(1),
   role: z.string().trim().min(1),
-  timezone: z.string().trim().min(1),
-  alignment: z.string().trim().min(1),
   requiredFilter: z.boolean().default(false),
   remark: z.string().optional(),
 }).strict();

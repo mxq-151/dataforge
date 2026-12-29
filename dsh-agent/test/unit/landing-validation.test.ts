@@ -61,7 +61,7 @@ describe("目标表 DDL 落盘前规范校验", () => {
 describe("SQL 锚点规范校验增强", () => {
   const metricBlock = [
     "-- @metric: m_gmv",
-    "-- @metric-time: field=pay_time, grain=day, role=pay, timezone=UTC, alignment=start_inclusive_end_exclusive, required_filter=false",
+    "-- @metric-time: field=pay_time, grain=day, role=pay, required_filter=false",
   ]
   it("缺少 @metric-time 报 METRIC_TIME_MISSING；同列重复 @metric-use 或别名不一致被拒绝", () => {
     const prefix = ["INSERT OVERWRITE TABLE db.t PARTITION (dt = '${dt}')", "SELECT"]

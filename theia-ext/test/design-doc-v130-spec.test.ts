@@ -573,8 +573,6 @@ describe('2.8 物理实现映射与 2.1 表间关联校验（v4）', () => {
     field: 'order_purchase_timestamp',
     grain: 'day',
     role: 'order',
-    timezone: 'America/Sao_Paulo',
-    alignment: 'start_inclusive_end_exclusive',
     requiredFilter: false,
   };
 
@@ -583,10 +581,10 @@ describe('2.8 物理实现映射与 2.1 表间关联校验（v4）', () => {
     const ok = model([metric()], { metricTimeBindings: [baseTimeBinding] });
     assert.ok(!specCodes(ok).includes('metric-time-binding-missing'));
     const bad = model([metric()], {
-      metricTimeBindings: [{ ...baseTimeBinding, grain: 'second', role: 'unknown', timezone: '8', alignment: 'x' }],
+      metricTimeBindings: [{ ...baseTimeBinding, grain: 'second', role: 'unknown' }],
     });
     const codes = specCodes(bad);
-    for (const code of ['metric-time-grain-invalid', 'metric-time-role-invalid', 'metric-time-timezone-invalid', 'metric-time-alignment-invalid']) {
+    for (const code of ['metric-time-grain-invalid', 'metric-time-role-invalid']) {
       assert.ok(codes.includes(code), code);
     }
     const unknown = model([metric()], { metricTimeBindings: [{ ...baseTimeBinding, metricCode: 'm99' }] });

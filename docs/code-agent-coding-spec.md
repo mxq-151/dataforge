@@ -15,7 +15,7 @@
 3. **引擎一致**：`@引擎` = 目录 `sql/{engine}` / 工程目录 = 目标表 `SourceEntity.payload.engine`；Java/Scala 仅 `spark-app → spark`、`flink-app → flink`。
 4. **命名**：库名必须是 `design.tableMappings.database` 中的真实库名（形如 `{layer}_{domain}[_{env}]`，生产库以 `_prod` 结尾，如 `dwd_olist_prod`），禁止用层编码（`dwd`/`dws` 等）当库名；表名/字段名 snake_case，禁止类型/周期后缀（`_fact`/`_dim`/`_di`/`_df`/`_agg`/`_snap`），类型只通过元数据体现；禁止拼音混英文、保留字、无意义编号。
 5. **参数化**：业务日期统一 `${dt}`（小时分区可加 `${hr}`），禁止写死日期/时间；文件中每个 `${变量}` 必须在代码头 `@程序参数` 声明且名称完全一致。
-6. **口径不改写**：指标业务口径以设计文档 2.2 为准，指标时间语义（`-- @metric-time` 6 键）以 2.8.3 指标时间绑定为准；清洗动作/目标/版本/参数以 2.8.1 为准（业务含义/异常处理见 2.3）；质检规则类型/目标/参数以 2.8.2 为准（验收标准/严重级别/处置见 2.4）；跨表 join 键与基数以 2.1 表间关联为准；目标表列清单/主键/分区以目标表 DDL（`code_taskPackage.tableSchemas`）为准。口径缺失或冲突时报告缺口，禁止臆造列、公式、阈值或代理指标。
+6. **口径不改写**：指标业务口径以设计文档 2.2 为准，指标时间语义（`-- @metric-time` 4 键）以 2.2 指标定义的时间绑定列为准；清洗动作/目标/版本/参数以 2.3 数据清洗的物理实现列为准；质检规则类型/目标/参数以 2.4 质检规则的物理实现列为准；跨表 join 键与基数以 2.1 表间关联为准；目标表列清单/主键/分区以目标表 DDL（`code_taskPackage.tableSchemas`）为准。口径缺失或冲突时报告缺口，禁止臆造列、公式、阈值或代理指标。
 7. **幂等可重跑**：同一 `${dt}` 重跑结果一致；禁止 `now()` / `current_date()` / `rand()` / `uuid()` 等易变函数进入输出口径（除非设计明确要求且已参数化）。
 8. **禁止占位交付**：提交文件中不得保留 `TODO`、`<grain_columns>`、`<output_alias>`、`<abnormal_condition>` 等占位符，不得保留调试语句（如 `LIMIT 10`）或注释掉的死代码。
 
@@ -34,7 +34,7 @@
 - **聚合与排序**：`GROUP BY` 必须列出全部非聚合输出列（禁止依赖隐式分组）；`COUNT(DISTINCT)` 仅在口径明确要求时使用；高基数 `GROUP BY` 不得作为主查询分组（应在明细层预聚合）；大表禁止全局排序，取 TopN 用 `SORT BY ... LIMIT`（Hive）或 `DISTRIBUTE BY ... SORT BY ... LIMIT`，`ORDER BY` 仅允许配合 `LIMIT` 的小结果集（Hive 的 `ORDER BY ... LIMIT` 仍可能单 reducer 全排序）。
 - **查询可读性**：复杂逻辑使用 `WITH` CTE 分层（建议 ≤ 3 层、单文件 ≤ 300 行）；表别名使用语义短名；关键字大小写统一；单 SQL 关联表建议 ≤ 5 张，超过或逻辑复杂时必须拆到 DWD/DWS 中间层，不堆在 ADS 作业中。
 - **只读边界**：ETL 只允许写 `tableMappings` 声明的目标表；质检 SQL 只允许只读 `SELECT`；禁止 `UPDATE` / `DELETE` / `MERGE` / `TRUNCATE`，禁止任何 `CREATE` / `ALTER` / `DROP`。
-- **锚点纪律**：`-- @cleaning`、`-- @metric`、`-- @metric-time`、`-- @metric-use`、`-- @quality` 按现有协议书写，`ruleCode` / `metricCode` / `type` / `action` / `target` / `version` / `params` / `@metric-time` 6 键必须来自设计文档对应章节（2.8.1 / 2.8.2 / 2.8.3 / 2.1 表间关联）；禁止旧 `-- @rule`、`-- @segment dq`、`-- @metric-binding:` 锚点；说明性注释统一 `-- @note`。
+- **锚点纪律**：`-- @cleaning`、`-- @metric`、`-- @metric-time`、`-- @metric-use`、`-- @quality` 按现有协议书写，`ruleCode` / `metricCode` / `type` / `action` / `target` / `version` / `params` / `@metric-time` 4 键必须来自设计文档对应章节（2.3 / 2.4 / 2.2 / 2.1 表间关联）；禁止旧 `-- @rule`、`-- @segment dq`、`-- @metric-binding:` 锚点；说明性注释统一 `-- @note`。
 
 ### 2.2 Join 规范：MapJoin 与 Broadcast Join
 
@@ -185,7 +185,7 @@ spark-app/src/main/scala/com/dataforge/dwd/olist/
 
 - 注释只解释非显然逻辑；禁止提交注释掉的死代码、调试代码、TODO/FIXME 占位。
 - 无魔法数字与硬编码路径：库名、表名、阈值、topic、路径走配置或设计模型；密码/Token 不得进入代码仓库。
-- 时间处理统一时区（设计 `timeBinding.timezone`），使用线程安全 API（`DateTimeFormatter`）。
+- 时间处理使用线程安全 API（`DateTimeFormatter`），时间口径以设计文档 2.2 时间绑定列与分区参数为准。
 - 只改必要范围：不顺手重构无关类、不改公共接口签名；新增公共 API 必须说明调用方。
 
 ---

@@ -80,7 +80,7 @@
   - 旧锚点（`@rule`、`@segment dq`、`@metric-binding`）拒绝；
   - `@metric` / `@metric-time` / `@metric-drillable` / `@metric-use` 的块连续性与列形式紧邻输出列、`column=` 与输出别名一致、同列不得同时 `@metric` 与 `@metric-use`；
   - `@quality` 键白名单、`target` 格式、`metricRef` 格式与 `type` 关联；
-  - `@metric-time` 6 键与 `grain` 枚举；
+  - `@metric-time` 4 键与 `grain` 枚举；
   - `@cleaning` 的 `action/version/target` 基础格式；
   - `@entity` / `@layer` 文件头要求；
   - ETL 文件禁止 DDL 语句、同目标多条 INSERT OVERWRITE / 混用 APPEND 的 `DEPENDENCY_MULTIPLE_PRODUCERS`、`ETL_ENTITY_TARGET_MISMATCH`。
@@ -193,8 +193,8 @@ export interface SandboxIssue {
 | `@metric` 仅允许 ETL，不得位于 DDL/质检 | `ANCHOR_CONTEXT_FORBIDDEN` | 文件类型判断（调用方可传 `filePath` 时） |
 | 列形式 `@metric` 位置 | `ANCHOR_PLACEMENT_INVALID` | 锚点不得在首个 SQL 语句之前；跳过连续块内子锚点后，紧邻下一行必须是最终 SELECT 输出项（不能空行/注释/子句）；括号深度 > 0（位于 CTE/派生表内）报错；块内子锚点只能紧跟 `@metric-time / @metric-drillable / @metric-drill-paths` |
 | 组件形式 `@metric` | `ANCHOR_FORMAT_INVALID` / `ANCHOR_PLACEMENT_INVALID` | 同时提供非空 `numerator=` 与 `denominator=`（缺一报格式错）；必须位于首个 SQL 语句之前的文件头 |
-| `@metric` 缺少 `@metric-time` | `METRIC_TIME_MISSING` | 列形式/组件形式均要求 `@metric-time` 块（现有检查保留，补充角色/对齐枚举） |
-| `@metric-time` 键与枚举 | `METRIC_TIME_MISSING` / `ANCHOR_FORMAT_INVALID` | 6 键齐全：`field/grain/role/timezone/alignment/required_filter`；`grain ∈ {minute,hour,day,week,month,quarter,year}`；`role ∈ {order,pay,ship,refund,snapshot,other}`；`alignment ∈ {start_inclusive_end_exclusive,start_inclusive_end_inclusive}`；`required_filter ∈ {true,false}` |
+| `@metric` 缺少 `@metric-time` | `METRIC_TIME_MISSING` | 列形式/组件形式均要求 `@metric-time` 块（现有检查保留，补充角色枚举） |
+| `@metric-time` 键与枚举 | `METRIC_TIME_MISSING` / `ANCHOR_FORMAT_INVALID` | 4 键齐全：`field/grain/role/required_filter`；`grain ∈ {minute,hour,day,week,month,quarter,year}`；`role ∈ {order,pay,ship,refund,snapshot,other}`；`required_filter ∈ {true,false}` |
 | `@metric-use` 列形式位置 | `ANCHOR_PLACEMENT_INVALID` | 不得在首个 SQL 语句前；紧邻下一行必须是最终 SELECT 输出项（与列形式 `@metric` 相同，括号深度检查） |
 | `@metric-use column=` | `ANCHOR_FORMAT_INVALID` / `METRIC_USE_COLUMN_NOT_FOUND` | 列形式必须提供 `column=`；`column=` 必须等于紧邻输出列的别名（现有检查保留并补齐 code） |
 | `@metric-use` 组件形式 | `ANCHOR_FORMAT_INVALID` / `ANCHOR_PLACEMENT_INVALID` | `numerator=`、`denominator=` 同时非空，且位于文件头 |
@@ -404,7 +404,7 @@ public CorpusParseResult dryRun(StorageBindingCorpusService.UploadRequest reques
 | 多来源组件 | 多来源/UNION 场景下非可加聚合或不一致的分支列名/顺序被拒绝 | `METRIC_UNION_NON_ADDITIVE`、`UNION_COLUMN_MISMATCH`、`METRIC_WINDOW_UNION_UNSUPPORTED` |
 | 目标表与显式物化 | 2.2 列出的每个目标表必须存在显式 `@metric` 定义目标表或显式 `@metric-use` 绑定；仅输出列/来源表启发式或仅 `tableMappings.materializes` 不算通过 L2 | `METRIC_TARGET_NOT_MAPPED`、`METRIC_ANCHOR_MISSING`、`METRIC_DEFINITION_DUPLICATE`、`METRIC_CODE_UNKNOWN` |
 | 定义全局唯一 | 同一 `metricCode` 多个 `@metric` 定义报错；缺定义报 `METRIC_ANCHOR_MISSING` | `METRIC_DEFINITION_DUPLICATE`、`METRIC_ANCHOR_MISSING` |
-| 时间字段 | 不能为分区列 `dt`；必须在来源表 DDL 中存在；`@metric-time` 6 键/枚举齐全 | `METRIC_TIME_FIELD_IS_PARTITION`、`METRIC_TIME_FIELD_NOT_FOUND`、`METRIC_TIME_MISSING` |
+| 时间字段 | 不能为分区列 `dt`；必须在来源表 DDL 中存在；`@metric-time` 4 键/枚举齐全 | `METRIC_TIME_FIELD_IS_PARTITION`、`METRIC_TIME_FIELD_NOT_FOUND`、`METRIC_TIME_MISSING` |
 | 时间过滤约束 | `required_filter=true` 时表达式或同作用域过滤条件必须包含该时间字段的非空/范围约束（`IS NOT NULL / >= / <= / > / < / BETWEEN / =`） | `METRIC_TIME_REQUIRED_FILTER_UNSATISFIED` |
 | 下钻元数据一致性 | 2.2 可下钻维度/下钻路径/时间语义与锚点（`@metric-drillable` / `@metric-drill-paths`）冲突或缺失；字段需在 DDL 中存在 | `METRIC_METADATA_CONFLICT`、`METRIC_DRILLABLE_MISSING`、`DESIGN_FIELD_NOT_FOUND` |
 | 百分比缩放 | `unit=%` 的列形式指标表达式必须显式包含 `100.0 *`；组件形式生成的比率计算自动按 `unit=%` 缩放 | `METRIC_PERCENT_SCALE_MISSING` |

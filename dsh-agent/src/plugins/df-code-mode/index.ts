@@ -332,7 +332,7 @@ export function apply(ctx: DshContext, config?: Record<string, unknown>): void {
           }
           return undefined
         }
-        // 设计文档 2.8.1 清洗物理映射是 action/target/version/params 的权威来源；已发布 CleaningRule 资产仅作兜底。
+        // 设计文档 2.3 清洗物理映射是 action/target/version/params 的权威来源；已发布 CleaningRule 资产仅作兜底。
         const designCleaningMetas: CleaningRuleMeta[] = (modelDesign?.cleaningMappings ?? [])
           .filter((mapping) => {
             const mapped = bareTableOf(mapping.targetTable ?? "")
@@ -387,7 +387,7 @@ export function apply(ctx: DshContext, config?: Record<string, unknown>): void {
             ...(params ? { params } : {}),
           }
         })
-        // 设计文档 2.8.2 质检物理映射是 ruleType/targetField/params 的权威来源；已发布 QualityRule 资产仅作兜底。
+        // 设计文档 2.4 质检物理映射是 ruleType/targetField/params 的权威来源；已发布 QualityRule 资产仅作兜底。
         const designQualityMetas: QualityRuleSkeletonInput[] = (modelDesign?.qualityMappings ?? [])
           .filter((mapping) => {
             const mapped = bareTableOf(mapping.targetTable ?? "")
@@ -428,8 +428,6 @@ export function apply(ctx: DshContext, config?: Record<string, unknown>): void {
               field: metricTimeBinding.field,
               grain: metricTimeBinding.grain,
               role: metricTimeBinding.role,
-              timezone: metricTimeBinding.timezone,
-              alignment: metricTimeBinding.alignment,
               requiredFilter: metricTimeBinding.requiredFilter,
             }
           : legacyTimeBinding
@@ -439,13 +437,11 @@ export function apply(ctx: DshContext, config?: Record<string, unknown>): void {
                   : {}),
                 ...(indicatorItem?.fields?.["timeGrain"] ? { grain: indicatorItem.fields["timeGrain"] } : {}),
                 ...(indicatorItem?.fields?.["eventTimeRole"] ? { role: indicatorItem.fields["eventTimeRole"] } : {}),
-                ...(indicatorItem?.fields?.["timezone"] ? { timezone: indicatorItem.fields["timezone"] } : {}),
-                ...(indicatorItem?.fields?.["alignment"] ? { alignment: indicatorItem.fields["alignment"] } : {}),
                 ...(indicatorItem?.fields?.["timeRequiredFilter"] ? { requiredFilter: /^true$/i.test(indicatorItem.fields["timeRequiredFilter"]) } : {}),
               }
             : undefined
         if (metric && !metricTime) {
-          scaffoldWarnings.push(`指标 ${metricCode ?? metric.entityId} 缺少 2.8.3 指标时间绑定：@metric-time 6 键保留占位符，请先在设计文档 2.8.3 声明或按设计证据补齐，禁止臆造时区/角色`)
+          scaffoldWarnings.push(`指标 ${metricCode ?? metric.entityId} 缺少 2.2 指标时间绑定：@metric-time 4 键保留占位符，请先在设计文档 2.2 声明或按设计证据补齐，禁止臆造时间角色`)
         }
         const skeleton = renderSkeleton(
           {

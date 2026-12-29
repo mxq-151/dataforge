@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest"
 import { preflightDesignDocModel, type PreflightReferenceContext } from "../../src/core/design-doc-model/preflight"
 import type { DesignDocItem, DesignDocModel } from "@dataforge/contracts"
 
-const TIME_BINDING = "字段=order_purchase_timestamp, grain=day, role=order, timezone=America/Sao_Paulo, alignment=start_inclusive_end_exclusive, requiredFilter=false, source=explicit"
+const TIME_BINDING = "字段=order_purchase_timestamp, grain=day, role=order, requiredFilter=false, source=explicit"
 
 function metricItem(code = "m01", fields: Record<string, string> = {}): DesignDocItem {
   return {
@@ -146,8 +146,6 @@ function closureModel(overrides: {
         field: "order_purchase_timestamp",
         grain: "day",
         role: "order",
-        timezone: "America/Sao_Paulo",
-        alignment: "start_inclusive_end_exclusive",
         requiredFilter: false,
       })),
     },

@@ -27,7 +27,7 @@ export interface QualityRuleSkeletonInput {
   column?: string
   sourceTable?: string
   metricRef?: string
-  /** 2.8.2 质检参数（范围上下界/波动阈值/对账容差等）。 */
+  /** 2.4 质检参数（范围上下界/波动阈值/对账容差等）。 */
   params?: Record<string, unknown>
 }
 
@@ -35,8 +35,6 @@ export interface MetricTimeSkeletonInput {
   field?: string
   grain?: string
   role?: string
-  timezone?: string
-  alignment?: string
   requiredFilter?: boolean
 }
 
@@ -219,7 +217,7 @@ export function renderCleaningAnchorLine(input: {
 function renderCleaningAnchors(cleaning: CleaningSkeletonInput[]): string[] {
   const lines: string[] = []
   if (cleaning.length === 0) return lines
-  lines.push("-- 清洗规则实现锚点（按 executionOrder；动作/目标/版本/参数以设计文档 2.8.1 为准，规则名称/业务含义/异常处理/负责人/备注以 2.3 为准）")
+  lines.push("-- 清洗规则实现锚点（按 executionOrder；动作/目标/版本/参数以设计文档 2.3 为准，规则名称/业务含义/异常处理/负责人/备注以 2.3 为准）")
   const ordered = cleaning.slice().sort((a, b) => Number(a.executionOrder ?? 0) - Number(b.executionOrder ?? 0))
   for (const rule of ordered) {
     const code = cleaningRuleCodeOf(rule)
@@ -242,12 +240,10 @@ function renderMetricTimeLine(time?: MetricTimeSkeletonInput): string {
   const field = time?.field?.trim() || "<column>"
   const grain = time?.grain?.trim() || "<grain>"
   const role = time?.role?.trim() || "<role>"
-  const timezone = time?.timezone?.trim() || "<timezone>"
-  const alignment = time?.alignment?.trim() || "<alignment>"
   const requiredFilter = typeof time?.requiredFilter === "boolean"
     ? (time.requiredFilter ? "true" : "false")
     : "<required_filter>"
-  return `-- @metric-time: field=${field}, grain=${grain}, role=${role}, timezone=${timezone}, alignment=${alignment}, required_filter=${requiredFilter}`
+  return `-- @metric-time: field=${field}, grain=${grain}, role=${role}, required_filter=${requiredFilter}`
 }
 
 /** @metric 块内子锚点（@metric-time / @metric-drillable）：必须紧跟 @metric 行，之后直接接 SELECT 输出项。 */
@@ -362,7 +358,7 @@ function renderQualityCheckSql(
       const rangeMin = rule.params?.min ?? rule.params?.lower ?? rule.params?.lower_bound ?? "<lower_bound>"
       const rangeMax = rule.params?.max ?? rule.params?.upper ?? rule.params?.upper_bound ?? "<upper_bound>"
       return [
-        `-- TODO 按设计文档 2.4/2.8.2 阈值/预期补全值域/枚举异常条件`,
+        `-- TODO 按设计文档 2.4/2.4 阈值/预期补全值域/枚举异常条件`,
         `SELECT COUNT(*) AS abnormal_cnt`,
         `FROM ${table}`,
         `WHERE dt = '${"${dt}"}' AND (${column} < ${String(rangeMin)} OR ${column} > ${String(rangeMax)});`,
@@ -424,10 +420,10 @@ function renderDqSql(input: SkeletonInput): string[] {
         ? ` metricRef=${rule.metricRef}`
         : ""
     const paramsNote = rule.params && Object.keys(rule.params).length > 0
-      ? `（2.8.2 params=${JSON.stringify(rule.params)}）`
+      ? `（2.4 params=${JSON.stringify(rule.params)}）`
       : ""
     lines.push(`-- @quality: ${ruleCode} type=${ruleType} target=${source}${fieldsPart}${metricRefPart}`)
-    if (paramsNote) lines.push(`-- 质检参数${paramsNote}：检查 SQL 条件阈值以设计文档 2.8.2 为准`)
+    if (paramsNote) lines.push(`-- 质检参数${paramsNote}：检查 SQL 条件阈值以设计文档 2.4 为准`)
     lines.push(...renderQualityCheckSql(source, rule, ruleType), "")
   }
   return lines

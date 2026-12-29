@@ -1108,7 +1108,7 @@ export function preflightDesignDocModel(model: DesignDocModel, context?: Preflig
     }
   }
 
-  // 指标时间绑定（2.8.3）：时间字段须存在于来源表列清单（列清单已知时校验）。
+  // 指标时间绑定（2.2）：时间字段须存在于来源表列清单（列清单已知时校验）。
   const indicatorByCode = new Map(model.indicators.map(item => [String(item.code ?? '').trim(), item]));
   for (const binding of model.design?.metricTimeBindings ?? []) {
     const metricCode = String(binding.metricCode ?? '').trim();
@@ -1130,7 +1130,7 @@ export function preflightDesignDocModel(model: DesignDocModel, context?: Preflig
     if (hasKnown && !columns.has(field.toLowerCase())) {
       issues.push({
         code: 'unresolved-metric-time-field', itemType: 'metricTimeBindings', itemRef: metricCode, severity: 'error',
-        message: `指标 ${metricCode} 的 2.8.3 时间字段 ${field} 不在来源表（${sourceTables.join('、')}）的列清单中`,
+        message: `指标 ${metricCode} 的 2.2 时间字段 ${field} 不在来源表（${sourceTables.join('、')}）的列清单中`,
       });
     }
   }

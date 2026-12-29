@@ -463,9 +463,10 @@ describe('设计文档反解析器：空模型骨架与占位符', () => {
       openQuestions: [],
     };
     const doc = project(empty);
-    assert.ok(doc.includes('### 2.8 物理实现映射'), doc);
-    assert.ok(doc.includes('（暂无清洗物理映射）'), doc);
-    assert.ok(doc.includes('（暂无质检物理映射）'), doc);
+    assert.ok(!doc.includes('### 2.8 '), doc);
+    assert.ok(doc.includes('### 2.2 指标定义'), doc);
+    assert.ok(doc.includes('### 2.3 数据清洗'), doc);
+    assert.ok(doc.includes('### 2.4 质检规则'), doc);
     const parsed = parseDesignDocModel(doc);
     assert.equal(parsed.layout, 'merged-v2');
     assert.deepEqual(parsed.issues, []);
@@ -511,7 +512,7 @@ describe('设计文档反解析器：2.2 扩展列（18 列）与来源表', () 
     });
     const doc = project(model);
     const metricHeader = doc.split('\n').find(line => line.startsWith('| 指标编码 |'))!;
-    assert.ok(metricHeader.endsWith('| 备注 | 派生方式 | 窗口规格 |'), metricHeader);
+    assert.ok(metricHeader.endsWith('| 备注 | 时间字段 | 时间粒度 | 时间角色 | 必选过滤 | 时间备注 | 派生方式 | 窗口规格 |'), metricHeader);
     const parsed = parseDesignDocModel(doc);
     assert.deepEqual(parsed.issues, []);
     const m01 = parsed.model.indicators[0]!;
@@ -561,7 +562,7 @@ describe('设计文档反解析器：2.2 扩展列（18 列）与来源表', () 
     model.indicators[0]!.fields.sourceTable = "olist_dwd.dwd_olist_order_fact_d{timeField=order_date;branchFilter=status='paid'}";
     const doc = project(model);
     const metricHeader = doc.split('\n').find(line => line.startsWith('| 指标编码 |'))!;
-    assert.ok(metricHeader.endsWith('| 负责人 | 备注 |'), metricHeader);
+    assert.ok(metricHeader.endsWith('| 负责人 | 备注 | 时间字段 | 时间粒度 | 时间角色 | 必选过滤 | 时间备注 |'), metricHeader);
     const parsed = parseDesignDocModel(doc);
     assert.deepEqual(parsed.issues, []);
     const m01 = parsed.model.indicators[0]!;
@@ -650,14 +651,14 @@ describe('设计文档反解析器：2.1 物理表映射与粒度词典', () => 
   });
 });
 
-describe('设计文档反解析器：2.8 物理实现映射', () => {
+describe('设计文档反解析器：2.2/2.3/2.4 物理实现列', () => {
   test('派生字段回填与 round-trip', () => {
     const doc = project(fullModel());
-    const section = doc.slice(sectionRange(doc, '2.8').start, sectionRange(doc, '2.8').end);
-    assert.ok(section.includes('#### 2.8.1 清洗物理映射'), section);
-    assert.ok(section.includes('#### 2.8.2 质检物理映射'), section);
-    assert.ok(section.includes('| 规则编码 | 源表 | 目标表 |'), section);
-    assert.ok(section.includes('| 规则编码 | 规则类型 | 目标表 | 目标字段 |'), section);
+    const section23 = doc.slice(sectionRange(doc, '2.3').start, sectionRange(doc, '2.3').end);
+    const section24 = doc.slice(sectionRange(doc, '2.4').start, sectionRange(doc, '2.4').end);
+    assert.ok(section23.includes('| 规则编码 | 规则名称 | 业务含义 | 异常处理说明 | 负责人 | 备注 | 源表 | 目标表 | 动作 | 目标 | 版本 | 参数 |'), section23);
+    assert.ok(section24.includes('| 规则编码 | 规则名称 | 业务含义 | 严重级别 | 处置动作 | 触发方式 | 验收标准 | metricRef | 负责人 | 备注 | 规则类型 | 目标表 | 目标字段 | 参数 |'), section24);
+    assert.ok(!doc.includes('### 2.8 '), doc);
     const parsed = parseDesignDocModel(doc);
     assert.deepEqual(parsed.issues, []);
     const cleaning = parsed.model.design?.cleaningMappings ?? [];
@@ -679,48 +680,59 @@ describe('设计文档反解析器：2.8 物理实现映射', () => {
     assert.equal(projectDesignDocModel(parsed.model, doc), doc);
   });
 
-  test('映射规则编码不在 2.3/2.4 报 E_DESIGN_DOC_MAPPING_UNKNOWN_RULE', () => {
+  test('修改 2.3/2.4 行物理实现列后解析回对应映射', () => {
     const doc = project(fullModel());
-    const broken = replaceInSection(doc, '2.8', '| cln_order_is_valid |', '| cln_missing_rule |');
-    const parsed = parseDesignDocModel(broken);
-    const issue = parsed.issues.find(item => item.code === E_DESIGN_DOC_MAPPING_UNKNOWN_RULE);
-    assert.ok(issue, JSON.stringify(parsed.issues));
-    assert.equal(issue!.severity, 'error');
-    assert.equal(issue!.section, '2.8');
-    assert.equal(issue!.line, lineNumberOf(broken, '| cln_missing_rule |'));
-    assert.equal(issue!.field, 'ruleCode');
-    assert.equal(parsed.model.design?.cleaningMappings?.[0]?.ruleCode, 'cln_missing_rule');
+    const section23 = doc.slice(sectionRange(doc, '2.3').start, sectionRange(doc, '2.3').end);
+    const cleaningRow = section23.split('\n').find(line => line.startsWith('| cln_order_is_valid |'))!;
+    const updatedCleaning = cleaningRow.replace('| dwd_olist_order_fact_d |  |  |  |  |', '| dwd_olist_order_fact_d | derive-field | is_valid | v1 | {"flag":1} |');
+    const cleaningDoc = replaceInSection(doc, '2.3', cleaningRow, updatedCleaning);
+    const cleaningParsed = parseDesignDocModel(cleaningDoc);
+    assert.deepEqual(cleaningParsed.issues, []);
+    const cleaning = cleaningParsed.model.design?.cleaningMappings?.find(item => item.ruleCode === 'cln_order_is_valid')!;
+    assert.equal(cleaning.action, 'derive-field');
+    assert.equal(cleaning.target, 'is_valid');
+    assert.equal(cleaning.version, 'v1');
+    assert.equal(cleaning.params, '{"flag":1}');
 
-    const brokenQuality = replaceInSection(doc, '2.8', '| q02_metric_consistency |', '| q_unknown |');
-    const qualityIssue = parseDesignDocModel(brokenQuality).issues.find(item => item.code === E_DESIGN_DOC_MAPPING_UNKNOWN_RULE);
-    assert.ok(qualityIssue, JSON.stringify(parseDesignDocModel(brokenQuality).issues));
-    assert.equal(qualityIssue!.section, '2.8');
-    assert.equal(qualityIssue!.line, lineNumberOf(brokenQuality, '| q_unknown |'));
+    const section24 = cleaningDoc.slice(sectionRange(cleaningDoc, '2.4').start, sectionRange(cleaningDoc, '2.4').end);
+    const qualityRow = section24.split('\n').find(line => line.startsWith('| q01_order_pk |'))!;
+    const updatedQuality = qualityRow.replace('| order_id |  |', '| order_id | {"key":["order_id"]} |');
+    const qualityDoc = replaceInSection(cleaningDoc, '2.4', qualityRow, updatedQuality);
+    const qualityParsed = parseDesignDocModel(qualityDoc);
+    assert.deepEqual(qualityParsed.issues, []);
+    const quality = qualityParsed.model.design?.qualityMappings?.find(item => item.ruleCode === 'q01_order_pk')!;
+    assert.equal(quality.ruleType, 'PRIMARY_KEY_UNIQUE');
+    assert.equal(quality.targetField, 'order_id');
+    assert.equal(quality.params, '{"key":["order_id"]}');
   });
 
-  test('重复 ruleCode 报 E_DESIGN_DOC_MAPPING_DUPLICATE 并保留首条', () => {
+  test('2.3/2.4 重复 ruleCode 报 E_DESIGN_DOC_DUPLICATE 并保留首条', () => {
     const doc = project(fullModel());
-    const cleaningRow = '| cln_order_is_valid | olist_ods.olist_orders | dwd_olist_order_fact_d |  |  |  |  |';
-    const duplicateCleaning = replaceInSection(doc, '2.8', cleaningRow, `${cleaningRow}\n${cleaningRow}`);
+    const section23 = doc.slice(sectionRange(doc, '2.3').start, sectionRange(doc, '2.3').end);
+    const cleaningRow = section23.split('\n').find(line => line.startsWith('| cln_order_is_valid |'))!;
+    const duplicateCleaning = replaceInSection(doc, '2.3', cleaningRow, `${cleaningRow}\n${cleaningRow}`);
     const parsedCleaning = parseDesignDocModel(duplicateCleaning);
-    const cleaningIssue = parsedCleaning.issues.find(item => item.code === E_DESIGN_DOC_MAPPING_DUPLICATE);
+    const cleaningIssue = parsedCleaning.issues.find(item => item.code === E_DESIGN_DOC_DUPLICATE);
     assert.ok(cleaningIssue, JSON.stringify(parsedCleaning.issues));
     assert.equal(cleaningIssue!.severity, 'error');
-    assert.equal(cleaningIssue!.section, '2.8');
+    assert.equal(cleaningIssue!.section, '2.3');
     assert.equal(cleaningIssue!.line, lineNumberOf(duplicateCleaning, cleaningRow) + 1);
-    assert.equal(parsedCleaning.model.design?.cleaningMappings?.length, 2);
+    assert.equal(parsedCleaning.model.cleaningRules.length, 2);
+    assert.deepEqual(parsedCleaning.model.design?.cleaningMappings?.map(item => item.ruleCode), ['cln_order_is_valid', 'cln_city_trim']);
 
-    const qualityRow = '| q01_order_pk | PRIMARY_KEY_UNIQUE | dwd_olist_order_fact_d | order_id |  |';
-    const duplicateQuality = replaceInSection(doc, '2.8', qualityRow, `${qualityRow}\n${qualityRow}`);
+    const section24 = doc.slice(sectionRange(doc, '2.4').start, sectionRange(doc, '2.4').end);
+    const qualityRow = section24.split('\n').find(line => line.startsWith('| q01_order_pk |'))!;
+    const duplicateQuality = replaceInSection(doc, '2.4', qualityRow, `${qualityRow}\n${qualityRow}`);
     const parsedQuality = parseDesignDocModel(duplicateQuality);
-    const qualityIssue = parsedQuality.issues.find(item => item.code === E_DESIGN_DOC_MAPPING_DUPLICATE);
+    const qualityIssue = parsedQuality.issues.find(item => item.code === E_DESIGN_DOC_DUPLICATE);
     assert.ok(qualityIssue, JSON.stringify(parsedQuality.issues));
-    assert.equal(qualityIssue!.section, '2.8');
+    assert.equal(qualityIssue!.severity, 'error');
+    assert.equal(qualityIssue!.section, '2.4');
     assert.equal(qualityIssue!.line, lineNumberOf(duplicateQuality, qualityRow) + 1);
-    assert.equal(parsedQuality.model.design?.qualityMappings?.length, 2);
+    assert.equal(parsedQuality.model.qualityRules.length, 2);
   });
 
-  test('2.8.1/2.8.2 扩展列、2.8.3 指标时间绑定与 2.1 表间关联 round-trip', () => {
+  test('2.2 时间绑定列、2.3/2.4 物理实现列与 2.1 表间关联 round-trip', () => {
     const model = fullModel();
     model.design!.cleaningMappings = [{
       ruleCode: 'cln_order_is_valid',
@@ -743,8 +755,6 @@ describe('设计文档反解析器：2.8 物理实现映射', () => {
       field: 'order_purchase_timestamp',
       grain: 'day',
       role: 'order',
-      timezone: 'America/Sao_Paulo',
-      alignment: 'start_inclusive_end_exclusive',
       requiredFilter: false,
       remark: '下单时间',
     }];
@@ -758,10 +768,12 @@ describe('设计文档反解析器：2.8 物理实现映射', () => {
       remark: '关联客户',
     }];
     const doc = project(model);
-    const section28 = doc.slice(sectionRange(doc, '2.8').start, sectionRange(doc, '2.8').end);
-    assert.ok(section28.includes('#### 2.8.3 指标时间绑定'), section28);
-    assert.ok(section28.includes('| 规则编码 | 源表 | 目标表 | 动作 | 目标 | 版本 | 参数 |'), section28);
-    assert.ok(section28.includes('| 规则编码 | 规则类型 | 目标表 | 目标字段 | 参数 |'), section28);
+    const section22 = doc.slice(sectionRange(doc, '2.2').start, sectionRange(doc, '2.2').end);
+    assert.ok(section22.includes('| 时间字段 | 时间粒度 | 时间角色 | 必选过滤 | 时间备注 |'), section22);
+    const section23 = doc.slice(sectionRange(doc, '2.3').start, sectionRange(doc, '2.3').end);
+    assert.ok(section23.includes('| 源表 | 目标表 | 动作 | 目标 | 版本 | 参数 |'), section23);
+    const section24 = doc.slice(sectionRange(doc, '2.4').start, sectionRange(doc, '2.4').end);
+    assert.ok(section24.includes('| 规则类型 | 目标表 | 目标字段 | 参数 |'), section24);
     const section21 = doc.slice(sectionRange(doc, '2.1').start, sectionRange(doc, '2.1').end);
     assert.ok(section21.includes('#### 表间关联'), section21);
     const parsed = parseDesignDocModel(doc);
@@ -929,7 +941,7 @@ describe('设计文档反解析器：1.4 / 1.5 特殊字符、空括号与缺省
 });
 
 describe('设计文档反解析器：容错与诊断定位', () => {
-  test('破坏列头 / 行数不符 / 删除 2.8 章节 → 精确 section/line issue 且不抛异常', () => {
+  test('破坏列头 / 行数不符 / 删除 2.4 章节 / 旧 2.8 章节 → 精确 section/line issue 且不抛异常', () => {
     const doc = project(fullModel());
 
     const brokenHeader = replaceInSection(doc, '2.2', '| 指标编码 |', '| 指标码 |');
@@ -941,7 +953,7 @@ describe('设计文档反解析器：容错与诊断定位', () => {
     assert.equal(headerIssue!.line, lineNumberOf(brokenHeader, '| 指标码 |'));
     assert.deepEqual(headerParsed.model.indicators, []);
 
-    const row = '| cln_order_is_valid | 有效订单标记派生 | 已取消订单标记为 0 | 派生异常置空 | 数据组 | 有效订单标记 |';
+    const row = '| cln_order_is_valid | 有效订单标记派生 | 已取消订单标记为 0 | 派生异常置空 | 数据组 | 有效订单标记 | olist_ods.olist_orders | dwd_olist_order_fact_d |  |  |  |  |';
     const brokenRow = replaceInSection(doc, '2.3', row, '| cln_order_is_valid | 有效订单标记派生 |');
     const rowParsed = parseDesignDocModel(brokenRow);
     const rowIssue = rowParsed.issues.find(item => item.code === E_DESIGN_DOC_TABLE_ROW_INVALID);
@@ -951,20 +963,26 @@ describe('设计文档反解析器：容错与诊断定位', () => {
     assert.equal(rowIssue!.line, lineNumberOf(brokenRow, '| cln_order_is_valid | 有效订单标记派生 |'));
     assert.deepEqual(rowParsed.model.cleaningRules.map(item => item.code), ['cln_city_trim']);
 
-    const sectionStart = doc.indexOf('### 2.8 ');
-    const without28 = doc.slice(0, sectionStart).trimEnd() + '\n';
-    const missingParsed = parseDesignDocModel(without28);
+    const sectionStart = doc.indexOf('### 2.4 质检规则');
+    const nextSection = doc.indexOf('\n### 2.5 ', sectionStart);
+    const without24 = doc.slice(0, sectionStart) + doc.slice(nextSection + 1);
+    const missingParsed = parseDesignDocModel(without24);
     const missingIssue = missingParsed.issues.find(item => item.code === E_DESIGN_DOC_SECTION_MISSING);
     assert.ok(missingIssue, JSON.stringify(missingParsed.issues));
     assert.equal(missingIssue!.severity, 'error');
-    assert.equal(missingIssue!.section, '2.8');
+    assert.equal(missingIssue!.section, '2.4');
     assert.equal(missingIssue!.line, undefined);
     assert.equal(missingParsed.layout, 'merged-v2');
-    assert.deepEqual(missingParsed.model.design?.cleaningMappings, []);
+    assert.deepEqual(missingParsed.model.qualityRules, []);
     assert.deepEqual(missingParsed.model.design?.qualityMappings, []);
 
+    // 旧 2.8 章节不再属于大纲：作为未知章节 warning 忽略，不影响其余章节解析
+    const with28 = `${doc.trimEnd()}\n\n### 2.8 物理实现映射\n\n内容\n`;
+    const parsed28 = parseDesignDocModel(with28);
+    assert.ok(parsed28.issues.some(item => item.code === E_DESIGN_DOC_SECTION_UNKNOWN && item.section === '2.8'));
+
     // 其余章节正常解析
-    assert.equal(missingParsed.model.indicators.length, 2);
+    assert.equal(parsed28.model.indicators.length, 2);
   });
 
   test('legacy marker / merged-v1 章节 / 9 章旧布局 → layout=legacy + E_DESIGN_DOC_LAYOUT_LEGACY', () => {
@@ -1034,7 +1052,7 @@ describe('设计文档反解析器：容错与诊断定位', () => {
     assert.equal(mismatchIssue!.section, '2.2');
     assert.equal(mismatchIssue!.line, lineNumberOf(mismatched, '### 2.2 指标'));
 
-    const row = '| olist_m02_item_revenue | 商品销售额 |  |  | 商品成交金额合计 | 元 | 订单商品行 | olist_dwd.dwd_olist_order_fact_d | olist_dws.dws_olist_order_d | additive |  |  |  |  |  | 商品销售额备注 |';
+    const row = '| olist_m02_item_revenue | 商品销售额 |  |  | 商品成交金额合计 | 元 | 订单商品行 | olist_dwd.dwd_olist_order_fact_d | olist_dws.dws_olist_order_d | additive |  |  |  |  |  | 商品销售额备注 |  |  |  |  |  |';
     const duplicated = replaceInSection(doc, '2.2', row, `${row}\n${row}`);
     const dupParsed = parseDesignDocModel(duplicated);
     const dupIssue = dupParsed.issues.find(item => item.code === E_DESIGN_DOC_DUPLICATE);

@@ -155,8 +155,6 @@ const metricTimeBinding = {
   field: "order_purchase_timestamp",
   grain: "day",
   role: "order",
-  timezone: "America/Sao_Paulo",
-  alignment: "start_inclusive_end_exclusive",
   requiredFilter: false,
   remark: "下单时间",
 }
@@ -227,7 +225,7 @@ async function scaffold(): Promise<string> {
   const result = await host.call("docs_scaffold", { kind: "design", domain: "ORDER" }, agent) as { ok: boolean; data: { artifact: string; parts: number; sections: number } }
   expect(result.ok).toBe(true)
   expect(result.data.parts).toBe(2)
-  expect(result.data.sections).toBe(15)
+  expect(result.data.sections).toBe(14)
   return result.data.artifact
 }
 
@@ -282,7 +280,7 @@ describe("docs 新协议 design-doc 闭环", () => {
     expect(text).toContain("| olist_m01_gmv | 交易总额 | GMV、交易额 | 交易 | 平台成交金额与运费之和，按订单商品行汇总，单位元，保留 2 位小数 | 元 | 订单商品行 | olist_ods.olist_orders | olist_ads.ads_olist_order_report_d | additive | higher_better | 2 |  |  | 数据组 | 交易总额指标备注 |")
   })
 
-  it("design 轮写入 2.1 物理表映射/2.8 两表/值域/下钻/字段层级/字段别名并按新协议投影", async () => {
+  it("design 轮写入 2.1 物理表映射/2.2~2.4 物理实现列/值域/下钻/字段层级/字段别名并按新协议投影", async () => {
     const docPath = await scaffold()
     await host.call("docs_designDoc", {
       operation: "upsert", docPath,
@@ -358,19 +356,15 @@ describe("docs 新协议 design-doc 闭环", () => {
     expect(text).toContain("### 2.6 字段层级")
     expect(text).toContain("### 2.7 字段别名")
     expect(text).toContain("#### 表间关联")
-    expect(text).toContain("#### 2.8.1 清洗物理映射")
-    expect(text).toContain("#### 2.8.2 质检物理映射")
-    expect(text).toContain("#### 2.8.3 指标时间绑定")
+    expect(text).not.toContain("### 2.8 ")
     expect(text).toContain("| REL_ORDER_CUSTOMER | olist_dwd.dwd_olist_order_detail_d | customer_id | olist_dim.dim_olist_customer | customer_id | N:1 | 订单明细关联客户维表 |")
-    expect(text).toContain("| olist_m01_gmv | order_purchase_timestamp | day | order | America/Sao_Paulo | start_inclusive_end_exclusive | false | 下单时间 |")
     const metricRow = text.split("\n").find(line => line.startsWith("| olist_m01_gmv |"))!
     expect(metricRow).toContain("olist_dim.dim_olist_customer.customer_state、olist_dim.dim_olist_customer.customer_city")
+    expect(metricRow.endsWith("| order_purchase_timestamp | day | order | false | 下单时间 |")).toBe(true)
     expect(text).toContain("| olist_dim.dim_olist_customer.customer_city | olist_dim.dim_olist_customer.customer_state | 城市归属州 |")
     expect(text).toContain("| olist_dim.dim_olist_customer.customer_state | 客户州、收货州 | 地域维度 |")
-    expect(text).toContain("| cln_order_is_valid_derive | 有效订单标记派生 | 已取消与不可售订单标记为 0，其余为 1 | 派生异常置空 | 数据组 | 有效订单标记 |")
-    expect(text).toContain("| q01_order_pk_unique | 订单标识非空且唯一 | 订单事实表 order_id 唯一 | P0 | reject | periodic | abnormal_cnt <= 0 |  | 数据组 | 订单主键唯一 |")
-    expect(text).toContain('| cln_order_is_valid_derive | olist_ods.olist_orders | dwd_olist_order_detail_d | derive-field | is_valid | v1 | {"method":"flag"} |')
-    expect(text).toContain('| q01_order_pk_unique | PRIMARY_KEY_UNIQUE | dwd_olist_order_detail_d | order_id | {"key":["order_id"]} |')
+    expect(text).toContain('| cln_order_is_valid_derive | 有效订单标记派生 | 已取消与不可售订单标记为 0，其余为 1 | 派生异常置空 | 数据组 | 有效订单标记 | olist_ods.olist_orders | dwd_olist_order_detail_d | derive-field | is_valid | v1 | {"method":"flag"} |')
+    expect(text).toContain('| q01_order_pk_unique | 订单标识非空且唯一 | 订单事实表 order_id 唯一 | P0 | reject | periodic | abnormal_cnt <= 0 |  | 数据组 | 订单主键唯一 | PRIMARY_KEY_UNIQUE | dwd_olist_order_detail_d | order_id | {"key":["order_id"]} |')
     expect(text).not.toContain("| INIT | 待支付 | 未支付")
 
     expect(model.design?.metricDrills?.[0]?.sliceableBy).toEqual([stateField, cityField])
@@ -757,7 +751,7 @@ describe("docs 新协议 design-doc 闭环", () => {
     expect(section22.data.section).toBe("2.2")
     const issues22 = section22.data.preflight?.issues ?? []
     expect(issues22.length).toBeGreaterThan(0)
-    expect(issues22.every(issue => issue.section === "2.2" || issue.itemType === "indicators" && issue.itemRef === metric.code || issue.itemType === "metricDrills")).toBe(true)
+    expect(issues22.every(issue => issue.section === "2.2" || issue.itemType === "indicators" && issue.itemRef === metric.code || issue.itemType === "metricDrills" || issue.itemType === "metricTimeBindings")).toBe(true)
     expect(issues22.some(issue => issue.code === "metric-drill-missing")).toBe(true)
     expect(issues22.some(issue => issue.itemRef === quality.code)).toBe(false)
 

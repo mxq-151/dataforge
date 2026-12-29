@@ -24,7 +24,6 @@ import {
   formatFieldAliases,
   formatMetricAliases,
   formatMetricSourceTable,
-  formatMetricTimeBinding,
   formatMetricWindowSpec,
   formatSliceableBy,
   formatValueDomainUsedBy,
@@ -426,10 +425,12 @@ function renderDesignSection(model: DesignDocModel, no: string): string {
     const layerIndex = buildTableLayerIndex(model);
     const databaseIndex = buildTableDatabaseIndex(model);
     const drillByMetric = new Map((model.design?.metricDrills ?? []).map(drill => [drill.metricCode, drill]));
-    // 全部指标为单来源 SINGLE_AGG 时保持旧 16 列；存在多来源 sourceSpec 或窗口派生时扩展为 18 列（与后端兼容）。
+    const timeBindingByMetric = new Map((model.design?.metricTimeBindings ?? []).map(binding => [binding.metricCode, binding]));
+    // 全部指标为单来源 SINGLE_AGG 时保持基础 21 列（含时间绑定列）；存在多来源 sourceSpec 或窗口派生时在表尾追加 2 列。
     const extended = metrics.some(metricIndicatorUsesExtendedColumns);
     const rows = metrics.map((indicator) => {
       const drill = drillByMetric.get(indicator.code);
+      const timeBinding = timeBindingByMetric.get(indicator.code);
       const cellSliceable = parseDesignCellList(indicator.fields?.sliceableBy);
       const sliceableBy = drill?.sliceableBy?.length ? drill.sliceableBy : cellSliceable;
       const sourceTable = metricSourceTableCell(indicator.fields, databaseIndex);
@@ -452,6 +453,11 @@ function renderDesignSection(model: DesignDocModel, no: string): string {
         backendCell(itemValue(indicator, 'drillPaths')),
         backendCell(itemValue(indicator, 'owner')),
         backendCell(itemValue(indicator, 'remark')),
+        backendCell(timeBinding?.field),
+        backendCell(timeBinding?.grain),
+        backendCell(timeBinding?.role),
+        backendCell(timeBinding ? (timeBinding.requiredFilter ? 'true' : 'false') : ''),
+        backendCell(timeBinding?.remark),
       ];
       if (extended) {
         const derivation = resolveMetricDerivation(indicator.fields);
@@ -471,26 +477,38 @@ function renderDesignSection(model: DesignDocModel, no: string): string {
   }
 
   if (no === '2.3') {
-    // 2.3 清洗规则条目是业务字段唯一权威；mapping 仅承载物理落点，不再回退。
+    // 2.3 清洗规则条目是业务字段权威；物理实现列来自 design.cleaningMappings（与行按规则编码对应）。
     const items = model.cleaningRules;
     if (items.length === 0) return '（暂无清洗规则）';
-    const rows = items.map((item) => [
-      backendCell(item.code),
-      backendCell(itemLabel(item)),
-      backendCell(itemValue(item, 'meaning', 'businessMeaning', 'description')),
-      backendCell(itemValue(item, 'exception', 'exceptionHandling', 'onError')),
-      backendCell(itemValue(item, 'owner')),
-      backendCell(itemValue(item, 'remark')),
-    ]);
+    const mappingByRule = new Map((model.design?.cleaningMappings ?? []).map(mapping => [mapping.ruleCode, mapping]));
+    const rows = items.map((item) => {
+      const mapping = mappingByRule.get(item.code);
+      return [
+        backendCell(item.code),
+        backendCell(itemLabel(item)),
+        backendCell(itemValue(item, 'meaning', 'businessMeaning', 'description')),
+        backendCell(itemValue(item, 'exception', 'exceptionHandling', 'onError')),
+        backendCell(itemValue(item, 'owner')),
+        backendCell(itemValue(item, 'remark')),
+        backendCell(mapping?.sourceTable),
+        backendCell(mapping?.targetTable),
+        backendCell(mapping?.action),
+        backendCell(mapping?.target),
+        backendCell(mapping?.version),
+        backendCell(mapping?.params),
+      ];
+    });
     return tableText(specHeaders('cleaning'), rows);
   }
 
   if (no === '2.4') {
-    // 2.4 质检规则条目是业务字段唯一权威；ruleType 不在 2.4 输出。
+    // 2.4 质检规则条目是业务字段权威；物理实现列来自 design.qualityMappings（与行按规则编码对应）。
     const items = model.qualityRules;
     if (items.length === 0) return '（暂无质检规则）';
+    const mappingByRule = new Map((model.design?.qualityMappings ?? []).map(mapping => [mapping.ruleCode, mapping]));
     const rows = items.map((item) => {
-      const resolved = resolveQualityDesignFields(item);
+      const mapping = mappingByRule.get(item.code);
+      const resolved = resolveQualityDesignFields(item, mapping);
       return [
         backendCell(item.code),
         backendCell(itemLabel(item)),
@@ -502,6 +520,10 @@ function renderDesignSection(model: DesignDocModel, no: string): string {
         backendCell(itemValue(item, 'metricRef')),
         backendCell(itemValue(item, 'owner')),
         backendCell(itemValue(item, 'remark')),
+        backendCell(resolved.ruleType),
+        backendCell(mapping?.targetTable),
+        backendCell(mapping?.targetField),
+        backendCell(mapping?.params),
       ];
     });
     return tableText(specHeaders('quality'), rows);
@@ -554,65 +576,6 @@ function renderDesignSection(model: DesignDocModel, no: string): string {
     return tableText(specHeaders('fieldAliases'), rows);
   }
 
-  if (no === '2.8') {
-    const cleaningMappings = model.design?.cleaningMappings ?? [];
-    const cleaningRows = cleaningMappings.map(mapping => ([
-      mapping.ruleCode || '',
-      mapping.sourceTable ?? '',
-      mapping.targetTable ?? '',
-      mapping.action ?? '',
-      mapping.target ?? '',
-      mapping.version ?? '',
-      mapping.params ?? '',
-    ]));
-    const cleaningText = cleaningRows.length
-      ? tableText(specHeaders('cleaningPhysicalMappings'), cleaningRows)
-      : '（暂无清洗物理映射）';
-    const qualityMappings = model.design?.qualityMappings ?? [];
-    const qualityRuleByCode = new Map(model.qualityRules.map(item => [item.code, item]));
-    const qualityRows = qualityMappings.map((mapping) => {
-      const rule = qualityRuleByCode.get(mapping.ruleCode);
-      const ruleType = (rule ? resolveQualityDesignFields(rule, mapping).ruleType : '') || mapping.ruleType || '';
-      return [
-        mapping.ruleCode || '',
-        ruleType,
-        mapping.targetTable ?? '',
-        mapping.targetField ?? '',
-        mapping.params ?? '',
-      ];
-    });
-    const qualityText = qualityRows.length
-      ? tableText(specHeaders('qualityPhysicalMappings'), qualityRows)
-      : '（暂无质检物理映射）';
-    const timeBindings = model.design?.metricTimeBindings ?? [];
-    const timeRows = timeBindings.map(binding => ([
-      binding.metricCode ?? '',
-      binding.field ?? '',
-      binding.grain ?? '',
-      binding.role ?? '',
-      binding.timezone ?? '',
-      binding.alignment ?? '',
-      binding.requiredFilter ? 'true' : 'false',
-      binding.remark ?? '',
-    ]));
-    const timeText = timeRows.length
-      ? tableText(specHeaders('metricTimeBindings'), timeRows)
-      : '（暂无指标时间绑定）';
-    return [
-      '#### 2.8.1 清洗物理映射',
-      '',
-      cleaningText,
-      '',
-      '#### 2.8.2 质检物理映射',
-      '',
-      qualityText,
-      '',
-      '#### 2.8.3 指标时间绑定',
-      '',
-      timeText,
-    ].join('\n');
-  }
-
   return '';
 }
 
@@ -643,7 +606,7 @@ function splitParts(document: string): Array<{ no: number; title: string; start:
 }
 
 /** 已从文档大纲移除的受控章节：旧文档重新投影时一并清理，不再保留陈旧内容。 */
-const REMOVED_MERGED_SECTIONS = new Set<string>();
+const REMOVED_MERGED_SECTIONS = new Set<string>(['2.8']);
 
 function projectMergedPart(model: DesignDocModel, partText: string, part: MergedDocumentPart): string {
   const marks = [...partText.matchAll(/^###[ \t]+(\d+)\.(\d+)[ \t]*([^\n]*)$/gm)];

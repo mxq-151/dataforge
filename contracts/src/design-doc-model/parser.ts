@@ -4,11 +4,10 @@
  * 与 projector.ts 互为镜像：规范投影文档满足 projectDesignDocModel(parse(doc).model, doc) === doc。
  * 除精确空占位符外，任何无法解析的内容都产出带 section/line 的解析诊断（不静默丢弃、不抛异常）。
  *
- * 2.8 物理实现映射只解析文档持久字段（2.8.1 清洗：ruleCode / sourceTable / targetTable /
- * action / target / version / params；2.8.2 质检：ruleCode / ruleType / targetTable / targetField /
- * params；2.8.3 指标时间绑定：metricCode / field / grain / role / timezone / alignment /
- * requiredFilter / remark），业务与层信息由 `hydrateDesignMappingDerivations` 从 2.1/2.3/2.4
- * 回填为内存派生字段（不落文档）。
+ * 2.2/2.3/2.4 表同时承载物理实现列（2.2 指标时间绑定：时间字段/时间粒度/时间角色/必选过滤/时间备注；
+ * 2.3 清洗物理实现：源表/目标表/动作/目标/版本/参数；2.4 质检物理实现：规则类型/目标表/目标字段/参数），
+ * 解析后分别进入 design.metricTimeBindings / cleaningMappings / qualityMappings，业务与层信息由
+ * `hydrateDesignMappingDerivations` 从 2.1/2.3/2.4 回填为内存派生字段（不落文档）。
  */
 import type {
   DesignDocItem,
@@ -1119,6 +1118,7 @@ function parseMetricsSection(raw: RawSection, model: DesignDocModel, issues: Des
   const mappings = model.design!.tableMappings ?? [];
   const seen = new Set<string>();
   const drills: WarehouseDesignMetricDrill[] = [];
+  const timeBindings: WarehouseDesignMetricTimeBinding[] = [];
   for (const entry of entries) {
     const { get, line, extended } = entry;
     const code = get('metricCode').trim();
@@ -1189,6 +1189,26 @@ function parseMetricsSection(raw: RawSection, model: DesignDocModel, issues: Des
         }
       }
     }
+    const timeField = get('timeField').trim();
+    const timeGrain = get('timeGrain').trim().toLowerCase();
+    const timeRole = get('timeRole').trim().toLowerCase();
+    const requiredFilterRaw = get('requiredFilter').trim();
+    const timeRemark = get('timeRemark').trim();
+    if (timeField || timeGrain || timeRole || requiredFilterRaw || timeRemark) {
+      if (requiredFilterRaw && !/^(?:true|false)$/i.test(requiredFilterRaw)) {
+        pushIssue(issues, E_DESIGN_DOC_CELL_INVALID, 'error', `2.2 指标 ${code} 的必选过滤 "${requiredFilterRaw}" 非法（只允许 true / false）`, {
+          section: '2.2', line, field: 'requiredFilter',
+        });
+      }
+      timeBindings.push({
+        metricCode: code,
+        field: timeField,
+        grain: timeGrain,
+        role: timeRole,
+        requiredFilter: /^true$/i.test(requiredFilterRaw),
+        ...(timeRemark ? { remark: timeRemark } : {}),
+      });
+    }
     const indicator: DesignDocItem = {
       code,
       ...(name ? { name } : {}),
@@ -1197,6 +1217,7 @@ function parseMetricsSection(raw: RawSection, model: DesignDocModel, issues: Des
     model.indicators.push(indicator);
   }
   model.design!.metricDrills = drills;
+  model.design!.metricTimeBindings = timeBindings;
 }
 
 // ── 2.3 / 2.4 规则元数据 ────────────────────────────────────────────
@@ -1213,6 +1234,7 @@ function collectNamedFields(get: (key: string) => string, keys: readonly string[
 function parseCleaningRulesSection(raw: RawSection, model: DesignDocModel, issues: DesignDocParseIssue[]): void {
   const entries = collectSpecRows(raw, 'cleaning', { placeholder: '（暂无清洗规则）' }, issues);
   const seen = new Set<string>();
+  const cleaningMappings: WarehouseDesignCleaningMapping[] = [];
   for (const { get, line } of entries) {
     const code = get('ruleCode').trim();
     if (!code) {
@@ -1231,12 +1253,32 @@ function parseCleaningRulesSection(raw: RawSection, model: DesignDocModel, issue
       fields: collectNamedFields(get, ['meaning', 'exception', 'owner', 'remark']),
     };
     model.cleaningRules.push(item);
+    const sourceTable = get('sourceTable').trim();
+    const targetTable = get('targetTable').trim();
+    const actionRaw = get('action').trim();
+    const action = actionRaw ? (normalizeCleaningAction(actionRaw) || actionRaw) : '';
+    const target = get('target').trim();
+    const version = get('version').trim();
+    const params = get('params').trim();
+    if (sourceTable || targetTable || actionRaw || target || version || params) {
+      cleaningMappings.push({
+        ruleCode: code,
+        ...(sourceTable ? { sourceTable } : {}),
+        ...(targetTable ? { targetTable } : {}),
+        ...(action ? { action } : {}),
+        ...(target ? { target } : {}),
+        ...(version ? { version } : {}),
+        ...(params ? { params } : {}),
+      });
+    }
   }
+  model.design!.cleaningMappings = cleaningMappings;
 }
 
 function parseQualityRulesSection(raw: RawSection, model: DesignDocModel, issues: DesignDocParseIssue[]): void {
   const entries = collectSpecRows(raw, 'quality', { placeholder: '（暂无质检规则）' }, issues);
   const seen = new Set<string>();
+  const qualityMappings: WarehouseDesignQualityMapping[] = [];
   for (const { get, line } of entries) {
     const code = get('ruleCode').trim();
     if (!code) {
@@ -1255,7 +1297,22 @@ function parseQualityRulesSection(raw: RawSection, model: DesignDocModel, issues
       fields: collectNamedFields(get, ['meaning', 'severity', 'handling', 'trigger', 'acceptance', 'metricRef', 'owner', 'remark']),
     };
     model.qualityRules.push(item);
+    const ruleTypeCell = get('ruleType').trim();
+    const ruleType = normalizeQualityRuleType(ruleTypeCell) || ruleTypeCell;
+    const targetTable = get('targetTable').trim();
+    const targetField = get('targetField').trim();
+    const params = get('params').trim();
+    if (ruleTypeCell || targetTable || targetField || params) {
+      qualityMappings.push({
+        ruleCode: code,
+        ...(ruleType ? { ruleType } : {}),
+        ...(targetTable ? { targetTable } : {}),
+        ...(targetField ? { targetField } : {}),
+        ...(params ? { params } : {}),
+      });
+    }
   }
+  model.design!.qualityMappings = qualityMappings;
 }
 
 // ── 2.5 值域定义 ────────────────────────────────────────────────────
@@ -1403,247 +1460,14 @@ function parseFieldAliasesSection(raw: RawSection, model: DesignDocModel, issues
   model.design!.fieldAliases = items;
 }
 
-// ── 2.8 物理实现映射 ────────────────────────────────────────────────
-
-function collectBlockRows(
-  block: HeadingBlock,
-  specId: string,
-  placeholder: string,
-  issues: DesignDocParseIssue[],
-): RowEntry[] {
-  const trimmed = block.lines.map(line => line.text).join('\n').trim();
-  if (trimmed === placeholder) return [];
-  const { tables, consumed } = extractTables(block.lines);
-  if (tables.length === 0) {
-    pushIssue(issues, E_DESIGN_DOC_TABLE_HEADER_INVALID, 'error', `2.8 缺少规范表格（或空占位 ${placeholder}）`, {
-      section: '2.8',
-      line: block.lines.find(line => line.text.trim())?.no ?? block.line,
-    });
-    return [];
-  }
-  reportUnexpectedLines(block.lines, consumed, '2.8', issues);
-  return rowsFromTables(tables, specId, issues);
-}
-
-function rowsFromTables(tables: RawTable[], specId: string, issues: DesignDocParseIssue[]): RowEntry[] {
-  const base = specLabels(specId);
-  const index = columnIndex(specId);
-  const entries: RowEntry[] = [];
-  for (const table of tables) {
-    if (!sameLabels(table.header, base)) {
-      pushIssue(
-        issues,
-        E_DESIGN_DOC_TABLE_HEADER_INVALID,
-        'error',
-        `2.8 表格列头不符合规范：期望 ${base.join(' | ')}；实际 ${table.header.join(' | ')}`,
-        { section: '2.8', line: table.headerLine },
-      );
-      continue;
-    }
-    for (const row of table.rows) {
-      if (row.cells.length !== base.length) {
-        pushIssue(
-          issues,
-          E_DESIGN_DOC_TABLE_ROW_INVALID,
-          'error',
-          `2.8 表格行列数不符：期望 ${base.length} 列，实际 ${row.cells.length} 列`,
-          { section: '2.8', line: row.line },
-        );
-        continue;
-      }
-      entries.push({ get: rowGetter(row.cells, index), line: row.line });
-    }
-  }
-  return entries;
-}
-
-function parseImplementationMappingsSection(raw: RawSection, model: DesignDocModel, issues: DesignDocParseIssue[]): void {
-  const design = model.design!;
-  const trimmed = bodyTrimmed(raw);
-  if (!trimmed || trimmed === '（暂无物理实现映射）') {
-    design.cleaningMappings = [];
-    design.qualityMappings = [];
-    design.metricTimeBindings = [];
-    return;
-  }
-  const { blocks } = splitH4Blocks(raw.body);
-  const cleaningBlock = blocks.find(block => /^2\.8\.1(?:\s|$)/.test(block.title) || block.title.includes('清洗物理映射'));
-  const qualityBlock = blocks.find(block => /^2\.8\.2(?:\s|$)/.test(block.title) || block.title.includes('质检物理映射'));
-  const timeBlock = blocks.find(block => /^2\.8\.3(?:\s|$)/.test(block.title) || block.title.includes('指标时间绑定'));
-  let cleaningEntries: RowEntry[] = [];
-  let qualityEntries: RowEntry[] = [];
-  let timeEntries: RowEntry[] = [];
-  if (cleaningBlock) cleaningEntries = collectBlockRows(cleaningBlock, 'cleaningPhysicalMappings', '（暂无清洗物理映射）', issues);
-  if (qualityBlock) qualityEntries = collectBlockRows(qualityBlock, 'qualityPhysicalMappings', '（暂无质检物理映射）', issues);
-  if (timeBlock) timeEntries = collectBlockRows(timeBlock, 'metricTimeBindings', '（暂无指标时间绑定）', issues);
-  if (!cleaningBlock && !qualityBlock && !timeBlock) {
-    // 列头匹配兜底：H4 标题缺失时按表头区分三张表。
-    const cleaningSpec = specLabels('cleaningPhysicalMappings');
-    const qualitySpec = specLabels('qualityPhysicalMappings');
-    const timeSpec = specLabels('metricTimeBindings');
-    for (const table of extractTables(raw.body).tables) {
-      if (sameLabels(table.header, cleaningSpec)) {
-        cleaningEntries.push(...rowsFromTables([table], 'cleaningPhysicalMappings', issues));
-      } else if (sameLabels(table.header, qualitySpec)) {
-        qualityEntries.push(...rowsFromTables([table], 'qualityPhysicalMappings', issues));
-      } else if (sameLabels(table.header, timeSpec)) {
-        timeEntries.push(...rowsFromTables([table], 'metricTimeBindings', issues));
-      } else {
-        pushIssue(
-          issues,
-          E_DESIGN_DOC_TABLE_HEADER_INVALID,
-          'error',
-          `2.8 表格列头不符合规范：期望 ${cleaningSpec.join(' | ')}（或 ${qualitySpec.join(' | ')} / ${timeSpec.join(' | ')}）；实际 ${table.header.join(' | ')}`,
-          { section: '2.8', line: table.headerLine },
-        );
-      }
-    }
-  }
-
-  const cleaningRuleByCode = new Map(model.cleaningRules.map(item => [item.code, item]));
-  const qualityRuleByCode = new Map(model.qualityRules.map(item => [item.code, item]));
-
-  const cleaningMappings: WarehouseDesignCleaningMapping[] = [];
-  const seenCleaning = new Set<string>();
-  for (const { get, line } of cleaningEntries) {
-    const ruleCode = get('ruleCode').trim();
-    if (!ruleCode) {
-      pushIssue(issues, E_DESIGN_DOC_CELL_INVALID, 'error', '2.8.1 清洗物理映射 规则编码 不能为空', { section: '2.8', line, field: 'ruleCode' });
-      continue;
-    }
-    const key = ruleCode.toLowerCase();
-    if (seenCleaning.has(key)) {
-      pushIssue(issues, E_DESIGN_DOC_MAPPING_DUPLICATE, 'error', `2.8.1 清洗物理映射 规则编码重复：${ruleCode}`, {
-        section: '2.8', line, field: 'ruleCode',
-      });
-      continue;
-    }
-    seenCleaning.add(key);
-    const sourceTable = get('sourceTable').trim();
-    const targetTable = get('targetTable').trim();
-    const actionRaw = get('action').trim();
-    const action = actionRaw ? (normalizeCleaningAction(actionRaw) || actionRaw) : '';
-    const target = get('target').trim();
-    const version = get('version').trim();
-    const params = get('params').trim();
-    if (!cleaningRuleByCode.has(ruleCode)) {
-      pushIssue(
-        issues,
-        E_DESIGN_DOC_MAPPING_UNKNOWN_RULE,
-        'error',
-        `2.8.1 清洗物理映射 规则编码 ${ruleCode} 不在 2.3 清洗规则中`,
-        { section: '2.8', line, field: 'ruleCode' },
-      );
-    }
-    cleaningMappings.push({
-      ruleCode,
-      ...(sourceTable ? { sourceTable } : {}),
-      ...(targetTable ? { targetTable } : {}),
-      ...(action ? { action } : {}),
-      ...(target ? { target } : {}),
-      ...(version ? { version } : {}),
-      ...(params ? { params } : {}),
-    });
-  }
-  design.cleaningMappings = cleaningMappings;
-
-  const qualityMappings: WarehouseDesignQualityMapping[] = [];
-  const seenQuality = new Set<string>();
-  for (const { get, line } of qualityEntries) {
-    const ruleCode = get('ruleCode').trim();
-    if (!ruleCode) {
-      pushIssue(issues, E_DESIGN_DOC_CELL_INVALID, 'error', '2.8.2 质检物理映射 规则编码 不能为空', { section: '2.8', line, field: 'ruleCode' });
-      continue;
-    }
-    const key = ruleCode.toLowerCase();
-    if (seenQuality.has(key)) {
-      pushIssue(issues, E_DESIGN_DOC_MAPPING_DUPLICATE, 'error', `2.8.2 质检物理映射 规则编码重复：${ruleCode}`, {
-        section: '2.8', line, field: 'ruleCode',
-      });
-      continue;
-    }
-    seenQuality.add(key);
-    const ruleTypeCell = get('ruleType').trim();
-    const ruleType = normalizeQualityRuleType(ruleTypeCell) || ruleTypeCell;
-    const targetTable = get('targetTable').trim();
-    const targetField = get('targetField').trim();
-    const params = get('params').trim();
-    if (!qualityRuleByCode.has(ruleCode)) {
-      pushIssue(
-        issues,
-        E_DESIGN_DOC_MAPPING_UNKNOWN_RULE,
-        'error',
-        `2.8.2 质检物理映射 规则编码 ${ruleCode} 不在 2.4 质检规则中`,
-        { section: '2.8', line, field: 'ruleCode' },
-      );
-    }
-    qualityMappings.push({
-      ruleCode,
-      ...(ruleType ? { ruleType } : {}),
-      ...(targetTable ? { targetTable } : {}),
-      ...(targetField ? { targetField } : {}),
-      ...(params ? { params } : {}),
-    });
-  }
-  design.qualityMappings = qualityMappings;
-
-  const indicatorCodes = new Set(model.indicators.map(item => item.code));
-  const metricTimeBindings: WarehouseDesignMetricTimeBinding[] = [];
-  const seenTimeMetrics = new Set<string>();
-  for (const { get, line } of timeEntries) {
-    const metricCode = get('metricCode').trim();
-    if (!metricCode) {
-      pushIssue(issues, E_DESIGN_DOC_CELL_INVALID, 'error', '2.8.3 指标时间绑定 指标编码 不能为空', { section: '2.8', line, field: 'metricCode' });
-      continue;
-    }
-    const key = metricCode.toLowerCase();
-    if (seenTimeMetrics.has(key)) {
-      pushIssue(issues, E_DESIGN_DOC_MAPPING_DUPLICATE, 'error', `2.8.3 指标时间绑定 指标编码重复：${metricCode}`, { section: '2.8', line, field: 'metricCode' });
-      continue;
-    }
-    seenTimeMetrics.add(key);
-    if (!indicatorCodes.has(metricCode)) {
-      pushIssue(
-        issues,
-        E_DESIGN_DOC_MAPPING_UNKNOWN_RULE,
-        'error',
-        `2.8.3 指标时间绑定 指标编码 ${metricCode} 不在 2.2 指标定义中`,
-        { section: '2.8', line, field: 'metricCode' },
-      );
-    }
-    const field = get('field').trim();
-    const grain = get('grain').trim().toLowerCase();
-    const role = get('role').trim().toLowerCase();
-    const timezone = get('timezone').trim();
-    const alignment = get('alignment').trim();
-    const requiredFilterRaw = get('requiredFilter').trim();
-    if (requiredFilterRaw && !/^(?:true|false)$/i.test(requiredFilterRaw)) {
-      pushIssue(issues, E_DESIGN_DOC_CELL_INVALID, 'error', `2.8.3 指标 ${metricCode} 的必选过滤 "${requiredFilterRaw}" 非法（只允许 true / false）`, { section: '2.8', line, field: 'requiredFilter' });
-    }
-    const remark = get('remark').trim();
-    metricTimeBindings.push({
-      metricCode,
-      field,
-      grain,
-      role,
-      timezone,
-      alignment,
-      requiredFilter: /^true$/i.test(requiredFilterRaw),
-      ...(remark ? { remark } : {}),
-    });
-  }
-  design.metricTimeBindings = metricTimeBindings;
-}
-
 /**
- * 从 2.1 物理表映射 / 2.3 清洗规则 / 2.4 质检规则回填 2.8 映射的内存派生字段（纯函数，返回新模型）。
+ * 从 2.1 物理表映射 / 2.3 清洗规则 / 2.4 质检规则回填 2.2/2.3/2.4 映射的内存派生字段（纯函数，返回新模型）。
  *
  * 回填字段（仅非空值，不写 code）：
  * - cleaningMappings: targetLayer（targetTable 在 tableMappings 中对应的层）、meaning / exception / owner（2.3 条目）
  * - qualityMappings: metricRef / severity / handling / trigger / acceptance / meaning / owner（2.4 条目）
  *
- * 文档持久字段保持原样（2.8.1 ruleCode / sourceTable / targetTable / action / target / version / params；
- * 2.8.2 ruleCode / ruleType / targetTable / targetField / params）。
+ * 文档持久字段保持原样（2.2 时间绑定列；2.3 源表/目标表/动作/目标/版本/参数；2.4 规则类型/目标表/目标字段/参数）。
  */
 export function hydrateDesignMappingDerivations(model: DesignDocModel): DesignDocModel {
   const design = model.design;
@@ -1744,7 +1568,6 @@ function parseManagedSection(
     case '2.5': parseValueDomainsSection(raw, model, issues); break;
     case '2.6': parseFieldHierarchiesSection(raw, model, issues); break;
     case '2.7': parseFieldAliasesSection(raw, model, issues); break;
-    case '2.8': parseImplementationMappingsSection(raw, model, issues); break;
     default: break;
   }
 }

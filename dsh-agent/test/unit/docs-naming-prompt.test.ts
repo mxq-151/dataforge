@@ -52,15 +52,15 @@ describe("docs-agent 系统提示词命名契约（精简版）", () => {
     expect(prompt).not.toContain("assetId/proposedId")
   })
 
-  it("提示词体现 Markdown 单一事实源与 2.1/2.8 物理映射归属", () => {
+  it("提示词体现 Markdown 单一事实源与 2.1/2.2~2.4 物理实现列归属", () => {
     expect(prompt).toContain("Markdown 是设计与结构化模型的唯一事实源")
     expect(prompt).not.toContain("禁止手改托管表格")
     expect(prompt).not.toContain("托管章节禁止手改")
     expect(prompt).not.toContain(".vds/design-docs/")
-    expect(prompt).toContain("2.8 物理实现映射")
+    expect(prompt).toContain("2.2~2.4 已分别合并指标时间绑定、清洗物理映射、质检物理映射列")
     expect(prompt).toContain("qualityMappings[].ruleType")
     expect(prompt).toContain("E_DESIGN_DOC_FIELD_NOT_ALLOWED")
-    expect(prompt).toContain("2.1 与 2.8 为说明性章节，后端不解析")
+    expect(prompt).toContain("2.1 为说明性章节，后端不解析")
     expect(prompt).toContain("caliber-silent-change")
     expect(prompt).toContain("operation=rebuild")
     expect(prompt).toContain("删除行即删除条目")
@@ -113,12 +113,12 @@ describe("docs-agent 系统提示词命名契约（精简版）", () => {
     expect(prompt).toContain("COMMENT ON TABLE <表> IS")
   })
 
-  it("2.2 指标定义表固定 16 列，2.3 6 列，2.4 10 列，2.5 8 列", () => {
-    expect(prompt).toContain("单表固定 16 列")
-    expect(prompt).toContain("单表固定 6 列")
-    expect(prompt).toContain("单表固定 10 列")
+  it("2.2 指标定义表固定 21 列，2.3 12 列，2.4 14 列，2.5 8 列", () => {
+    expect(prompt).toContain("单表固定 21 列")
+    expect(prompt).toContain("单表固定 12 列")
+    expect(prompt).toContain("单表固定 14 列")
     expect(prompt).toContain("单表固定 8 列")
-    expect(prompt).toContain("2.2 不再输出计算口径、逻辑表达式、过滤谓词、关联路径、时间绑定、查询语义列")
+    expect(prompt).toContain("2.2 不再输出计算口径、逻辑表达式、过滤谓词、关联路径、查询语义列")
     expect(prompt).toContain("@metric-time")
     expect(prompt).toContain("@metric-drillable")
     expect(prompt).toContain("@metric-use")
@@ -156,14 +156,15 @@ describe("docs-agent 系统提示词命名契约（精简版）", () => {
     expect(prompt).toContain("不得通过删除 2.2 指标或改坏设计文档模型规避 SQL 锚点错误")
   })
 
-  it("包含 2.8.3 指标时间绑定、2.8.1 清洗实现语义与 2.1 表间关联/来源约束", () => {
-    expect(prompt).toContain("2.8.3 指标时间绑定")
+  it("包含 2.2 指标时间绑定列、2.3/2.4 清洗质检实现语义与 2.1 表间关联/来源约束", () => {
+    expect(prompt).toContain("指标时间绑定列")
+    expect(prompt).toContain("时间字段/时间粒度/时间角色/必选过滤/时间备注")
     expect(prompt).toContain("表间关联")
     expect(prompt).toContain("sources 必填")
     expect(prompt).toContain("metricTimeBindings")
     expect(prompt).toContain("tableRelations")
     expect(prompt).toContain("动作/目标/版本/参数")
-    expect(prompt).toContain("2.8.2 质检物理映射的 params")
+    expect(prompt).toContain("2.4 质检规则表的「参数」列写 JSON 对象字符串")
   })
 
   it("包含文档先落盘、用户手动回写语料的工作流约束", () => {
