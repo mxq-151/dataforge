@@ -301,6 +301,79 @@ export interface GitTestConnectionResponse {
   error?: string;
 }
 
+// ============================== /git/baseline* ==============================
+
+/** 一致性审查基线引用名（快照提交，不进入项目分支历史） */
+export const GIT_BASELINE_REF = 'refs/dataforge/baseline';
+
+/** 读取基线状态请求 */
+export interface GitBaselineRequest {
+  projectRoot: string;
+}
+
+export interface GitBaselineResponse {
+  ok: boolean;
+  ref: string;
+  exists: boolean;
+  commit?: string;
+  tree?: string;
+  error?: string;
+}
+
+/** 推进基线请求：把当前工作区（含未跟踪文件）快照为 refs/dataforge/baseline */
+export interface GitBaselineAdvanceRequest {
+  projectRoot: string;
+  author?: GitAuthor;
+  message?: string;
+  /** 期望的当前变更指纹；提供时必须与当前工作区相对基线的指纹一致才推进 */
+  expectedFingerprint?: string;
+}
+
+export interface GitBaselineAdvanceResponse {
+  ok: boolean;
+  ref: string;
+  commit?: string;
+  tree?: string;
+  error?: string;
+}
+
+export interface GitBaselineChangesRequest {
+  projectRoot: string;
+  /** 是否返回每个文件的 diff 文本（缺省 true） */
+  includeDiffs?: boolean;
+  /** 单文件 diff 最大字符数（缺省 200000） */
+  maxDiffChars?: number;
+  /** diff 上下文行数（缺省 3） */
+  contextLines?: number;
+}
+
+export type GitBaselineChangeStatus = 'A' | 'M' | 'D' | 'R' | 'C' | 'T' | '?';
+
+export interface GitBaselineChangeFile {
+  path: string;
+  status: GitBaselineChangeStatus;
+  origPath?: string;
+  binary?: boolean;
+  truncated?: boolean;
+  diff?: string;
+}
+
+/** 基线来源：baseline=已记录的基线；head=尚未记录基线时回退 HEAD；none=仓库还没有任何提交 */
+export type GitBaselineSource = 'baseline' | 'head' | 'none';
+
+export interface GitBaselineChangesResponse {
+  ok: boolean;
+  ref: string;
+  baselineSource: GitBaselineSource;
+  baselineCommit?: string;
+  /** 当前工作区快照树（含未跟踪文件） */
+  tree?: string;
+  files: GitBaselineChangeFile[];
+  /** 变更指纹：sha256(排序后的 path/status/origPath/diff 文本)，仅用于缓存与验收校验 */
+  diffFingerprint?: string;
+  error?: string;
+}
+
 /** 服务端错误响应统一形态 */
 export interface GitErrorResponse {
   ok: false;

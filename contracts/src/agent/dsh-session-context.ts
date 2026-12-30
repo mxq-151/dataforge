@@ -7,8 +7,8 @@
  */
 export const DATAFORGE_SESSION_CONTEXT_VERSION = 3;
 
-/** DataForge 业务模式：文档设计 / 数仓编码 / 数据分析（data-agent）。 */
-export type DshAgentMode = 'docs' | 'code' | 'data';
+/** DataForge 业务模式：文档设计 / 数仓编码 / 数据分析（data-agent）/ 只读变更审查（review）。 */
+export type DshAgentMode = 'docs' | 'code' | 'data' | 'review';
 
 /** 数据探索当前选中的数据源（名称 + 执行引擎类型），随 data 模式会话上下文下发。 */
 export interface DshDatasourceContext {
@@ -57,6 +57,8 @@ export interface DshModeInput {
 export function resolveDshAgentMode(input: DshModeInput): DshAgentMode {
   // 只有 data-agent 的 analysis 轮次进入 data 模式；其余 analysis（如历史 code 入口）仍映射 code。
   if (input.taskProfile === 'analysis' && input.agent === 'data-agent') return 'data';
+  // 变更一致性审查：独立只读 review 会话（taskProfile=change-review 或 review-agent），不影响 docs/code/data 映射。
+  if (input.taskProfile === 'change-review' || input.agent === 'review-agent') return 'review';
   if (
     input.taskProfile === 'dw-dev' ||
     input.taskProfile === 'diag' ||

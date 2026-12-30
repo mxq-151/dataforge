@@ -22,9 +22,9 @@ function stubHost(): ReturnType<typeof createHost> & Record<string, unknown> {
 }
 
 describe("构建产物加载冒烟", () => {
-  it("dist/plugins 下存在全部 10 个插件产物", () => {
+  it("dist/plugins 下存在全部 11 个插件产物", () => {
     expect(PLUGIN_IDS.sort()).toEqual(
-      ["df-analyzer", "df-code-mode", "df-data-mode", "df-diff-watcher", "df-docs-mode", "df-semspec-gateway", "df-orchestrator", "df-presets", "df-protocol-compiler", "df-vds"].sort(),
+      ["df-analyzer", "df-code-mode", "df-data-mode", "df-diff-watcher", "df-docs-mode", "df-review-mode", "df-semspec-gateway", "df-orchestrator", "df-presets", "df-protocol-compiler", "df-vds"].sort(),
     )
   })
 
@@ -48,7 +48,8 @@ describe("构建产物加载冒烟", () => {
       // 服务或工具必有其一
       const hasTools = host.toolsByName.size > 0
       const hasService = ["vds", "semspec", "compile", "watcher", "analyzer", "orchestrator"].some((k) => k in host)
-      expect(hasTools || hasService || id === "df-presets").toBe(true)
+      const hasPrompt = id === "df-review-mode" && host.promptSections.some((section) => section.name === "df-review-mode")
+      expect(hasTools || hasService || id === "df-presets" || hasPrompt).toBe(true)
       fs.rmSync(root, { recursive: true, force: true })
     })
   }

@@ -7,9 +7,9 @@ import { ErrCodes, ToolFailure, type ToolResult } from "../shared/errors"
 import type { DshContext, DshToolDefinition, ToolRegistrationOptions, ToolRunContext } from "./types"
 import { runWithAgent } from "./execution"
 import { hasDataForgeRuntime, requireSession } from "./session-context"
-import { isCodeAgent, isDataAgent, isDocsAgent } from "./mode"
+import { isCodeAgent, isDataAgent, isDocsAgent, isReviewAgent } from "./mode"
 
-export type ToolModePolicy = "docs" | "code" | "data" | "docs-or-code" | "non-data" | "local-only"
+export type ToolModePolicy = "docs" | "code" | "data" | "review" | "docs-or-code" | "docs-or-review" | "docs-or-code-or-review" | "non-data" | "local-only"
 
 export interface ToolSpec<A = unknown> {
   name: string
@@ -27,8 +27,12 @@ function modeAllowed(mode: ToolModePolicy, agent: ToolRunContext["agent"]): bool
     case "docs": return isDocsAgent({ agent })
     case "code": return isCodeAgent({ agent })
     case "data": return isDataAgent({ agent })
+    case "review": return isReviewAgent({ agent })
     case "docs-or-code": return isDocsAgent({ agent }) || isCodeAgent({ agent })
-    case "non-data": return !isDataAgent({ agent })
+    case "docs-or-review": return isDocsAgent({ agent }) || isReviewAgent({ agent })
+    case "docs-or-code-or-review": return isDocsAgent({ agent }) || isCodeAgent({ agent }) || isReviewAgent({ agent })
+    // 仅 docs/code 业务轮次；review 只读会话不继承 docs/code 工具（workspace 只读工具走 docs-or-code-or-review）。
+    case "non-data": return isDocsAgent({ agent }) || isCodeAgent({ agent })
     case "local-only": return false
   }
 }

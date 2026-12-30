@@ -7,7 +7,7 @@
  * 因此保留 req-doc、dw-dev、qa 等既有 ID。
  */
 
-export type TaskProfileId = 'req-doc' | 'dw-dev' | 'diag' | 'analysis' | 'qa' | 'generic';
+export type TaskProfileId = 'req-doc' | 'dw-dev' | 'diag' | 'analysis' | 'qa' | 'generic' | 'change-review';
 
 export interface TaskProfile {
   id: TaskProfileId;
@@ -65,6 +65,11 @@ export const TASK_PROFILES: Record<TaskProfileId, TaskProfile> = {
     label: '通用对话',
     // 只保留最小身份提示，不包含任何业务工作流；元问题由 chatIdentity 分支覆盖。
     systemPrompt: GENERIC_PROMPT
+  },
+  'change-review': {
+    id: 'change-review',
+    label: '变更审查'
+    // 工作流与只读工具白名单由 dsh-agent 的 df-review-mode 插件提供。
   }
 };
 

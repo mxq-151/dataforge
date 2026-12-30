@@ -1060,7 +1060,10 @@ export function apply(ctx: DshContext, config?: Record<string, unknown>): void {
       },
     }),
   ]
-  registerTools(ctx, tools, { requiresMode: "docs" })
+  // docs_readSourceDdl 为只读源表 DDL 通道：docs 与 review 只读会话共用，其余 docs 工具仍仅 docs。
+  const sharedReadonly = new Set(["docs_readSourceDdl"])
+  registerTools(ctx, tools.filter((tool) => !sharedReadonly.has(tool.name)), { requiresMode: "docs" })
+  registerTools(ctx, tools.filter((tool) => sharedReadonly.has(tool.name)), { requiresMode: "docs-or-review" })
 }
 
 function ok(data: unknown) {

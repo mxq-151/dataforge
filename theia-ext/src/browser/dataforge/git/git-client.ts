@@ -5,6 +5,12 @@
  * 业务失败（HTTP 200 且 ok:false）由调用方（git-store / UI）判断。
  */
 import type {
+  GitBaselineAdvanceRequest,
+  GitBaselineAdvanceResponse,
+  GitBaselineChangesRequest,
+  GitBaselineChangesResponse,
+  GitBaselineRequest,
+  GitBaselineResponse,
   GitCheckRequest,
   GitCheckResponse,
   GitCommitDetailRequest,
@@ -94,4 +100,16 @@ export function getGitDiff(req: GitDiffRequest): Promise<GitDiffResponse> {
 
 export function testGitConnection(req: GitTestConnectionRequest): Promise<GitTestConnectionResponse> {
   return gitRequest<GitTestConnectionResponse>('test-connection', req);
+}
+
+export function getGitBaseline(req: GitBaselineRequest): Promise<GitBaselineResponse> {
+  return gitRequest<GitBaselineResponse>('baseline', req);
+}
+
+export function advanceGitBaseline(req: GitBaselineAdvanceRequest): Promise<GitBaselineAdvanceResponse> {
+  return gitRequest<GitBaselineAdvanceResponse>('baseline/advance', req);
+}
+
+export function getGitBaselineChanges(req: GitBaselineChangesRequest): Promise<GitBaselineChangesResponse> {
+  return gitRequest<GitBaselineChangesResponse>('baseline/changes', req);
 }

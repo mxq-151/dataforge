@@ -779,7 +779,7 @@ test('session-context-writer：config.identity 兜底写入 projectCode，不落
 
 test('TaskProfile：保留既有 ID 与 diag/独立 analysis 提示，移除业务工具白名单和旧工作流', () => {
   assert.deepEqual(Object.keys(TASK_PROFILES).sort(), [
-    'analysis', 'diag', 'dw-dev', 'generic', 'qa', 'req-doc'
+    'analysis', 'change-review', 'diag', 'dw-dev', 'generic', 'qa', 'req-doc'
   ]);
   for (const profile of Object.values(TASK_PROFILES)) {
     assert.equal('dataTools' in profile, false);

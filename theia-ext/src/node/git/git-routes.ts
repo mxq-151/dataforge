@@ -11,6 +11,9 @@
  */
 import { GIT_ROUTE_PREFIX } from '../../common/git-types.js';
 import type {
+  GitBaselineAdvanceRequest,
+  GitBaselineChangesRequest,
+  GitBaselineRequest,
   GitCheckRequest,
   GitCommitDetailRequest,
   GitCommitRequest,
@@ -59,6 +62,9 @@ function requiredFieldsFor(route: string): string[] {
       return ['projectRoot', 'projectCode'];
     case '/git/log':
     case '/git/diff':
+    case '/git/baseline':
+    case '/git/baseline/advance':
+    case '/git/baseline/changes':
       return ['projectRoot'];
     case '/git/commit-detail':
       return ['projectRoot', 'hash'];
@@ -79,6 +85,9 @@ const KNOWN_ROUTES = new Set([
   '/git/log',
   '/git/commit-detail',
   '/git/diff',
+  '/git/baseline',
+  '/git/baseline/advance',
+  '/git/baseline/changes',
   '/git/test-connection'
 ]);
 
@@ -120,6 +129,12 @@ export function createGitRouter(options: GitServiceOptions | { service: GitServi
           return { status: 200, body: await service.commitDetail(payload as unknown as GitCommitDetailRequest) };
         case '/git/diff':
           return { status: 200, body: await service.diff(payload as unknown as GitDiffRequest) };
+        case '/git/baseline':
+          return { status: 200, body: await service.getBaseline(payload as unknown as GitBaselineRequest) };
+        case '/git/baseline/advance':
+          return { status: 200, body: await service.advanceBaseline(payload as unknown as GitBaselineAdvanceRequest) };
+        case '/git/baseline/changes':
+          return { status: 200, body: await service.baselineChanges(payload as unknown as GitBaselineChangesRequest) };
         case '/git/test-connection':
           return { status: 200, body: await service.testConnection(payload as unknown as GitTestConnectionRequest) };
         default:

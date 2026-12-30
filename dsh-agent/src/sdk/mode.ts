@@ -52,3 +52,15 @@ export function isDataAgent(context: { agent?: Parameters<typeof sessionContextF
   const name = context.agent?.name ?? ""
   return /(^|[-_])data([-_]|$)/.test(name)
 }
+
+/**
+ * review 模式：变更一致性审查只读会话（git diff + 智能体判定），不持有写工具，
+ * 与 docs/code/data 的业务工具物理隔离。
+ */
+export function isReviewAgent(context: { agent?: Parameters<typeof sessionContextForAgent>[0] }): boolean {
+  const bound = sessionContextForAgent(context.agent)
+  if (bound) return bound.mode === "review"
+  if (bound === null) return false
+  const name = context.agent?.name ?? ""
+  return /(^|[-_])review([-_]|$)/.test(name)
+}

@@ -14,13 +14,22 @@ import { existsSync } from 'node:fs';
 import * as fsp from 'node:fs/promises';
 import * as os from 'node:os';
 import * as path from 'node:path';
-import { randomBytes } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import {
   DEFAULT_GIT_MAX_FILE_BYTES,
+  GIT_BASELINE_REF,
   GIT_REMOTE_URL_PATTERN,
   normalizeGitBranchPrefix,
   projectBranchName,
   type GitAuthor,
+  type GitBaselineAdvanceRequest,
+  type GitBaselineAdvanceResponse,
+  type GitBaselineChangeFile,
+  type GitBaselineChangesRequest,
+  type GitBaselineChangesResponse,
+  type GitBaselineRequest,
+  type GitBaselineResponse,
+  type GitBaselineSource,
   type GitBlockedFile,
   type GitChange,
   type GitCheckRequest,
@@ -74,6 +83,10 @@ const CONFLICT_XY = new Set(['UU', 'AA', 'DD', 'AU', 'UA', 'DU', 'UD']);
 const SECRET_ALLOWLIST = new Set(['.env.example', '.env.sample', '.env.template']);
 /** diff 输出截断上限（字符） */
 const MAX_DIFF_CHARS = 200_000;
+/** 基线快照提交信息（缺省） */
+const BASELINE_COMMIT_MESSAGE = 'dataforge review baseline';
+/** 一致性审查单文件 diff 上限（字符） */
+const MAX_BASELINE_DIFF_CHARS = 200_000;
 /** 未跟踪手工 diff 的文件大小上限（字节），超过按二进制处理 */
 const UNTRACKED_DIFF_MAX_BYTES = 2 * 1024 * 1024;
 
@@ -682,6 +695,142 @@ export class GitService {
         this.locks.delete(key);
       }
     }
+  }
+
+  /** 读取基线引用指向的提交（不存在返回 undefined） */
+  private async readBaselineCommit(root: string): Promise<string | undefined> {
+    try {
+      const { stdout } = await execGit(['rev-parse', '--verify', '--quiet', `${GIT_BASELINE_REF}^{commit}`], this.execOptions({ cwd: root }));
+      const hash = stdout.trim();
+      return hash || undefined;
+    } catch {
+      return undefined;
+    }
+  }
+
+  private newTempIndexFile(): string {
+    return path.join(
+      os.tmpdir(),
+      `df-git-index-${process.pid}-${Date.now()}-${randomBytes(4).toString('hex')}`
+    );
+  }
+
+  /**
+   * 用临时 index 生成当前工作区快照树（含未跟踪文件）；不触碰用户真实 index / worktree。
+   * baseTreeish 提供时以其为起点（保证删除能被正确记录），否则从空树开始。
+   */
+  private async snapshotWorktreeTree(root: string, baseTreeish?: string): Promise<string> {
+    const indexFile = this.newTempIndexFile();
+    try {
+      const envBase = { cwd: root, indexFile, gitBin: this.gitBin };
+      if (baseTreeish) {
+        await execGit(['read-tree', baseTreeish], this.execOptions(envBase));
+      } else {
+        await execGit(['read-tree', '--empty'], this.execOptions(envBase));
+      }
+      await execGit(['add', '-A'], this.execOptions(envBase));
+      const { stdout } = await execGit(['write-tree'], this.execOptions(envBase));
+      const tree = stdout.trim();
+      if (!tree) {
+        throw new GitServiceError('生成工作区快照树失败');
+      }
+      return tree;
+    } finally {
+      await fsp.rm(indexFile, { force: true }).catch(() => undefined);
+      await fsp.rm(`${indexFile}.lock`, { force: true }).catch(() => undefined);
+    }
+  }
+
+  /** 生成空树对象（用于仓库尚无任何提交时的全量变更比较） */
+  private async emptyTree(root: string): Promise<string> {
+    const indexFile = this.newTempIndexFile();
+    try {
+      const envBase = { cwd: root, indexFile, gitBin: this.gitBin };
+      await execGit(['read-tree', '--empty'], this.execOptions(envBase));
+      const { stdout } = await execGit(['write-tree'], this.execOptions(envBase));
+      return stdout.trim();
+    } finally {
+      await fsp.rm(indexFile, { force: true }).catch(() => undefined);
+      await fsp.rm(`${indexFile}.lock`, { force: true }).catch(() => undefined);
+    }
+  }
+
+  /** 采集相对基线的变更：基线快照树 vs 当前工作区快照树（含未跟踪文件）。调用方需持有项目锁。 */
+  private async collectBaselineChangesUnlocked(
+    root: string,
+    options: { includeDiffs?: boolean; maxDiffChars?: number; contextLines?: number } = {}
+  ): Promise<GitBaselineChangesResponse> {
+    const baselineCommit = await this.readBaselineCommit(root);
+    const head = baselineCommit ? undefined : await this.readHead(root);
+    const baseCommit = baselineCommit ?? head;
+    const baselineSource: GitBaselineSource = baselineCommit ? 'baseline' : head ? 'head' : 'none';
+    const tree = await this.snapshotWorktreeTree(root, baseCommit);
+    const baseTreeish = baseCommit ?? (await this.emptyTree(root));
+    const { stdout: nameStatus } = await execGit(
+      ['-c', 'core.quotepath=false', 'diff', '--name-status', '-M', '-z', baseTreeish, tree, '--'],
+      this.execOptions({ cwd: root, maxBuffer: GIT_DIFF_MAX_BUFFER })
+    );
+    const entries = parseNameStatusZ(nameStatus);
+    const contextLines = Math.max(0, Math.min(20, Math.trunc(options.contextLines ?? 3)));
+    const maxDiffChars =
+      typeof options.maxDiffChars === 'number' && Number.isFinite(options.maxDiffChars) && options.maxDiffChars > 0
+        ? Math.min(Math.floor(options.maxDiffChars), MAX_BASELINE_DIFF_CHARS)
+        : MAX_BASELINE_DIFF_CHARS;
+    const includeDiffs = options.includeDiffs !== false;
+    const files: GitBaselineChangeFile[] = [];
+    const fingerprintParts: string[] = [];
+    for (const entry of entries) {
+      const paths = entry.origPath ? [entry.origPath, entry.path] : [entry.path];
+      let diff = '';
+      let binary = false;
+      let truncated = false;
+      try {
+        const { stdout } = await execGit(
+          [
+            '-c', 'core.quotepath=false', 'diff', '--no-color', '--no-ext-diff', '--find-renames',
+            `--unified=${contextLines}`, baseTreeish, tree, '--', ...paths
+          ],
+          this.execOptions({ cwd: root, maxBuffer: GIT_DIFF_MAX_BUFFER, literalPathspecs: true })
+        );
+        if (isBinaryDiffText(stdout)) {
+          binary = true;
+        } else {
+          diff = stdout;
+          if (diff.length > maxDiffChars) {
+            diff = diff.slice(0, maxDiffChars);
+            truncated = true;
+          }
+        }
+      } catch {
+        // 单文件 diff 失败不阻断整体采集，标记截断交由上层复核
+        truncated = true;
+      }
+      files.push({
+        path: entry.path,
+        status: entry.status,
+        ...(entry.origPath ? { origPath: entry.origPath } : {}),
+        ...(binary ? { binary: true } : {}),
+        ...(truncated ? { truncated: true } : {}),
+        ...(includeDiffs && !binary ? { diff } : {})
+      });
+      fingerprintParts.push([entry.path, entry.status, entry.origPath ?? '', binary ? 'binary' : diff].join('\0'));
+    }
+    files.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
+    const diffFingerprint = createHash('sha256')
+      .update(fingerprintParts.sort().join('\u001e'))
+      .digest('hex');
+    const response: GitBaselineChangesResponse = {
+      ok: true,
+      ref: GIT_BASELINE_REF,
+      baselineSource,
+      tree,
+      files,
+      diffFingerprint
+    };
+    if (baseCommit) {
+      response.baselineCommit = baseCommit;
+    }
+    return response;
   }
 
   private errorStatus(message: string): GitStatus {
@@ -1650,6 +1799,115 @@ export class GitService {
       return finalizeDiff(stdout, isBinaryDiffText(stdout));
     } catch (error) {
       return { ok: false, diff: '', truncated: false, binary: false, error: this.errorMessage(error) };
+    }
+  }
+
+  /** 读取一致性审查基线（refs/dataforge/baseline）状态 */
+  async getBaseline(req: GitBaselineRequest): Promise<GitBaselineResponse> {
+    try {
+      const root = this.resolveRootOnly(req?.projectRoot);
+      await this.requireGit();
+      return await this.withLock(root, async () => {
+        if (!existsSync(path.join(root, '.git'))) {
+          throw new GitServiceError('项目尚未初始化 git 仓库');
+        }
+        const commit = await this.readBaselineCommit(root);
+        const response: GitBaselineResponse = {
+          ok: true,
+          ref: GIT_BASELINE_REF,
+          exists: !!commit
+        };
+        if (commit) {
+          const { stdout } = await execGit(['rev-parse', `${commit}^{tree}`], this.execOptions({ cwd: root }));
+          response.commit = commit;
+          response.tree = stdout.trim();
+        }
+        return response;
+      });
+    } catch (error) {
+      return { ok: false, ref: GIT_BASELINE_REF, exists: false, error: this.errorMessage(error) };
+    }
+  }
+
+  /**
+   * 推进一致性审查基线：把当前工作区（含未跟踪文件）快照为 refs/dataforge/baseline。
+   * 生成快照提交（commit-tree）但不切换/修改用户分支与真实 index。
+   */
+  async advanceBaseline(req: GitBaselineAdvanceRequest): Promise<GitBaselineAdvanceResponse> {
+    try {
+      const root = this.resolveRootOnly(req?.projectRoot);
+      await this.requireGit();
+      const author = normalizeAuthor(req?.author);
+      const message =
+        typeof req?.message === 'string' && req.message.trim() ? req.message.trim() : BASELINE_COMMIT_MESSAGE;
+      const expected =
+        typeof req?.expectedFingerprint === 'string' && req.expectedFingerprint.trim()
+          ? req.expectedFingerprint.trim()
+          : undefined;
+      return await this.withLock(root, async () => {
+        if (!existsSync(path.join(root, '.git'))) {
+          throw new GitServiceError('项目尚未初始化 git 仓库');
+        }
+        const operation = detectOperation(path.join(root, '.git'));
+        if (operation) {
+          throw new GitServiceError(`检测到进行中的 ${operation} 操作，请先处理后再推进基线`);
+        }
+        if (expected) {
+          const current = await this.collectBaselineChangesUnlocked(root, { includeDiffs: true });
+          if (current.diffFingerprint !== expected) {
+            return {
+              ok: false,
+              ref: GIT_BASELINE_REF,
+              error: '当前工作区变更已变化（指纹不一致），请重新审查后再推进基线'
+            };
+          }
+        }
+        const baselineCommit = await this.readBaselineCommit(root);
+        const tree = await this.snapshotWorktreeTree(root, baselineCommit);
+        const { stdout } = await execGit(
+          ['-c', `user.name=${author.name}`, '-c', `user.email=${author.email}`, 'commit-tree', tree, '-m', message],
+          this.execOptions({
+            cwd: root,
+            env: {
+              GIT_AUTHOR_NAME: author.name,
+              GIT_AUTHOR_EMAIL: author.email,
+              GIT_COMMITTER_NAME: author.name,
+              GIT_COMMITTER_EMAIL: author.email
+            }
+          })
+        );
+        const commit = stdout.trim();
+        if (!commit) {
+          throw new GitServiceError('生成基线快照提交失败');
+        }
+        await execGit(['update-ref', GIT_BASELINE_REF, commit], this.execOptions({ cwd: root }));
+        return { ok: true, ref: GIT_BASELINE_REF, commit, tree };
+      });
+    } catch (error) {
+      return { ok: false, ref: GIT_BASELINE_REF, error: this.errorMessage(error) };
+    }
+  }
+
+  /**
+   * 采集相对一致性基线的变更（基线快照树 vs 当前工作区快照树，含未跟踪文件）。
+   * 无基线时回退 HEAD；无 HEAD 时相对空树全量列出（baselineSource=none）。
+   */
+  async baselineChanges(req: GitBaselineChangesRequest): Promise<GitBaselineChangesResponse> {
+    try {
+      const root = this.resolveRootOnly(req?.projectRoot);
+      await this.requireGit();
+      return await this.withLock(root, async () => {
+        if (!existsSync(path.join(root, '.git'))) {
+          throw new GitServiceError('项目尚未初始化 git 仓库');
+        }
+        const operation = detectOperation(path.join(root, '.git'));
+        if (operation) {
+          throw new GitServiceError(`检测到进行中的 ${operation} 操作，请先处理后再审查变更`);
+        }
+        return await this.collectBaselineChangesUnlocked(root, req);
+      });
+    } catch (error) {
+      return { ok: false, ref: GIT_BASELINE_REF, baselineSource: 'none', files: [], error: this.errorMessage(error) };
     }
   }
 

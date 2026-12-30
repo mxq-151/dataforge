@@ -570,6 +570,8 @@ export function isManagedTool(name: string): boolean {
  * docs 模式无代码工具；code 模式物理无 markdown 文档读取/写入工具。 */
 const DOCS_ONLY_TOOLS = new Set(["vds_readOutline", "vds_readBlock", "vds_searchBlocks", "vds_patchLines", "vds_insertModule", "vds_insertFence", "vds_commitVersion", "vds_getUserEdits"])
 const CODE_ONLY_TOOLS = new Set(["vds_codeOutline", "vds_readCodeRange", "vds_searchCode", "vds_patchCode", "vds_newCodeFile", "vds_commitCodeVersion"])
+/** 只读工作区工具：除 docs/code 外还向 review 只读会话开放（review 不继承任何写工具）。 */
+const REVIEW_READONLY_TOOLS = new Set(["workspace_list", "workspace_read", "workspace_search"])
 
 export function apply(ctx: DshContext, config?: Record<string, unknown>): void {
   const systemPrompt = typeof ctx.get === "function" ? ctx.get("systemPrompt") : ctx.systemPrompt
@@ -611,8 +613,13 @@ export function apply(ctx: DshContext, config?: Record<string, unknown>): void {
 
   const all = buildTools(store, config)
   // patchBatch 为共享工具，但执行层会再按 artifact/file 类型复查模式。
-  registerTools(ctx, all.filter((t) => !DOCS_ONLY_TOOLS.has(t.name) && !CODE_ONLY_TOOLS.has(t.name)), {
+  const shared = all.filter((t) => !DOCS_ONLY_TOOLS.has(t.name) && !CODE_ONLY_TOOLS.has(t.name))
+  registerTools(ctx, shared.filter((t) => !REVIEW_READONLY_TOOLS.has(t.name)), {
     requiresMode: "docs-or-code",
+  })
+  // 只读工作区工具额外开放给 review 只读会话；docs/code 的可见集合与执行行为保持不变。
+  registerTools(ctx, shared.filter((t) => REVIEW_READONLY_TOOLS.has(t.name)), {
+    requiresMode: "docs-or-code-or-review",
   })
   registerTools(
     ctx,
