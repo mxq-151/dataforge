@@ -483,7 +483,7 @@ export function parseDesignDocModel(document: string): ParsedDesignDoc;
 ### 8.3 其它
 
 - `scripts/design-doc-to-semspec.mjs` 读取 `.vds/design-docs/*.json`（并提交 `valueDomains` 的 `description/aliases/parentCode`），改为调用 contracts parser 解析 md 并去除已删字段，或标注弃用并由后端替代。
-- `docs/docs-agent-warehouse-naming-spec.md` 中关于 `cleaningMappings.sourceTable`、2.1/2.8 的说明同步更新（建议）；`README.md` 中 `documentHash` 相关说明同步清理（次要）。
+- `docs/specs/warehouse-naming-spec.md` 中关于 `cleaningMappings.sourceTable`、2.1/2.8 的说明同步更新（建议）；`README.md` 中 `documentHash` 相关说明同步清理（次要）。
 
 ---
 
@@ -548,7 +548,7 @@ export function parseDesignDocModel(document: string): ParsedDesignDoc;
 | `theia-ext/src/node/agent/rollback/vds-state.ts` | 去 design-docs 键 |
 | `scripts/design-doc-to-semspec.mjs` | 改解析 md 并去已删字段，或弃用 |
 | `scripts/migrate-design-doc-single-source.mjs` | 新增一次性迁移脚本 |
-| `docs/docs-agent-warehouse-naming-spec.md` | 同步 2.1/2.8 说明（建议） |
+| `docs/specs/warehouse-naming-spec.md` | 同步 2.1/2.8 说明（建议） |
 | `README.md` | 清理 `documentHash` 相关描述（次要） |
 
 ---

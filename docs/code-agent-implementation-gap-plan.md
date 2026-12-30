@@ -1,7 +1,7 @@
 # code-agent 实施差异校验与处理方案
 
 对照文档：
-- 规范：[code-agent-coding-spec.md](code-agent-coding-spec.md)
+- 规范：[code-agent-coding-spec.md](specs/code-agent-coding-spec.md)
 - 修改方案：[code-agent-template-prompt-change-plan.md](code-agent-template-prompt-change-plan.md)
 
 校验结论：清单 10 项的主链路大部分已实现，但存在 **2 个 P0 阻断问题**（theia-ext 类型检查失败、质检 SQL 被调度闸门拒绝），以及 `deployEnv` 未接线、`@引擎` 调度侧未消费、若干门禁范围与文档表述不一致。按本方案逐项收口后，再复跑类型检查与测试。
@@ -87,7 +87,7 @@
 4. **`scheduling-header.ts` 细节**：`VDS_GATE_HEADER_EMPTY` 当前基本不可达，明确空块头行为；未知字段 warning；`@引擎` 大小写/空值规范；SQL `@数据源` 必填策略定稿。
 5. **`code_scaffold` 上下文 fail-closed**：`sessionContextForAgent` 外层 `catch {}` 会吞掉非法上下文错误，建议仅忽略“缺绑定”错误、其余抛出；与“fail closed”约定对齐。
 6. **文档同步更新**：
-   - [code-agent-coding-spec.md](code-agent-coding-spec.md)：§6 清单状态（1/2/3/6/7/8 已完成，5/4 等按本方案收口）、§2.4 质检模板已带 `${dt}`、§3.1 包层一致性已校验、§3.3 JVM 模板已改造、§4.2 `@引擎` 已在 dsh 提交门禁校验；
+   - [code-agent-coding-spec.md](specs/code-agent-coding-spec.md)：§6 清单状态（1/2/3/6/7/8 已完成，5/4 等按本方案收口）、§2.4 质检模板已带 `${dt}`、§3.1 包层一致性已校验、§3.3 JVM 模板已改造、§4.2 `@引擎` 已在 dsh 提交门禁校验；
    - 统一 `@依赖` 完整任务名示例（补环境段）与跨项目前缀口径；
    - `fileHeader.ts:6` 清理不存在的 `schedulerMapping.ts` 引用；
    - 方案 2.4 中 `targetMapping` 备注/用途覆盖若模型无对应字段，注明当前按默认规则生成即可。

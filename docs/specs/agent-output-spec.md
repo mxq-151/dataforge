@@ -1,6 +1,6 @@
 # 各 Agent 输出物规范
 
-本文规定 DataForge 中各 Agent 的**输出物类型、落盘路径、文件格式与门禁要求**，用于保证设计、代码与问数三段产出彼此对齐。Agent 入口与任务对应关系见 [quickstart.md](quickstart.md)，指标口径变更示例见 [demo.md](demo.md)。
+本文规定 DataForge 中各 Agent 的**输出物类型、落盘路径、文件格式与门禁要求**，用于保证设计、代码与问数三段产出彼此对齐。Agent 入口与任务对应关系见 [quickstart.md](../tutorials/quickstart.md)，指标口径变更示例见 [demo.md](../tutorials/demo-metric-writeback.md)。
 
 ## 总览
 
@@ -118,4 +118,4 @@
 | 质检规则 | 2.4 规则定义（含物理实现列） | `sql/{engine}/{业务}_quality/<ruleCode>.sql` 与 `-- @quality` | 表上下文 `quality_sql[]` 与 SQL 校验约束 |
 | 物理表 | 2.1 物理表映射 + `ddl/<engine>/<库名>/<表名>.sql` | `sql/{engine}/{db}/<目标表名>.sql` 的 `@entity` / `@layer` | 按分层优先级选表与表上下文 `fields / constraints` |
 
-三者以**设计文档为单一事实源**：文档定口径、代码落口径、问数用口径，任一处变更须按 [demo.md](demo.md) 的流程回写语义规约并审批发布，避免口径漂移。
+三者以**设计文档为单一事实源**：文档定口径、代码落口径、问数用口径，任一处变更须按 [demo.md](../tutorials/demo-metric-writeback.md) 的流程回写语义规约并审批发布，避免口径漂移。

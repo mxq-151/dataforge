@@ -1,6 +1,6 @@
 # code-agent 代码模板与提示词修改方案
 
-本方案对应 [code-agent-coding-spec.md](code-agent-coding-spec.md) 第 6 节「落地改造与现状差距（待实现清单）」，覆盖代码模板、系统提示词、以及模板/提示词落地所依赖的配套改动。**本方案只描述修改，不直接改代码。**
+本方案对应 [code-agent-coding-spec.md](specs/code-agent-coding-spec.md) 第 6 节「落地改造与现状差距（待实现清单）」，覆盖代码模板、系统提示词、以及模板/提示词落地所依赖的配套改动。**本方案只描述修改，不直接改代码。**
 
 ## 0. 清单映射总览
 
@@ -362,4 +362,4 @@ object OlistOrderDetailDJob {
 3. **P1 上下文与依赖推导**：session context 扩展（4.2）+ `deriveDependencies` + `@程序参数` 消费（`programArgs.ts`）；
 4. **P1 门禁与 Python 头**：代码头/禁用 DDL/包一致性等校验（4.5）+ `fileHeader.ts` Python 处理（4.3）。
 
-> 说明：本方案中的接口名（如 `renderSchedulingHeader`、`jvmEntryClassName`、`deriveDependencies`、`E_ENGINE_MISMATCH`）为建议命名，落地时可按现有代码风格调整；所有规则以 [code-agent-coding-spec.md](code-agent-coding-spec.md) 为准。
+> 说明：本方案中的接口名（如 `renderSchedulingHeader`、`jvmEntryClassName`、`deriveDependencies`、`E_ENGINE_MISMATCH`）为建议命名，落地时可按现有代码风格调整；所有规则以 [code-agent-coding-spec.md](specs/code-agent-coding-spec.md) 为准。

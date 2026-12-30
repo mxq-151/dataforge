@@ -85,7 +85,7 @@ describe("docs-agent 系统提示词命名契约（精简版）", () => {
   })
 
   it("完整规范文档仍存在并作为 DDL 阶段命名规则的来源", () => {
-    const spec = path.resolve(import.meta.dirname, "../../../docs/docs-agent-warehouse-naming-spec.md")
+    const spec = path.resolve(import.meta.dirname, "../../../docs/specs/warehouse-naming-spec.md")
     expect(fs.existsSync(spec), spec).toBe(true)
   })
 

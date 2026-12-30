@@ -3,11 +3,11 @@
  *
  * 不常驻 docs / code 系统提示词（避免提示词膨胀），由 `compile_listBusinessDomains`
  * 在返回已注册业务域清单时一并返回；code-agent 生成任何 DDL 前必须先调用该工具。
- * 完整规范见 docs/docs-agent-warehouse-naming-spec.md。
+ * 完整规范见 docs/specs/warehouse-naming-spec.md。
  */
-export const DDL_NAMING_SPEC_PATH = "docs/docs-agent-warehouse-naming-spec.md"
+export const DDL_NAMING_SPEC_PATH = "docs/specs/warehouse-naming-spec.md"
 
-export const DDL_NAMING_RULES = `库表字段命名硬约束（完整规范见 docs/docs-agent-warehouse-naming-spec.md）：
+export const DDL_NAMING_RULES = `库表字段命名硬约束（完整规范见 docs/specs/warehouse-naming-spec.md）：
 库名 = {layer}_{domain}[_{env}]（env 取 prod/test/gray），必须是真实库名（如 olist_ods/olist_dim/olist_dwd/olist_dws/olist_ads），禁止用 dws/dwd/ods 等层编码当库名；tableMappings.database 与 sources 的库段保持一致。
 表：分层仅 ods/dwd/dws/ads/dim/dqc/tmp，不产出 bak_；表名只能小写字母/数字/下划线、≤64 字符；禁止重复层前缀或类型/周期后缀（_dim/_fact/_di/_df/_agg/_snap），表类型 dim/fact/other 只写 DDL TBLPROPERTIES 'table_type'；禁止拼音混英文、保留字（order/user/group/select 等）、无意义名（table1/test/new/final/tmp1）、负责人/部门/集群/引擎/路径名；tmp_ 表必须有清理周期且不被下游长期依赖。
 字段：snake_case（^[a-z][a-z0-9_]*$，≤64 字符），以业务主体开头、不重复表名已表达前缀；禁止裸用 id/name/status/type/date/time/flag/code，禁止拼音混英文、单字母、无意义编号、保留字；ODS 源字段与已发布字段不改名。
