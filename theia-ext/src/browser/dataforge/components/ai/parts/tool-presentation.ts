@@ -64,6 +64,7 @@ const TOOL_TITLES: Record<string, string> = {
   data_check_metric_support: '指标来源核查',
   data_validate_sql: '校验 SQL',
   data_run_sql: '执行 SQL',
+  data_present_result: '生成数据展示',
 
   'onto-load-existing': '加载已有模型',
   'onto-search-resources': '检索语义规约资源',
@@ -183,6 +184,13 @@ export function summarizeToolInput(
   if (tool === 'question') {
     const questions = Array.isArray(input.questions) ? input.questions : [];
     return `${questions.length} 个问题`;
+  }
+
+  if (tool === 'data_present_result' || tool === 'data-present-result') {
+    const views = Array.isArray(input.views) ? input.views : [];
+    const title = firstLine(input.title);
+    const summary = views.length > 0 ? `${views.length} 个视图` : '';
+    return [title, summary].filter(Boolean).join(' · ');
   }
 
   const path = pathOf(input);

@@ -24,6 +24,7 @@ export const CHAT_DEFAULT_LEFT_WIDTH = 390;
 export const SIDE_ENTRIES: SideEntry[] = [
   { id: CHAT_WIDGET_ID, label: '开发助手', icon: 'comment-discussion' },
   { id: 'dataforge.widget.data-explore', label: '数据探索', icon: 'database' },
+  { id: 'dataforge.widget.ask-data', label: '智能问数', icon: 'dashboard' },
   { id: 'dataforge.widget.integration', label: '数据集成', icon: 'plug' },
   { id: 'dataforge.widget.semantic-management', label: '语义管理', icon: 'book' },
   { id: 'dataforge.widget.files', label: '文件浏览器', icon: 'files' },

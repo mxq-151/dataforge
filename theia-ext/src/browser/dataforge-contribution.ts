@@ -217,6 +217,8 @@ export class DataforgeContribution implements FrontendApplicationContribution, C
   protected static readonly SIDE_ENTRY_MENU_CODES: Record<string, string> = {
     [CHAT_WIDGET_ID]: 'dev_assist',
     'dataforge.widget.data-explore': 'data_explore',
+    // 智能问数复用数据探索的一级菜单权限
+    'dataforge.widget.ask-data': 'data_explore',
     'dataforge.widget.integration': 'data_integration',
     'dataforge.widget.semantic-management': 'semantic_management',
     'dataforge.widget.files': 'file_browser',

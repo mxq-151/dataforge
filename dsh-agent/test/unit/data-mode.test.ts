@@ -1336,3 +1336,146 @@ describe("data_run_sql（内置校验门禁 + 执行）", () => {
     expect((failed.data?.execution as Record<string, unknown>).status).toBe("FAILED")
   })
 })
+
+describe("data_present_result（结果展示方案）", () => {
+  async function runSqlOnce(
+    sql: string = PASS_SQL,
+    columns: string[] = ["item_qty"],
+    rows: string[][] = [["120"]],
+  ): Promise<void> {
+    await resolveOnce()
+    responder = url => {
+      if (url.pathname.endsWith("/semspec/sql/validate")) return { body: validateResponse() }
+      if (url.pathname.endsWith("/development/execution/agent/sql")) {
+        return { body: executionResponse({ executionId: "exec_present", columns, rows }) }
+      }
+      throw new Error(`unexpected path ${url.pathname}`)
+    }
+    const ran = await host.call("data_run_sql", { sql }, agentFor(ACP_ID)) as ToolCallResult
+    expect(ran.ok, JSON.stringify(ran)).toBe(true)
+  }
+
+  it("工具已注册，系统提示词包含第 5 步结果展示与网格/类型约束", () => {
+    expect(host.toolsByName.has("data_present_result")).toBe(true)
+    const prompt = host.promptSections.map(section => section.text).join("\n")
+    expect(prompt).toContain("5. **结果展示（data_present_result，硬性）**")
+    expect(prompt).toContain("12 列网格")
+    expect(prompt).toContain("table（明细表格）")
+    expect(prompt).toContain("kpi（单值指标卡）")
+  })
+
+  it("引用已成功执行的 SQL 时返回规范化方案（含权威 executedSql / executionId 与补齐的 kpi 编码）", async () => {
+    await runSqlOnce()
+    const result = await host.call("data_present_result", {
+      title: "有效订单商品件数",
+      views: [
+        { id: "kpi", type: "kpi", title: "商品件数", sql: PASS_SQL, layout: { x: 0, y: 0, w: 3, h: 2 } },
+        { id: "table", type: "table", sql: PASS_SQL, layout: { x: 0, y: 2, w: 12, h: 6 } },
+      ],
+    }, agentFor(ACP_ID)) as ToolCallResult
+    expect(result.ok, JSON.stringify(result)).toBe(true)
+    expect(result.data).toMatchObject({ ok: true, stage: "present", title: "有效订单商品件数" })
+    const views = result.data?.views as Array<Record<string, unknown>>
+    expect(views).toHaveLength(2)
+    expect(views[0]).toMatchObject({
+      id: "kpi",
+      type: "kpi",
+      sql: PASS_SQL,
+      executionId: "exec_present",
+      layout: { x: 0, y: 0, w: 3, h: 2 },
+      encoding: { value: "item_qty" },
+    })
+    expect(views[1]).toMatchObject({ id: "table", type: "table", sql: PASS_SQL, layout: { x: 0, y: 2, w: 12, h: 6 } })
+  })
+
+  it("支持同一查询生成多个视图（按真实列名校验编码），并可按 executionId 复用历史执行", async () => {
+    await runSqlOnce(PASS_SQL, ["order_month", "late_rate"], [["2017-01", "3.07"], ["2017-02", "3.21"]])
+    const result = await host.call("data_present_result", {
+      title: "超时率趋势",
+      views: [
+        {
+          id: "line",
+          type: "line",
+          title: "超时率",
+          sql: PASS_SQL,
+          layout: { x: 0, y: 0, w: 12, h: 6 },
+          encoding: { x: "order_month", y: ["late_rate"] },
+        },
+        {
+          id: "bar",
+          type: "bar",
+          title: "超时率对比",
+          sql: PASS_SQL,
+          layout: { x: 0, y: 6, w: 12, h: 5 },
+          encoding: { x: "order_month", y: ["late_rate"] },
+        },
+      ],
+    }, agentFor(ACP_ID)) as ToolCallResult
+    expect(result.ok, JSON.stringify(result)).toBe(true)
+    const views = result.data?.views as Array<Record<string, unknown>>
+    expect(views).toHaveLength(2)
+    expect(views[0].encoding).toEqual({ x: "order_month", y: ["late_rate"] })
+    expect(views[1].type).toBe("bar")
+    expect(views[1].executionId).toBe("exec_present")
+  })
+
+  it("拒绝引用未成功执行的 SQL（不允许编造或改写 SQL）", async () => {
+    await runSqlOnce()
+    const result = await host.call("data_present_result", {
+      views: [{ id: "v1", type: "table", sql: "SELECT 1 AS x", layout: { x: 0, y: 0, w: 12, h: 6 } }],
+    }, agentFor(ACP_ID)) as ToolCallResult
+    expect(result.ok).toBe(false)
+    expect(result.error?.message).toContain("E_PRESENT_SQL_UNVERIFIED")
+  })
+
+  it("拒绝 encoding 引用不存在的列，并给出可用列清单", async () => {
+    await runSqlOnce(PASS_SQL, ["order_month", "late_rate"], [["2017-01", "3.07"]])
+    const result = await host.call("data_present_result", {
+      views: [
+        {
+          id: "line",
+          type: "line",
+          sql: PASS_SQL,
+          layout: { x: 0, y: 0, w: 12, h: 6 },
+          encoding: { x: "order_month", y: ["not_exists"] },
+        },
+      ],
+    }, agentFor(ACP_ID)) as ToolCallResult
+    expect(result.ok).toBe(false)
+    expect(result.error?.message).toContain("不在查询结果列中")
+    expect(result.error?.message).toContain("late_rate")
+  })
+
+  it("拒绝缺失 encoding 必需的轴/列与非法 type", async () => {
+    await runSqlOnce(PASS_SQL, ["order_month", "late_rate"], [["2017-01", "3.07"]])
+    const missingY = await host.call("data_present_result", {
+      views: [{ id: "line", type: "line", sql: PASS_SQL, layout: { x: 0, y: 0, w: 12, h: 6 }, encoding: { x: "order_month" } }],
+    }, agentFor(ACP_ID)) as ToolCallResult
+    expect(missingY.ok).toBe(false)
+    expect(missingY.error?.message).toContain("encoding.y")
+
+    const badType = await host.call("data_present_result", {
+      views: [{ id: "v", type: "map", sql: PASS_SQL, layout: { x: 0, y: 0, w: 12, h: 6 } }],
+    }, agentFor(ACP_ID)) as ToolCallResult
+    expect(badType.ok).toBe(false)
+    expect(badType.error?.message).toContain("type 必须是")
+  })
+
+  it("拒绝重叠布局与越界网格布局", async () => {
+    await runSqlOnce()
+    const overlapped = await host.call("data_present_result", {
+      views: [
+        { id: "a", type: "table", sql: PASS_SQL, layout: { x: 0, y: 0, w: 8, h: 4 } },
+        { id: "b", type: "table", sql: PASS_SQL, layout: { x: 4, y: 2, w: 8, h: 4 } },
+      ],
+    }, agentFor(ACP_ID)) as ToolCallResult
+    expect(overlapped.ok).toBe(false)
+    expect(overlapped.error?.message).toContain("重叠")
+
+    const overflow = await host.call("data_present_result", {
+      views: [{ id: "wide", type: "table", sql: PASS_SQL, layout: { x: 8, y: 0, w: 8, h: 4 } }],
+    }, agentFor(ACP_ID)) as ToolCallResult
+    expect(overflow.ok).toBe(false)
+    expect(overflow.error?.message).toContain("超出 12 列网格")
+  })
+})

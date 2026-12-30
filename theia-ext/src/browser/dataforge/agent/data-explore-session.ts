@@ -23,6 +23,12 @@ export function buildDeBaseDir(baseWorkspace?: string, username?: string): strin
   return joinPath(baseWorkspace, username, 'individual');
 }
 
+/** 计算智能问数 ask-data/ 基础目录（与数据探索 individual/ 隔离）；缺少宿主/用户名时返回 null */
+export function buildAskDataBaseDir(baseWorkspace?: string, username?: string): string | null {
+  if (!baseWorkspace || !username) return null;
+  return joinPath(baseWorkspace, username, 'ask-data');
+}
+
 /**
  * 数据探索会话目录服务：模块层算好 baseDir 后构造，交给 Agent 客户端使用。
  * 内部自行访问文件系统，对调用方隐藏 individual/ 目录结构细节。

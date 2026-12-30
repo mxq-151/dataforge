@@ -14,6 +14,8 @@
  *    issues/patch 不执行），通过后执行只读 SQL；返回 validationParams（校验参数）与 validation（校验结果）；
  *    若校验返回 optimizedSql 且与提交 SQL 不同，强制按优化后的 SQL 执行并返回 executedSql / optimizedSql。
  *    整个流程最多 3 轮。
+ * 5) data_present_result：基于本次/本会话已成功执行的 SQL 提交右侧「问数结果」看板方案（视图类型、编码与 12 列网格布局），
+ *    由 data-agent 自主决定用表格/柱线面积饼散点/KPI 展示以及位置和大小；前端按方案渲染。
  * data_query_hints 仅作为无法确定业务词典规范词时的可选辅助；data_schema_catalog 的 schema-only 实验分组保持独立隔离。
  */
 import { registerTools } from "../../sdk/define-tool"
@@ -24,6 +26,7 @@ import { createResolveTools } from "./resolve-tools"
 import { createSqlTools } from "./sql-tools"
 import { createSchemaBaselineTools, isSchemaOnlyExperiment, runSchemaOnlySql } from "./schema-baseline-tools"
 import { createTableContextTools } from "./table-context-tools"
+import { createPresentTools } from "./present-tools"
 import { runWithAgent } from "../../sdk/execution"
 
 const DATA_SYSTEM_PROMPT = `# 角色
@@ -67,6 +70,14 @@ const DATA_SYSTEM_PROMPT = `# 角色
    - **优化后 SQL 强制使用（硬性）**：校验通过后若后端返回 optimizedSql 且与提交校验的 SQL 不同，工具会强制按优化后的 SQL 执行并返回 executedSql / optimizedSql / sqlOptimized=true；后续必须强制使用优化后的 SQL（回答的 SQL 段、再次执行、继续修改都以优化后的 SQL 为准），不得再使用提交校验的原始 SQL。
    - verdict 为 REVISE、CLARIFY、UNVERIFIABLE 或返回受控错误时不得执行 SQL：先按 issues 与 suggestion/patch 修改 SQL（不改业务含义、不删过滤/清洗/join）后重新调用 data_run_sql（门禁会自动重新校验），最多 3 轮；若需更换资产、表或口径，则回到第 1 步调整 keywords 重新检索并重新生成 SQL；属于必须由用户判断是否改口径的歧义时，用业务语言展示选项并请用户决定。达到上限工具返回 E_REPAIR_LIMIT，必须停止自动重试并把 issues 与候选口径交还用户确认，不暴露错误码、工具名或校验码。
    - 执行只接受只读 SQL；校验门禁通过前不得声称可执行，也不得绕过门禁直接执行；SQL 任意修改后必须重新调用 data_run_sql（由门禁重新校验）。
+5. **结果展示（data_present_result，硬性）**：data_run_sql 成功执行后，必须调用 data_present_result 提交右侧「问数结果」看板方案；由你根据数据特征自主决定每个视图的展示方式与布局。
+   - 每个视图通过 sql 引用本会话已成功执行过的查询（原样填 data_run_sql 返回的 executedSql，不得改写；相同 SQL 可生成多个视图）；工具会校验 SQL 引用与列名，报错时先修正再提交；
+   - 支持的 type：table（明细表格）、bar（类别对比）、line（时间趋势）、area（趋势/面积）、pie（构成占比，类别不宜过多）、scatter（相关性）、kpi（单值指标卡）；按数据特征选择最合适的展示方式；
+   - encoding 必须使用查询结果真实列名：bar/line/area 填 x 与 y（数值列数组，可多列，可选 series 分组列且搭配单个 y 列）；pie 填 name 与 value；scatter 填 x 与 y（单元素数组）；kpi 填 value 与可选 unit；table 可省略 encoding；
+   - layout 为 12 列网格 {x, y, w, h}（均整数）：x 为起始列 0~11，y 为起始行（从 0 开始，每行约 44px），w 为占列数 1~12（x+w<=12），h 为占行数 1~12；视图之间不得重叠；
+   - 布局建议：KPI 卡片放顶部（如 w=3,h=2 并排），主要图表 w=6~12、h=6~8，明细表格置于下方或右侧；同一行视图高度对齐；
+   - 一次调用提交完整方案（全部视图，最多 12 个）；后续追问需要更新看板时重新调用并提交完整的新方案（整体替换旧看板）；
+   - 只通过 data_present_result 提交展示方案，不要在正文重复输出大段表格或图表描述；最终回答仍按固定六段格式输出。
 
 # 复合问题拆分检索（硬性）
 用户问题包含多个独立业务子问题、阶段或对比基准时，必须拆成子问题分别检索，再综合各子问题的检索结果生成 SQL；不得把整个复合问题的所有业务词合并成一次 data_resolve_metrics 检索。
@@ -197,6 +208,7 @@ export function apply(ctx: DshContext, config?: Record<string, unknown>): void {
     ...createResolveTools(config),
     ...createTableContextTools(config),
     ...sqlTools,
+    ...createPresentTools(),
   ]
 
   registerTools(ctx, normalTools, {

@@ -28,18 +28,20 @@ const TASK_PROFILE = 'analysis';
 const TASK_AGENT = 'data-agent';
 const ENGINE = 'dsh' as const;
 const DIR_MAP_KEY = 'dataforge_agentexplore_sessiondirs';
+/** 智能问数模块独立的会话→目录映射，避免与数据探索（individual/）串用 */
+const ASK_DATA_DIR_MAP_KEY = 'dataforge_askdata_sessiondirs';
 
-function loadDirMap(): Record<string, string> {
+function loadDirMap(key: string): Record<string, string> {
   try {
-    return JSON.parse(localStorage.getItem(DIR_MAP_KEY) ?? '{}') as Record<string, string>;
+    return JSON.parse(localStorage.getItem(key) ?? '{}') as Record<string, string>;
   } catch {
     return {};
   }
 }
 
-function saveDirMap(map: Record<string, string>): void {
+function saveDirMap(key: string, map: Record<string, string>): void {
   try {
-    localStorage.setItem(DIR_MAP_KEY, JSON.stringify(map));
+    localStorage.setItem(key, JSON.stringify(map));
   } catch {
     // ignore
   }
@@ -65,10 +67,17 @@ export interface UseAgentExploreClientOptions {
    * 每次 prompt 透传到 dsh 会话上下文，data-agent 工具只认这份值。
    */
   datasource?: DshDatasourceContext;
+  /**
+   * 使用场景：'explore'（默认，数据探索，附带 individual 会话目录/SQL 文件）或
+   * 'ask-data'（智能问数：独立的 ask-data 工作目录，不暴露数据探索 SQL 文件语义）。
+   */
+  surface?: 'explore' | 'ask-data';
 }
 
 export function useAgentExploreClient(options: UseAgentExploreClientOptions): AgentChatBackend {
-  const { config, deBaseDir, username, service, datasource } = options;
+  const { config, deBaseDir, username, service, datasource, surface = 'explore' } = options;
+  const isAskData = surface === 'ask-data';
+  const dirMapKey = isAskData ? ASK_DATA_DIR_MAP_KEY : DIR_MAP_KEY;
 
   const client = useMemo(
     () => new AgentClient({ baseUrl: config.agentGatewayUrl || 'http://127.0.0.1:4098' }),
@@ -110,7 +119,7 @@ export function useAgentExploreClient(options: UseAgentExploreClientOptions): Ag
   currentSessionRef.current = currentSessionId;
   const currentDirRef = useRef<string | null>(currentDirectory);
   currentDirRef.current = currentDirectory;
-  const dirMapRef = useRef<Record<string, string>>(loadDirMap());
+  const dirMapRef = useRef<Record<string, string>>(loadDirMap(dirMapKey));
   const pendingDirRef = useRef<string | null>(null);
   const accumRef = useRef<Map<string, string>>(new Map());
   const partListenersRef = useRef<Map<string, Set<() => void>>>(new Map());
@@ -130,14 +139,26 @@ export function useAgentExploreClient(options: UseAgentExploreClientOptions): Ag
     }
   }, []);
 
+  // 智能问数只展示 ask-data 工作目录下的会话，避免把数据探索 individual/ 的会话混入列表。
+  const surfaceBase = (deBaseDir ?? '').replace(/[\\/]+$/, '');
+  const includeSession = useCallback(
+    (session: AgentSession): boolean => {
+      if (session.engine !== ENGINE) return false;
+      if (!isAskData || !surfaceBase) return true;
+      const dir = (session.directory ?? '').replace(/[\\/]+$/, '');
+      return dir === surfaceBase || dir.startsWith(`${surfaceBase}/`) || dir.startsWith(`${surfaceBase}\\`);
+    },
+    [isAskData, surfaceBase]
+  );
+
   const refreshSessions = useCallback(async () => {
     try {
       const list = await client.listSessions(undefined, ENGINE);
-      setSessions(list.filter(session => session.engine === ENGINE));
+      setSessions(list.filter(includeSession));
     } catch (err) {
       console.warn('[useAgentExploreClient] 刷新会话失败', err);
     }
-  }, [client]);
+  }, [client, includeSession]);
 
   const refreshDirs = useCallback(async () => {
     if (!service) {
@@ -168,11 +189,11 @@ export function useAgentExploreClient(options: UseAgentExploreClientOptions): Ag
     const handler = (event: AgentEvent): void => {
       switch (event.type) {
         case 'snapshot':
-          setSessions(event.sessions.filter(session => session.engine === ENGINE));
+          setSessions(event.sessions.filter(includeSession));
           return;
         case 'session.created':
         case 'session.updated':
-          if (event.session.engine !== ENGINE) return;
+          if (!includeSession(event.session)) return;
           setSessions(prev => {
             const rest = prev.filter(item => item.id !== event.session.id);
             return [...rest, event.session].sort((a, b) => b.updatedAt - a.updatedAt);
@@ -312,7 +333,7 @@ export function useAgentExploreClient(options: UseAgentExploreClientOptions): Ag
     };
     client.connect(handler);
     return () => client.disconnect();
-  }, [client, notifyPart, refreshSessions]);
+  }, [client, notifyPart, refreshSessions, includeSession]);
 
   const registerDir = useCallback((created: DeSessionDir) => {
     setDirs(prev => {
@@ -350,7 +371,7 @@ export function useAgentExploreClient(options: UseAgentExploreClientOptions): Ag
         if (!sessionId) {
           const directory = await ensureDirectory();
           if (!directory) {
-            throw new Error('无法创建数据探索工作目录');
+            throw new Error('无法创建会话工作目录');
           }
           const created = await client.createSession({
             title: text.slice(0, 80),
@@ -361,7 +382,7 @@ export function useAgentExploreClient(options: UseAgentExploreClientOptions): Ag
           });
           sessionId = created.id;
           dirMapRef.current[sessionId] = directory;
-          saveDirMap(dirMapRef.current);
+          saveDirMap(dirMapKey, dirMapRef.current);
           pendingDirRef.current = null;
           selectSession(sessionId);
           setMessages([]);
@@ -404,7 +425,7 @@ export function useAgentExploreClient(options: UseAgentExploreClientOptions): Ag
         setBusy(false);
       }
     },
-    [activeModel, busy, client, ensureDirectory, refreshSessions, selectSession]
+    [activeModel, busy, client, dirMapKey, ensureDirectory, refreshSessions, selectSession]
   );
 
   const newSession = useCallback(async (): Promise<void> => {
@@ -449,7 +470,7 @@ export function useAgentExploreClient(options: UseAgentExploreClientOptions): Ag
         console.warn('[useAgentExploreClient] 删除会话失败', err);
       }
       delete dirMapRef.current[sessionId];
-      saveDirMap(dirMapRef.current);
+      saveDirMap(dirMapKey, dirMapRef.current);
       if (dir) {
         setDirs(prev => prev.filter(item => item.dir !== dir));
         setDirsVersion(value => value + 1);
@@ -461,7 +482,7 @@ export function useAgentExploreClient(options: UseAgentExploreClientOptions): Ag
       }
       await refreshSessions();
     },
-    [client, refreshSessions, service, selectSession]
+    [client, dirMapKey, refreshSessions, service, selectSession]
   );
 
   const deleteSessionByDir = useCallback(
@@ -534,24 +555,28 @@ export function useAgentExploreClient(options: UseAgentExploreClientOptions): Ag
     approveAllFileChanges: () => undefined,
     contextUsage,
     tasks,
-    dataExploreDirs: dirs,
-    dataExploreDirsVersion: dirsVersion,
-    dataExploreDeleteSession: deleteSessionByDir,
-    dataExploreTaskFiles,
-    dataExploreToggleSession: sessionId => {
-      const dir = dirMapRef.current[sessionId];
-      if (!dir) return;
-      setDirs(prev =>
-        prev.some(item => item.dir === dir)
-          ? prev.filter(item => item.dir !== dir)
-          : [{ dir, filePath: joinPath(dir, `user_${username || 'user'}.sql`) }, ...prev]
-      );
-      setDirsVersion(value => value + 1);
-    },
-    dataExploreCloseFile: dir => {
-      setDirs(prev => prev.filter(item => item.dir !== dir));
-      setDirsVersion(value => value + 1);
-    },
+    ...(isAskData
+      ? {}
+      : {
+          dataExploreDirs: dirs,
+          dataExploreDirsVersion: dirsVersion,
+          dataExploreDeleteSession: deleteSessionByDir,
+          dataExploreTaskFiles,
+          dataExploreToggleSession: (sessionId: string) => {
+            const dir = dirMapRef.current[sessionId];
+            if (!dir) return;
+            setDirs(prev =>
+              prev.some(item => item.dir === dir)
+                ? prev.filter(item => item.dir !== dir)
+                : [{ dir, filePath: joinPath(dir, `user_${username || 'user'}.sql`) }, ...prev]
+            );
+            setDirsVersion(value => value + 1);
+          },
+          dataExploreCloseFile: (dir: string) => {
+            setDirs(prev => prev.filter(item => item.dir !== dir));
+            setDirsVersion(value => value + 1);
+          }
+        }),
     sendMessage,
     sendInterrupt: async () => {
       if (currentSessionRef.current) {

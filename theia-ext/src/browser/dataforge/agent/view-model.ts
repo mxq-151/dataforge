@@ -18,6 +18,9 @@ import type {
 /** 数据探索模块标识（与 App.tsx 里 Provider 的 moduleId 一致） */
 export const DATA_EXPLORE_MODULE_ID = 'data-explore';
 
+/** 智能问数模块标识（左侧对话 + 右侧问数结果看板） */
+export const ASK_DATA_MODULE_ID = 'ask-data';
+
 /** 开发助手模块标识 */
 export const DEV_ASSISTANT_MODULE_ID = 'dev-assistant';
 
@@ -27,6 +30,7 @@ export const DEV_ASSISTANT_MODULE_ID = 'dev-assistant';
  */
 export const DEFAULT_TASK_TYPE_BY_MODULE: Record<string, string> = {
   [DATA_EXPLORE_MODULE_ID]: AGENTKIT_TASK_IDS.DATA,
+  [ASK_DATA_MODULE_ID]: AGENTKIT_TASK_IDS.DATA,
   [DEV_ASSISTANT_MODULE_ID]: AGENTKIT_TASK_IDS.DOCS,
 };
 
@@ -35,7 +39,7 @@ export const DEFAULT_TASK_TYPE_BY_MODULE: Record<string, string> = {
  * 数据探索仅智能问数（data-agent）；开发助手仅数仓设计（docs-agent）与数据开发（code-agent）。
  */
 export function taskIdsForModule(moduleId: string): AgentKitTaskId[] {
-  return moduleId === DATA_EXPLORE_MODULE_ID
+  return moduleId === DATA_EXPLORE_MODULE_ID || moduleId === ASK_DATA_MODULE_ID
     ? [AGENTKIT_TASK_IDS.DATA]
     : [AGENTKIT_TASK_IDS.DOCS, AGENTKIT_TASK_IDS.CODE];
 }

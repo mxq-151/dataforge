@@ -32,6 +32,7 @@ import { dataToolContext } from "./tool-deps"
 import {
   advanceRoundAfterValidationFailure,
   MAX_WORKFLOW_ROUNDS,
+  rememberExecutedQuery,
   type DataRunState,
 } from "./state"
 
@@ -432,6 +433,19 @@ export function createSqlTools(config?: Record<string, unknown>) {
           }
         }
         const success = executionData.success !== false && executionData.status !== "FAILED"
+        if (success) {
+          rememberExecutedQuery(exec.agent, {
+            executedSql,
+            submittedSql: sql,
+            ...(typeof executionData.executionId === "string" && executionData.executionId
+              ? { executionId: executionData.executionId }
+              : {}),
+            ...(Array.isArray(executionData.columns)
+              ? { columns: executionData.columns.map(column => String(column)) }
+              : {}),
+            datasource: selection.name,
+          })
+        }
         return ok({
           ok: true,
           stage: "execute",

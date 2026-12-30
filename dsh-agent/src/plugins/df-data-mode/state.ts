@@ -91,10 +91,76 @@ export function resetTableContextForResolution(resolution: ResolutionSnapshot): 
 
 const sessionStates = new Map<string, DataRunState>()
 
+/** 已成功执行的查询记录（data_run_sql 成功后登记），供 data_present_result 校验视图对 SQL 的引用。 */
+export interface ExecutedQueryRecord {
+  executedSql: string
+  submittedSql?: string
+  executionId?: string
+  columns?: string[]
+  datasource?: string
+  at: number
+}
+
+const MAX_EXECUTED_QUERIES = 20
+const executedQueries = new Map<string, ExecutedQueryRecord[]>()
+
 onSessionRelease(({ acpSessionId, dataforgeSessionId }) => {
-  if (acpSessionId) sessionStates.delete(`agent:${acpSessionId}`)
-  if (dataforgeSessionId) sessionStates.delete(`df:${dataforgeSessionId}`)
+  if (acpSessionId) {
+    sessionStates.delete(`agent:${acpSessionId}`)
+    executedQueries.delete(`agent:${acpSessionId}`)
+  }
+  if (dataforgeSessionId) {
+    sessionStates.delete(`df:${dataforgeSessionId}`)
+    executedQueries.delete(`df:${dataforgeSessionId}`)
+  }
 })
+
+/** SQL 规范化（去首尾空白、末尾分号与多余空白），仅用于比较同一 SQL 文本。 */
+export function normalizeSqlText(sql: string): string {
+  return String(sql ?? "")
+    .trim()
+    .replace(/;\s*$/, "")
+    .replace(/\s+/g, " ")
+    .trim()
+}
+
+/** 登记一条已成功执行的查询；同一 SQL/执行 ID 只保留最新记录（会话级，跨轮次可用）。 */
+export function rememberExecutedQuery(agent: AgentLike | undefined, record: Omit<ExecutedQueryRecord, "at">): void {
+  const key = stateKey(agent)
+  const normalizedExecuted = normalizeSqlText(record.executedSql)
+  const normalizedSubmitted = record.submittedSql ? normalizeSqlText(record.submittedSql) : undefined
+  const list = (executedQueries.get(key) ?? []).filter(item => {
+    if (record.executionId && item.executionId && item.executionId === record.executionId) return false
+    const currentExecuted = normalizeSqlText(item.executedSql)
+    if (currentExecuted === normalizedExecuted) return false
+    if (normalizedSubmitted && currentExecuted === normalizedSubmitted) return false
+    return true
+  })
+  list.push({ ...record, at: Date.now() })
+  executedQueries.set(key, list.slice(-MAX_EXECUTED_QUERIES))
+}
+
+/** 按执行 ID 优先、SQL 文本其次，在当前会话已成功执行的查询中查找。 */
+export function findExecutedQuery(
+  agent: AgentLike | undefined,
+  sql: string,
+  executionId?: string,
+): ExecutedQueryRecord | undefined {
+  const list = executedQueries.get(stateKey(agent)) ?? []
+  if (executionId) {
+    for (let index = list.length - 1; index >= 0; index -= 1) {
+      if (list[index].executionId === executionId) return list[index]
+    }
+  }
+  const normalized = normalizeSqlText(sql)
+  if (!normalized) return undefined
+  for (let index = list.length - 1; index >= 0; index -= 1) {
+    const item = list[index]
+    if (normalizeSqlText(item.executedSql) === normalized) return item
+    if (item.submittedSql && normalizeSqlText(item.submittedSql) === normalized) return item
+  }
+  return undefined
+}
 
 function stateKey(agent?: AgentLike): string {
   const context = sessionContextForAgent(agent)

@@ -1,0 +1,478 @@
+/* =========================================================================
+ * 智能问数：左侧智能体对话 + 右侧问数结果看板
+ * 配色沿用 dataforge 主题变量（--df-*），不引入第三套颜色
+ * ========================================================================= */
+
+.df-widget--ask-data {
+  display: flex;
+  flex-direction: row;
+  overflow: hidden;
+}
+
+.df-widget--ask-data .ai-panel-wrapper {
+  flex: 0 0 auto;
+  height: 100%;
+  min-width: 200px;
+}
+
+/* 折叠态必须豁免 min-width，否则窄条被撑成 200px 空白区 */
+.df-widget--ask-data .ai-panel-wrapper--collapsed {
+  min-width: 0;
+}
+
+.df-widget--ask-data .ai-panel {
+  height: 100%;
+}
+
+/* 左侧对话 header 保持 AIPanel 原有 30px 不变；右侧「问数结果」header 收紧到 30px，
+   两侧底部分隔线自然落在同一水平线上 */
+
+.ask-data-results {
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  background: var(--df-bg);
+  border-left: 1px solid var(--df-border);
+}
+
+/* ------------------------------ 顶部栏 ------------------------------ */
+
+/* 与左侧 AIPanel header（30px，含 1px 底边线）同高，保证两条底部分隔线对齐 */
+.ask-data-results__header {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  box-sizing: border-box;
+  height: 30px;
+  padding: 0 14px;
+  border-bottom: 1px solid var(--df-border);
+  background: linear-gradient(180deg, #252526 0%, #222223 100%);
+}
+
+.ask-data-results__heading {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+/* 紧凑标题区：图标容器 24px 与两行文字（13/15 + 11/12 = 27px）的墨迹上下边缘对齐 */
+.ask-data-results__heading-icon {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+  width: 24px;
+  height: 24px;
+  border-radius: 6px;
+  flex: 0 0 auto;
+  color: #4ea1ff;
+  background: rgba(78, 161, 255, 0.12);
+  border: 1px solid rgba(78, 161, 255, 0.26);
+}
+
+.ask-data-results__heading-text {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  height: 27px;
+  min-width: 0;
+}
+
+.ask-data-results__title {
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 15px;
+  color: var(--df-text-strong);
+}
+
+.ask-data-results__subtitle {
+  margin-top: 0;
+  max-width: 460px;
+  font-size: 11px;
+  line-height: 12px;
+  color: var(--df-text-dim);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.ask-data-results__ds {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: 0 0 auto;
+}
+
+.ask-data-results__ds-label {
+  font-size: 11px;
+  color: var(--df-text-dim);
+  white-space: nowrap;
+}
+
+.ask-data-results__ds-box {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  box-sizing: border-box;
+  height: 22px;
+  padding: 0 22px 0 8px;
+  border-radius: 6px;
+  border: 1px solid #4a4a4a;
+  background: #3c3c3c;
+  transition: border-color 0.15s ease, background-color 0.15s ease;
+}
+
+.ask-data-results__ds-box:hover {
+  background: #454545;
+  border-color: #5a5a5a;
+}
+
+.ask-data-results__ds-box:focus-within {
+  border-color: #4ea1ff;
+  box-shadow: 0 0 0 2px rgba(78, 161, 255, 0.18);
+}
+
+.ask-data-results__ds-icon {
+  flex: 0 0 auto;
+  color: #9cdcfe;
+}
+
+.ask-data-results__ds-select {
+  appearance: none;
+  -webkit-appearance: none;
+  border: none;
+  outline: none;
+  padding: 0;
+  margin: 0;
+  background: transparent;
+  color: var(--df-text-strong);
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 1;
+  min-width: 120px;
+  max-width: 200px;
+  cursor: pointer;
+}
+
+.ask-data-results__ds-select:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.ask-data-results__ds-select option {
+  background: #252526;
+  color: #e0e0e0;
+}
+
+.ask-data-results__ds-caret {
+  position: absolute;
+  right: 6px;
+  color: #999999;
+  pointer-events: none;
+}
+
+.ask-data-results__banner {
+  margin: 10px 18px 0;
+  padding: 6px 10px;
+  border-radius: 4px;
+  font-size: 11px;
+  line-height: 1.5;
+  border: 1px solid rgba(244, 135, 113, 0.35);
+  background: rgba(244, 135, 113, 0.1);
+  color: #f48771;
+}
+
+/* ------------------------------ 画布与空态 ------------------------------ */
+
+.ask-data-canvas {
+  flex: 1 1 0;
+  min-height: 0;
+  overflow: auto;
+  padding: 16px;
+  background-color: var(--df-bg);
+  background-image: radial-gradient(rgba(255, 255, 255, 0.035) 1px, transparent 1px);
+  background-size: 16px 16px;
+}
+
+.ask-data-empty {
+  height: 100%;
+  min-height: 260px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  padding: 24px;
+  color: var(--df-text);
+}
+
+.ask-data-empty__icon {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 64px;
+  height: 64px;
+  margin-bottom: 14px;
+  border-radius: 16px;
+  color: #4ea1ff;
+  background: rgba(78, 161, 255, 0.1);
+  border: 1px solid rgba(78, 161, 255, 0.22);
+}
+
+.ask-data-empty__title {
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--df-text-strong);
+}
+
+.ask-data-empty__desc {
+  margin-top: 6px;
+  max-width: 420px;
+  font-size: 12px;
+  line-height: 1.7;
+  color: var(--df-text-dim);
+}
+
+.ask-data-empty__examples {
+  margin-top: 14px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  font-size: 11px;
+  color: var(--df-text-dim);
+}
+
+.ask-data-empty__example {
+  padding: 4px 10px;
+  border-radius: 999px;
+  border: 1px solid var(--df-border);
+  background: var(--df-bg-panel);
+  color: var(--df-text);
+}
+
+/* ------------------------------ 12 列网格布局 ------------------------------ */
+
+.ask-data-grid {
+  display: grid;
+  grid-template-columns: repeat(12, minmax(0, 1fr));
+  grid-auto-rows: 44px;
+  gap: 12px;
+  align-content: start;
+  min-width: 560px;
+}
+
+.ask-data-card {
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  border-radius: 8px;
+  border: 1px solid var(--df-border);
+  background: var(--df-bg-panel);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.35);
+  transition: border-color 0.15s ease;
+}
+
+.ask-data-card:hover {
+  border-color: #4b4b4b;
+}
+
+.ask-data-card__head {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--df-border-soft);
+  background: rgba(255, 255, 255, 0.02);
+}
+
+.ask-data-card__icon {
+  flex: 0 0 auto;
+  display: inline-flex;
+  color: #4ea1ff;
+}
+
+.ask-data-card__title {
+  flex: 1 1 auto;
+  min-width: 0;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--df-text-strong);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.ask-data-card__meta {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 10px;
+  color: var(--df-text-dim);
+}
+
+.ask-data-card__rows {
+  padding: 1px 6px;
+  border-radius: 999px;
+  border: 1px solid var(--df-border);
+  background: rgba(255, 255, 255, 0.03);
+  color: var(--df-text-dim);
+  white-space: nowrap;
+}
+
+.ask-data-card__type {
+  white-space: nowrap;
+}
+
+.ask-data-card__body {
+  flex: 1 1 0;
+  min-height: 0;
+  min-width: 0;
+  display: flex;
+  padding: 8px 10px 10px;
+}
+
+.ask-data-card__body > * {
+  flex: 1 1 0;
+  min-width: 0;
+  min-height: 0;
+}
+
+.ask-data-card__missing {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  padding: 10px;
+  font-size: 12px;
+  color: var(--df-text-dim);
+}
+
+.ask-data-chart {
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+}
+
+/* ------------------------------ 表格 ------------------------------ */
+
+.ask-data-table-wrap {
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  overflow: auto;
+  border-radius: 4px;
+}
+
+.ask-data-table {
+  border-collapse: collapse;
+  width: max-content;
+  min-width: 100%;
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.ask-data-table th {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  padding: 6px 10px;
+  text-align: left;
+  font-weight: 600;
+  white-space: nowrap;
+  color: var(--df-text-strong);
+  background: #2d2d2d;
+  border-bottom: 1px solid var(--df-border);
+}
+
+.ask-data-table td {
+  padding: 5px 10px;
+  white-space: nowrap;
+  color: var(--df-text);
+  border-bottom: 1px solid var(--df-border-soft);
+  max-width: 320px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.ask-data-table tbody tr:hover td {
+  background: rgba(255, 255, 255, 0.04);
+}
+
+.ask-data-table th.ask-data-table__num,
+.ask-data-table td.ask-data-table__num {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.ask-data-table__more,
+.ask-data-table__empty {
+  padding: 8px 10px;
+  font-size: 11px;
+  color: var(--df-text-dim);
+  text-align: center;
+}
+
+/* ------------------------------ KPI 指标卡 ------------------------------ */
+
+.ask-data-kpi {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: center;
+  gap: 4px;
+  min-width: 0;
+  padding: 2px 8px;
+}
+
+.ask-data-kpi__value {
+  display: flex;
+  align-items: baseline;
+  gap: 4px;
+  max-width: 100%;
+  font-size: clamp(22px, 2.2vw, 34px);
+  font-weight: 700;
+  line-height: 1.15;
+  color: var(--df-text-strong);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.ask-data-kpi__unit {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--df-text-dim);
+}
+
+.ask-data-kpi__label {
+  font-size: 11px;
+  color: var(--df-text-dim);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 100%;
+}
+
+.ask-data-kpi__note {
+  font-size: 11px;
+  line-height: 1.5;
+  color: var(--df-text-dim);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+}

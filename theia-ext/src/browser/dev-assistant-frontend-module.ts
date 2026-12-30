@@ -22,6 +22,7 @@ import { AssetCatalogWidget } from './asset-catalog-widget';
 import { SettingsModuleWidget } from './settings-module-widget';
 import { ScheduleModuleWidget } from './schedule-module-widget';
 import { DataExploreWidget } from './data-explore-widget';
+import { AskDataWidget } from './ask-data-widget';
 import { ModuleLauncherWidget } from './module-launcher-widget';
 import { PlaceholderWidget } from './placeholder-widget';
 import { SIDE_ENTRIES } from './widget-ids';
@@ -172,6 +173,15 @@ export default new ContainerModule(bind => {
     }))
     .inSingletonScope();
 
+  // 智能问数：左侧智能体对话 + 右侧问数结果看板（data-agent 自主决定图表类型与布局）
+  bind(AskDataWidget).toSelf();
+  bind(WidgetFactory)
+    .toDynamicValue(ctx => ({
+      id: AskDataWidget.ID,
+      createWidget: () => ctx.container.get(AskDataWidget)
+    }))
+    .inSingletonScope();
+
   // 其余一级入口：每一个都是一等模块单元。
   // - 左栏只放入口（ModuleLauncherWidget），点击后把对应模块挂到主区；
   // - 真实模块（语义管理/指标管理）复用已有 widget；
@@ -193,6 +203,7 @@ export default new ContainerModule(bind => {
       entry.id === 'dataforge.widget.assets' ||
       entry.id === 'dataforge.widget.schedule' ||
       entry.id === 'dataforge.widget.data-explore' ||
+      entry.id === 'dataforge.widget.ask-data' ||
       entry.id === 'dataforge.widget.settings'
     ) {
       continue;
