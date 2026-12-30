@@ -1,6 +1,6 @@
 # Demo：新增派生字段与指标并修改表结构，走通「设计 → 代码上线提醒 → 问数生效」
 
-> 一句话定位：以 `~/.dataforge/localhost_8082/warehouse/postgresql/` 中的 olist 数仓为例，新增派生字段 `delivery_vs_estimate_days` 与指标 `olist_avg_delivery_vs_estimate_days`（平均签收偏差天数），完整走一遍「与智能体对话改设计/改表结构 → 代码上线前提醒同步 ETL SQL → 回写审批发布 → 智能问数立刻查到新指标」。前置环境见 [快速开始](../tutorials/quickstart.md)，启动与编译见根目录 [README.md](../../README.md)。
+> 一句话定位：以 `~/.dataforge/localhost_8082/warehouse/postgresql/` 中的 olist 数仓为例，新增派生字段 `delivery_vs_estimate_days` 与指标 `olist_avg_delivery_vs_estimate_days`（平均签收偏差天数），完整走一遍「与智能体对话改设计/改表结构 → 代码上线前提醒同步 ETL SQL → 回写审批发布 → 智能问数立刻查到新指标」。前置环境见 [快速开始](../guides/quickstart.md)，启动与编译见根目录 [README.md](../../README.md)。
 
 　　示例项目的真实基线：项目编码 `postgresql`、项目名称 `demo`、引擎 PostgreSQL、设计文档 `docs/olist/olist_数仓设计.md`；当前有 36 个指标、41 条清洗规则、14 条质检规则，示例环境当前发布版为 v5（以「语义管理 → 发布历史」实际显示为准）。本次新增后为 37 个指标、42 条清洗规则。
 

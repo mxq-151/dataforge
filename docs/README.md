@@ -1,6 +1,6 @@
 # DataForge 文档中心
 
-本目录是 DataForge 的文档单一入口，按「优势 → 快速教程 → 实战指南（按应用主题）→ 规范」四层组织。写作前请先阅读 [写作约定](#写作约定)。
+本目录是 DataForge 的文档单一入口，按「优势 → 实战指南（按应用主题）→ 规范」三层组织。写作前请先阅读 [写作约定](#写作约定)。
 
 ## 目录结构
 
@@ -11,9 +11,8 @@ docs/
 │   ├── dev-as-governance.md         # 开发即治理理念（源自根 README 第四节，待展开）
 │   ├── comparison-with-ontology.md  # 与传统本体建模对比 ✅（会员/非会员指标示例 + 建模维护与智能问数两条路线）
 │   └── demo-metric-writeback.md     # 优势实证 Demo：改指标 → 回写语义规约 → 智能问数 ✅（原 demo.md）
-├── tutorials/                       # 二、快速教程（最短路径跑通主链路）
-│   └── quickstart.md                # 快速开始：登录 → 数据源 → 权限 → 开发上线 ✅（已迁移）
-├── guides/                          # 三、实战指南（按应用主题组织，不按模块罗列）
+├── guides/                          # 二、实战指南（按应用主题组织，不按模块罗列）
+│   ├── quickstart.md                # 快速开始：拉镜像 → 看代码 → 智能问数 ✅（镜像体验版）
 │   ├── login-and-settings.md        # 登录与基础设置：后端地址、账号、模型 API Key
 │   ├── configure-datasource.md      # 配置数据源：接入、连接管理、数据集成
 │   ├── assign-permissions.md        # 分配权限：租户/角色/用户、模块权限、Ranger 数据权限
@@ -21,7 +20,7 @@ docs/
 │   ├── query-and-analysis.md        # 用数与问数：数据探索、智能问数、分层选表与降层证明
 │   ├── asset-and-lineage.md         # 资产与追溯：资产目录、语义资产、数据血缘
 │   └── ai-collaboration.md          # 与开发助手协作：模式切换（docs/code/data/general）、上下文管理、回滚
-├── specs/                           # 四、规范（长期生效，人与 AI 共同遵守）
+├── specs/                           # 三、规范（长期生效，人与 AI 共同遵守）
 │   ├── warehouse-naming-spec.md     # 库表命名规范 ✅（原 docs-agent-warehouse-naming-spec.md）
 │   ├── code-agent-coding-spec.md    # code-agent 编码规范：SQL / Spark / Flink ✅
 │   ├── agent-output-spec.md         # 各 Agent 输出物规范 ✅
@@ -37,13 +36,12 @@ docs/
 | 层 | 读者 | 回答的问题 | 写法要求 |
 |---|---|---|---|
 | advantages/ | 决策者、评估者 | 为什么是 DataForge 而不是传统本体建模 | 讲理念与对比；实证 Demo 以「优势 → 动作 → 可观察证据」组织，不写纯操作步骤 |
-| tutorials/ | 新用户 | 最短路径跑通主链路 | 步骤化、可复制粘贴、每步有预期结果 |
-| guides/ | 日常使用者 | 「配置数据」「分配权限」「开发流程」这类事怎么从头做到尾 | 按应用主题串联，操作可跨模块；界面细节点到为止 |
+| guides/ | 新用户与日常使用者 | 「快速上手」「配置数据」「分配权限」「开发流程」这类事怎么从头做到尾 | 按应用主题串联，操作可跨模块；`quickstart.md` 为最短路径，步骤化、可复制粘贴、每步有预期结果 |
 | specs/ | 开发者 + AI | 什么是对的：命名、编码、输出物 | 条款式、可校验、给正反例 |
 
 ## 实战指南统一骨架
 
-guides/ 下每篇按此结构写，缺省小节可标「暂无」但不删除标题：
+除 `quickstart.md`（镜像体验型最短路径，按自身结构组织）外，guides/ 下每篇按此结构写，缺省小节可标「暂无」但不删除标题：
 
 ```markdown
 # <主题名>
@@ -68,7 +66,7 @@ guides/ 下每篇按此结构写，缺省小节可标「暂无」但不删除标
 
 1. **文件名** kebab-case，一文件一主题；跨层复用的内容用链接而非复制。
 2. **按主题不按模块**：一篇指南讲完一件事的完整路径，跨模块操作在同一篇内串联；模块仅作为入口出现（「在 XX 模块打开 YY」）。
-3. **互链用相对路径**：如 `../tutorials/quickstart.md`、`../specs/warehouse-naming-spec.md`。
+3. **互链用相对路径**：如 `../guides/quickstart.md`、`../specs/warehouse-naming-spec.md`。
 4. **一级标题唯一**，标题层级不跳级；每篇文档开头有一句话定位。
 5. **正文段落首行缩进两个全角空格**（U+3000×2，Markdown 渲染不吞字）；表格、列表、引用块、代码块不缩进。
 6. **命令块标注平台差异**：默认给 Git Bash 写法，Windows/macOS 差异用注释标明。
@@ -79,11 +77,11 @@ guides/ 下每篇按此结构写，缺省小节可标「暂无」但不删除标
 
 ## 现有文件迁移映射
 
-> 迁移已于 2026-12-30 执行完毕（git mv）；`dsh-agent/src/shared/naming-rules.ts` 的 `DDL_NAMING_SPEC_PATH` 与各文档相对链接已同步修正。demo-metric-writeback.md 同日由 tutorials/ 移入 advantages/ 并改写为优势实证 Demo。guides/、images/ 为空目录（.gitkeep 占位）。
+> 迁移已于 2026-12-30 执行完毕（git mv）；`dsh-agent/src/shared/naming-rules.ts` 的 `DDL_NAMING_SPEC_PATH` 与各文档相对链接已同步修正。demo-metric-writeback.md 同日由 tutorials/ 移入 advantages/ 并改写为优势实证 Demo；quickstart.md 同日由 tutorials/ 移入 guides/，tutorials/ 目录已删除。images/ 为空目录（.gitkeep 占位）。
 
 | 现路径 | 目标路径 | 说明 |
 |---|---|---|
-| quickstart.md | tutorials/quickstart.md | 已迁移，内容待校对 |
+| quickstart.md | guides/quickstart.md | 先由 docs/ 根迁入 tutorials/，同日再移入 guides/ 并改写为「拉起演示镜像 → 看代码 → 问数」体验版；tutorials/ 已删除 |
 | demo.md | advantages/demo-metric-writeback.md | 更名以体现场景，并移入 advantages/ 作为对比优势的实证 Demo |
 | docs-agent-warehouse-naming-spec.md | specs/warehouse-naming-spec.md | 去掉 agent 前缀，面向人与 AI |
 | code-agent-coding-spec.md | specs/code-agent-coding-spec.md | 原样迁移 |
@@ -92,6 +90,6 @@ guides/ 下每篇按此结构写，缺省小节可标「暂无」但不删除标
 
 ## 编写优先级
 
-- **P0（先写）**：advantages 两篇（从根 README 第四节抽出扩写）、tutorials/quickstart 校对、guides/dev-workflow、guides/ai-collaboration
+- **P0（先写）**：advantages 两篇（从根 README 第四节抽出扩写）、guides/quickstart 校对并补镜像地址、guides/dev-workflow、guides/ai-collaboration
 - **P1（次之）**：guides/configure-datasource、guides/assign-permissions、guides/query-and-analysis、specs/ 四篇迁移校对与补写
 - **P2（补全）**：guides/login-and-settings、guides/asset-and-lineage、advantages/demo-metric-writeback 校对、截图补齐

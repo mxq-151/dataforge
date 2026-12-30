@@ -1,6 +1,6 @@
 # 各 Agent 输出物规范
 
-本文规定 DataForge 中各 Agent 的**输出物类型、落盘路径、文件格式与门禁要求**，用于保证设计、代码与问数三段产出彼此对齐。Agent 入口与任务对应关系见 [quickstart.md](../tutorials/quickstart.md)，指标口径变更示例见 [优势实证 Demo](../advantages/demo-metric-writeback.md)。
+本文规定 DataForge 中各 Agent 的**输出物类型、落盘路径、文件格式与门禁要求**，用于保证设计、代码与问数三段产出彼此对齐。Agent 入口与任务对应关系见 [quickstart.md](../guides/quickstart.md)，指标口径变更示例见 [优势实证 Demo](../advantages/demo-metric-writeback.md)。
 
 ## 总览
 
