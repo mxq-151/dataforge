@@ -109,6 +109,29 @@ export interface ValidateSchedulingHeaderOptions {
   requireBlock?: boolean
 }
 
+/**
+ * 确定性补全代码头 @依赖：仅当块注释代码头存在且当前值为「无」/空时替换为给定依赖值；
+ * 已有显式依赖或非块注释头保持不变。
+ */
+export function fillHeaderDependency(
+  content: string,
+  dependency: string,
+): { content: string; changed: boolean; previous: string } {
+  const value = String(dependency ?? "").trim()
+  const parsed = parseSchedulingHeader(content)
+  const previous = (parsed.fields["依赖"] ?? "").trim()
+  if (!value || value === "无" || /\s/.test(value)) return { content, changed: false, previous }
+  if (parsed.style !== "block") return { content, changed: false, previous }
+  if (previous && previous !== "无") return { content, changed: false, previous }
+  const lines = content.split("\n")
+  const index = lines.findIndex((line, i) => i < 20 && /^\s*\*\s*@依赖\s*[:：]/.test(line))
+  if (index < 0) return { content, changed: false, previous }
+  const replaced = lines[index]!.replace(/^(\s*\*\s*@依赖\s*[:：]\s*).*$/, `$1${value}`)
+  if (replaced === lines[index]) return { content, changed: false, previous }
+  lines[index] = replaced
+  return { content: lines.join("\n"), changed: true, previous }
+}
+
 /** 校验 v2 块代码头；非块注释头在 requireBlock 下报缺失，否则兼容旧文件不阻断。 */
 export function validateSchedulingHeader(
   content: string,

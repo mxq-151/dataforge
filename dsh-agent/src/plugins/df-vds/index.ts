@@ -10,6 +10,8 @@ import { sessionConfig, sessionEventLog, sessionStore, setRuntimeEventContext } 
 import { hasDataForgeRuntime, requireSession, sessionContextForAgent } from "../../sdk/session-context"
 import { ToolFailure } from "../../shared/errors"
 import { assertSafeWorkspaceDirectory, isCodeArtifactPath, resolveInsideWorkspace } from "../../shared/workspace-paths"
+import { deriveDependenciesForFile } from "../../core/code/dependencies"
+import { fillHeaderDependency, parseSchedulingHeader } from "../../core/code/scheduling-header"
 
 const patchSchema = {
   type: "object",
@@ -30,6 +32,38 @@ const patchSchema = {
 function buildTools(store: VdsStore, config?: Record<string, unknown>) {
   const runIdOf = (exec: { agent?: { name?: string } }): string | undefined =>
     typeof exec.agent?.name === "string" ? exec.agent.name : undefined
+  /** 受管写入前确定性回填代码头 @依赖：不覆盖已有显式依赖，无上下文/无上游时保持原值。 */
+  const syncFileDependencies = (
+    workspaceRoot: string,
+    file: string,
+    content: string,
+    agent?: Parameters<typeof sessionContextForAgent>[0],
+  ): string => {
+    const normalized = String(file ?? "").replaceAll("\\", "/")
+    if (!isCodeArtifactPath(normalized)) return content
+    if (/^ddl\//i.test(normalized)) return content
+    if (!/\.(?:sql|java|scala)$/i.test(normalized)) return content
+    const header = parseSchedulingHeader(content)
+    if (header.style === "block") {
+      const current = (header.fields["依赖"] ?? "").trim()
+      if (current && current !== "无") return content
+    }
+    let session: ReturnType<typeof sessionContextForAgent> | undefined
+    try {
+      session = sessionContextForAgent(agent)
+    } catch {
+      session = undefined
+    }
+    const derived = deriveDependenciesForFile({
+      workspaceRoot,
+      file: normalized,
+      content,
+      ...(session?.projectCode ? { projectCode: session.projectCode } : {}),
+      ...(session?.deployEnv ? { deployEnv: session.deployEnv } : {}),
+    })
+    if (derived.dependencies.length === 0) return content
+    return fillHeaderDependency(content, derived.dependencies.join(",")).content
+  }
   const assertDocArtifact = (artifact: string): void => {
     if (!artifact.endsWith(".md")) {
       throw new ToolFailure("E_TOOL_FORBIDDEN", `E_TOOL_FORBIDDEN: 文档通道仅接受 markdown 文档，拒绝访问: ${artifact}`)
@@ -150,15 +184,23 @@ function buildTools(store: VdsStore, config?: Record<string, unknown>) {
       description: "代码段行锚定批量 patch（段结构破坏时拒绝）",
       parameters: objSchema({ file: str, patches: arrayOf(patchSchema) }, ["file", "patches"]),
       execute: (args, exec) => {
+        const root = workspaceRootOf(config, exec.agent)
         const blockPatches = args.patches.map((p) => ({ ...p, blockId: p.blockId.startsWith(`${args.file}#`) ? p.blockId : `${args.file}#C0#${p.blockId}` }))
-        return ok(store.patchCode(args.file, blockPatches, { runId: runIdOf(exec) }))
+        return ok(store.patchCode(args.file, blockPatches, {
+          runId: runIdOf(exec),
+          transformContent: (next) => syncFileDependencies(root, args.file, next, exec.agent),
+        }))
       },
     }),
     defineTool<{ file: string; content: string }>({
       name: "vds_newCodeFile",
       description: "新建代码文件并入版本链 v1",
       parameters: objSchema({ file: str, content: str }, ["file", "content"]),
-      execute: (args, exec) => ok(store.newCodeFile(args.file, args.content, { runId: runIdOf(exec), author: "agent" })),
+      execute: (args, exec) => {
+        const root = workspaceRootOf(config, exec.agent)
+        const content = syncFileDependencies(root, args.file, args.content, exec.agent)
+        return ok(store.newCodeFile(args.file, content, { runId: runIdOf(exec), author: "agent" }))
+      },
     }),
     defineTool<{ file: string; designDocId?: string; entitiesCommitted?: string[] }>({
       name: "vds_commitCodeVersion",
@@ -206,8 +248,15 @@ function buildTools(store: VdsStore, config?: Record<string, unknown>) {
               if (!isCodeArtifactPath(group.file)) {
                 throw new ToolFailure("E_TOOL_FORBIDDEN", `E_TOOL_FORBIDDEN: 代码通道仅接受代码工件，拒绝访问: ${group.file}`)
               }
+              const root = workspaceRootOf(config, exec.agent)
               const blockPatches = group.patches.map((p) => ({ ...p, blockId: p.blockId.startsWith(`${group.file}#`) ? p.blockId : `${group.file}#C0#${p.blockId}` }))
-              results.push({ target, outcomes: store.patchCode(group.file, blockPatches, { runId: runIdOf(exec) }) })
+              results.push({
+                target,
+                outcomes: store.patchCode(group.file, blockPatches, {
+                  runId: runIdOf(exec),
+                  transformContent: (next) => syncFileDependencies(root, group.file!, next, exec.agent),
+                }),
+              })
             } else {
               results.push({ target, error: { code: "E_ARGS", message: "groups[i] 需要 artifact 或 file" } })
             }

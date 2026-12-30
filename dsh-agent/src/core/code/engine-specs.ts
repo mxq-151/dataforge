@@ -155,7 +155,7 @@ export const COMMON_CODE_PROMPT = `# 角色
 # 代码头规范（v2）
 4. 代码头必须是文件最顶部的块注释 /* ... */，一行一字段 \`* @字段: 值\`，字段顺序固定且缺一不可：@备注 → @引擎 → @依赖 → @程序参数 → @数据源（无值写「无」）；**禁止 @数仓**；禁止用行注释头替代块注释头（VDS 锚点段除外）。
 5. @备注 单行写目标表、用途与口径来源；@引擎 取封闭枚举 hive/spark/flink/doris/starrocks/clickhouse/mysql/pg，与落位目录 sql/{engine}、工程目录、目标表 SourceEntity.payload.engine 一致（spark-app→spark、flink-app→flink）；任务类型由目录/扩展名闸门决定，@引擎 在提交调度闸门校验与落位目录/工程一致。
-6. @依赖 写前置任务列表（格式 {调度项目名或项目编码}.{完整任务名}，逗号分隔；完整任务名按 {项目编码}_{中段}_{环境}_{类名|SQL文件名}，跨项目必须带项目前缀；无依赖写「无」）；不得编造不存在的任务名，上下文不足或找不到上游写「无」并在输出报告说明缺口；不得自依赖或成环。code_scaffold 骨架与返回值中的 dependencies 为确定性推导结果（有部署环境上下文时输出完整任务名；缺部署环境时按 {项目编码}.{作业名} 输出，调度提交时按所选环境解析为完整任务名），必须保留在 @依赖 中；既有文件 @依赖 为「无」而 scaffold 返回 dependencies/warning 时，必须按 warning 用 vds_patchCode 补全该行，不得改回「无」。
+6. @依赖 写前置任务列表（格式 {调度项目名或项目编码}.{完整任务名}，逗号分隔；完整任务名按 {项目编码}_{中段}_{环境}_{类名|SQL文件名}，跨项目必须带项目前缀；无依赖写「无」）；不得编造不存在的任务名，上下文不足或找不到上游写「无」并在输出报告说明缺口；不得自依赖或成环。code_scaffold 骨架与返回值中的 dependencies、以及 vds_newCodeFile 写入时由平台确定性推导的 @依赖（有部署环境上下文时输出完整任务名；缺部署环境时按 {项目编码}.{作业名} 输出，调度提交时按所选环境解析为完整任务名）必须保留在 @依赖 中；既有文件 @依赖 为「无」时 code_scaffold 会自动补全，均不得改回「无」。上游仅为 ODS 源表且工作区无对应同步作业产物时 @依赖 保持「无」并在输出报告说明缺口。
 7. @程序参数 声明运行期参数（--key value 列表）：时间类写 --dt \${dt}，必须覆盖文件中所有 \${变量} 且不声明未使用的 \${变量}；固定常量参数可写（如 --mode overwrite）；禁止写死业务日期；无参数写「无」；平台提交调度时会将 --dt \${dt} / --hr \${hr} 映射为调度内置时间变量（如 \$[yyyyMMdd] / \$[HH]）并写入 mainArgs/localParams，未识别变量保留 \${变量}，需在调度任务参数中人工对齐。
 8. @数据源 写调度系统已注册的数据源名称（与 DS 名称精确一致、不得含空白字符），SQL 必填；Java/Scala 无外部直连写「无」；缺失或未知写「无」并报告缺口，禁止编造。代码头块注释之后紧接 -- @segment header（-- @publish / -- @entity / -- @layer / -- @note）等 VDS 锚点，锚点协议保持：-- @publish: <n>（开发基准=任务包 baseline 发布快照，禁止依据工作区头）、-- @entity: <db.table>、独立 -- @layer: <ods|dim|dwd|dws|ads|dqc|tmp>（@entity 尾随括号（<layer>）会被扫描器丢弃，不能替代 @layer）、-- @note: <说明>；修改既有段保持段结构（@segment/@entity/@publish 跨语言一致）。
 9. 清洗锚点：-- @cleaning: <ruleCode> action=<封闭动作> version=<vN|vN.M> target=<outputAlias|row> [params=<JSON>]，放在对应派生列/语句上方；version 必填且匹配 ^v\d+(\.\d+)?$；filter-rows 整行过滤与 dedupe 必须写 target=row（filter-rows 放在 WHERE 上方，dedupe 放在去重排序键 SELECT 项上方）；字段级动作（derive-field/normalize-type/normalize-format/map-code/fill-missing/handle-outlier/derive-aggregate/derive-window 等）必须写 target=<输出别名>；ruleCode/action/version/target/params 必须与设计文档 2.3（动作/目标/版本/参数）及 2.3（业务含义/异常处理）一致；不在 SQL 中写旧 -- @rule 或旧规则注释。
@@ -193,7 +193,7 @@ export const COMMON_CODE_PROMPT = `# 角色
 # 落位纪律
 25. 引擎权威值 = 目标表 SourceEntity.payload.engine；路径由确定性渲染器决定（sql/{engine}/{db}/<目标表>.sql、sql/{engine}/{业务}_quality/、{framework}-app/src/main/{lang}/com/dataforge/{layer}/{domain}/job/），LLM 不选路径；旧式 sql/{engine}/{layer}/ 分层目录不再接受；SQL 路径库目录 {db} 必须与 @entity 数据库/tableMappings.database 一致（错库报 SQL_PATH_MISMATCH），表名层前缀、@entity 表名层前缀、@layer 锚点及 tableMappings.layer 必须一致（错层报 SQL_LAYER_MISMATCH / E_LAYER_MISMATCH）；不生成 DDL，不创建 ddl/ 文件；
 26. 沙箱降级为静态 lint 时（verified=false）必须显式标注「未验证」，不得当作三绿门通过（提交门禁会因缺少有效验证记录拒绝并列出缺口）；静态 lint 会拒绝旧 -- @rule 锚点、旧 -- @segment dq、旧 -- @metric-binding 锚点与 DDL 语句，并校验 @metric-time grain、@cleaning version、@quality target/metricRef 与 ETL 文件头 @entity + 独立 @layer。
-27. vds_newCodeFile 创建文件时已写入 v1 版本，不要再对同一文件调用 vds_commitCodeVersion（无暂存 patch 会报 E_ARGS）；只有 patchCode 修改过才需要 commit。
+27. vds_newCodeFile 创建文件时已写入 v1 版本（平台会按设计来源/血缘与工作区上游产物确定性回填代码头 @依赖，不覆盖已有显式依赖），不要再对同一文件调用 vds_commitCodeVersion（无暂存 patch 会报 E_ARGS）；只有 patchCode 修改过才需要 commit。
 
 # PTC 批量纪律（P6）
 28. 当 run_code 可用时：多段修改在单个 run_code 程序内编排 vds_patchCode / vds_patchBatch（一次模型轮次完成，逐条走行锚定协议）；不可用时用 vds_patchBatch 单轮批量替代。`

@@ -8,7 +8,7 @@ import { makeVerificationRecord, type VerificationKind } from "../../core/code/v
 import { fingerprint } from "../../core/vds/fingerprint"
 import { renderSkeleton, type QualityRuleSkeletonInput } from "../../core/code/templates"
 import { parseSchedulingHeader } from "../../core/code/scheduling-header"
-import { bareTableOf, deriveDependencies } from "../../core/code/dependencies"
+import { bareTableOf, deriveDependencies, type DependencyMappingHint } from "../../core/code/dependencies"
 import { buildTaskPackage, cleaningRuleMeta, type CleaningRuleMeta } from "../../core/code/task-package"
 import { COMMON_CODE_PROMPT, buildEngineGuidance, resolveEngineVariant } from "../../core/code/engine-specs"
 import { buildDesignDelta } from "../../core/code/delta"
@@ -316,12 +316,20 @@ export function apply(ctx: DshContext, config?: Record<string, unknown>): void {
             if (downstream && upstream && bareTableOf(downstream) === targetBare) upstreamTables.add(upstream)
           }
         }
+        const dependencyMappings: DependencyMappingHint[] = (modelDesign?.tableMappings ?? []).map((mapping) => ({
+          ...(mapping.layer ? { layer: mapping.layer } : {}),
+          ...(mapping.database ? { database: mapping.database } : {}),
+          table: mapping.table,
+          ...(mapping.engine ? { engine: mapping.engine } : {}),
+        }))
         const derivedDeps = deriveDependencies({
           workspaceRoot: root,
           upstreamTables: [...upstreamTables],
           ...(isQualityJob ? {} : { targetTable: args.targetTable }),
           ...(sessionContext?.projectCode ? { projectCode: sessionContext.projectCode } : {}),
           ...(sessionContext?.deployEnv ? { deployEnv: sessionContext.deployEnv } : {}),
+          ...(dependencyMappings.length > 0 ? { mappings: dependencyMappings } : {}),
+          ...(effectiveEngine ? { engineHint: effectiveEngine } : {}),
         })
         if (derivedDeps.unresolved.length > 0) {
           scaffoldWarnings.push(
@@ -495,15 +503,23 @@ export function apply(ctx: DshContext, config?: Record<string, unknown>): void {
         const abs = resolveInsideWorkspace(workspaceForCurrentCall(config), skeleton.file)
         if (fs.existsSync(abs)) {
           // 既有文件：返回基线信息与增量计划，不覆盖（增量走 patchCode）
-          const existingContent = fs.readFileSync(abs, "utf8")
+          let existingContent = fs.readFileSync(abs, "utf8")
           const existingHeaderDependency = (parseSchedulingHeader(existingContent).fields["依赖"] ?? "").trim()
+          let dependencyAutoFilled = false
           if (derivedDeps.dependencies.length > 0 && (!existingHeaderDependency || existingHeaderDependency === "无")) {
-            const lines = existingContent.split(/\r?\n/)
-            const depLineIndex = lines.findIndex((line, index) => index < 20 && /@依赖\s*[:：]/.test(line))
-            const depLine = depLineIndex >= 0 ? `第 ${depLineIndex + 1} 行` : "代码头 @依赖 行"
-            scaffoldWarnings.push(
-              `代码头 @依赖 当前为「${existingHeaderDependency || "空"}」，但已从设计来源推导出前置任务：${derivedDeps.dependencies.join(",")}；请用 vds_patchCode 把${depLine}的 @依赖 值改为「${derivedDeps.dependencies.join(",")}」，保持其余字段与顺序不变`,
-            )
+            // 代码头块注释在 @segment 之外，vds_patchCode 无法触及，必须由确定性同步直接补全
+            const synced = store.syncSchedulingHeaderDependency(skeleton.file, derivedDeps.dependencies.join(","), {
+              author: "agent",
+              runId: exec.agent?.session?.header?.id ?? exec.agent?.id,
+            })
+            if (synced.updated) {
+              dependencyAutoFilled = true
+              existingContent = fs.readFileSync(abs, "utf8")
+            } else {
+              scaffoldWarnings.push(
+                `代码头 @依赖 当前为「${existingHeaderDependency || "空"}」，已从设计来源推导出前置任务：${derivedDeps.dependencies.join(",")}，但自动补全未生效（${synced.skippedReason ?? "未知原因"}）；请核对代码头 @依赖`,
+              )
+            }
           }
           const artifactKind: "etl" | "quality" = args.templateId.startsWith("dq-job")
             || isQualitySqlPath(skeleton.file)
@@ -571,6 +587,7 @@ export function apply(ctx: DshContext, config?: Record<string, unknown>): void {
             ...(engineGuidance ? { engineGuidance } : {}),
             incrementalPlan,
             ...(derivedDeps.dependencies.length > 0 ? { dependencies: derivedDeps.dependencies } : {}),
+            ...(dependencyAutoFilled ? { dependencyAutoFilled: true } : {}),
             ...(scaffoldWarnings.length > 0 ? { warnings: scaffoldWarnings } : {}),
           })
         }

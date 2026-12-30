@@ -681,16 +681,93 @@ describe("DataForge designDoc 输入门禁", () => {
     const content = fs.readFileSync(path.join(root, file), "utf8")
     expect(content).toContain(` * @依赖: ${expectedDep}`)
 
-    // 模拟旧产物代码头 @依赖 仍为「无」：再次 scaffold 必须返回依赖与补全 warning
+    // 模拟旧产物代码头 @依赖 仍为「无」：再次 scaffold 必须确定性自动补全（代码头在 @segment 之外，patchCode 无法修改）
     fs.writeFileSync(path.join(root, file), content.replace(/ \* @依赖: .*/, " * @依赖: 无"), "utf8")
     const second = await host.call("code_scaffold", args, codeAgent) as {
       ok: boolean
-      data?: { existed?: boolean; dependencies?: string[]; warnings?: string[] }
+      data?: { existed?: boolean; dependencies?: string[]; dependencyAutoFilled?: boolean; warnings?: string[] }
     }
     expect(second.ok, JSON.stringify(second)).toBe(true)
     expect(second.data?.existed).toBe(true)
     expect(second.data?.dependencies).toEqual([expectedDep])
-    expect(second.data?.warnings?.some(item => item.includes("@依赖") && item.includes("vds_patchCode"))).toBe(true)
+    expect(second.data?.dependencyAutoFilled).toBe(true)
+    expect(fs.readFileSync(path.join(root, file), "utf8")).toContain(` * @依赖: ${expectedDep}`)
+    expect(second.data?.warnings?.some(item => item.includes("vds_patchCode"))).toBeFalsy()
+  })
+
+  it("vds_newCodeFile 直接落盘时确定性回填 @依赖：上游尚未落盘按 tableMappings 合成，质量 SQL 依赖被检表，已有显式依赖不覆盖", async () => {
+    const codeAgent = { id: acpId, session: { id: acpId, header: { id: acpId, cwd: root } } }
+    const domain = "NEWDEP"
+    const docPath = `docs/${domain}/${domain}_数仓设计.md`
+    const absolute = path.join(root, docPath)
+    fs.mkdirSync(path.dirname(absolute), { recursive: true })
+    const model = emptyDesignDocModel()
+    model.design = {
+      layers: [{ code: "dwd" }, { code: "dws" }],
+      tableMappings: [
+        { code: "TM_ND_DWD", layer: "dwd", database: "olist_dwd", table: "dwd_newdep_order", engine: "hive", materializes: [] },
+        { code: "TM_ND_DWS", layer: "dws", database: "olist_dws", table: "dws_newdep_order", engine: "hive", materializes: [], sources: ["olist_dwd.dwd_newdep_order"] },
+      ],
+    }
+    fs.writeFileSync(absolute, createDocumentFromDesignDocModel(model, domain), "utf8")
+    const header = (dependency: string, entity: string, layer: string) => [
+      "/*",
+      " * @备注: 目标表 olist_newdep：测试",
+      " * @引擎: hive",
+      ` * @依赖: ${dependency}`,
+      " * @程序参数: --dt ${dt}",
+      " * @数据源: ctx_hive_prod",
+      " */",
+      "-- @segment header",
+      "-- @publish: 12",
+      `-- @entity: ${entity}`,
+      `-- @layer: ${layer}`,
+      "",
+      "-- @segment main",
+      "SELECT 1;",
+      "",
+    ].join("\n")
+    const dwsFile = "sql/hive/olist_dws/dws_newdep_order.sql"
+    const created = await host.call("vds_newCodeFile", {
+      file: dwsFile,
+      content: header("无", "olist_dws.dws_newdep_order", "dws"),
+    }, codeAgent) as { ok: boolean; error?: { message?: string } }
+    expect(created.ok, JSON.stringify(created)).toBe(true)
+    const expectedDep = "ctxproj.ctxproj_hive_olist_dwd_prod_dwd_newdep_order"
+    expect(fs.readFileSync(path.join(root, dwsFile), "utf8")).toContain(` * @依赖: ${expectedDep}`)
+
+    // 质量 SQL：依赖被检表自身的 ETL 产物任务
+    const qualityFile = "sql/hive/olist_quality/q_newdep_nn.sql"
+    const qualityContent = [
+      "/*",
+      " * @备注: 质检规则 q_newdep_nn",
+      " * @引擎: hive",
+      " * @依赖: 无",
+      " * @程序参数: --dt ${dt}",
+      " * @数据源: ctx_hive_prod",
+      " */",
+      "-- @segment header",
+      "-- @publish: 12",
+      "-- @note: 质检",
+      "-- @segment main",
+      "-- @quality: q_newdep_nn type=NOT_NULL target=olist_dwd.dwd_newdep_order fields=order_id",
+      "SELECT COUNT(*) AS abnormal_cnt",
+      "FROM olist_dwd.dwd_newdep_order",
+      "WHERE dt = '${dt}' AND order_id IS NULL;",
+      "",
+    ].join("\n")
+    const qualityCreated = await host.call("vds_newCodeFile", { file: qualityFile, content: qualityContent }, codeAgent) as { ok: boolean; error?: { message?: string } }
+    expect(qualityCreated.ok, JSON.stringify(qualityCreated)).toBe(true)
+    expect(fs.readFileSync(path.join(root, qualityFile), "utf8")).toContain(` * @依赖: ${expectedDep}`)
+
+    // 已有显式依赖不得被覆盖
+    const explicitFile = "sql/hive/olist_dws/dws_newdep_order_manual.sql"
+    const explicitCreated = await host.call("vds_newCodeFile", {
+      file: explicitFile,
+      content: header("other_project.manual_task", "olist_dws.dws_newdep_order", "dws"),
+    }, codeAgent) as { ok: boolean; error?: { message?: string } }
+    expect(explicitCreated.ok, JSON.stringify(explicitCreated)).toBe(true)
+    expect(fs.readFileSync(path.join(root, explicitFile), "utf8")).toContain(" * @依赖: other_project.manual_task")
   })
 
   it("code_scaffold incrementalPlan 读取 design.qualityMappings.ruleCode（无 mapping.code 字段）", async () => {

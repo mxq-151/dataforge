@@ -37,6 +37,7 @@ import { parseDoc } from "./parse-doc"
 import { openIndexStore, type EntityAnchorRecord, type IndexStore, type VersionRecord } from "./index-store"
 import { evaluateCodeCommitGate, type VerificationRecord } from "../code/verification"
 import { staticLint, type SandboxIssue } from "../code/sandbox"
+import { parseSchedulingHeader } from "../code/scheduling-header"
 
 export interface StagedEdit {
   runId?: string
@@ -54,6 +55,8 @@ export interface OverrideApproval {
 
 export interface PatchContext {
   runId?: string
+  /** 落盘前对合并后全文做确定性归一（如代码头 @依赖 回填），结果参与校验与写盘。 */
+  transformContent?: (nextContent: string) => string
   /** 落盘前对合并后全文做确定性校验；抛错则本次 patch 不写盘。 */
   validateContent?: (nextContent: string) => void
 }
@@ -340,7 +343,7 @@ export class VdsStore {
     return this.searchBlocks(file, pattern, flags)
   }
 
-  patchCode(file: string, patches: Patch[], ctx?: { runId?: string }): PatchOutcome[] {
+  patchCode(file: string, patches: Patch[], ctx?: PatchContext): PatchOutcome[] {
     this.assertCodeArtifact(file)
     const content = this.readArtifact(file)
     const parsed = this.parse(file, content)
@@ -440,6 +443,56 @@ export class VdsStore {
     })
   }
 
+  /**
+   * 确定性补全代码头 @依赖：仅当当前值为「无」/空且该行非用户手改时改写并追加 agent 版本。
+   * 代码头块注释位于 @segment 之外，无法通过 vds_patchCode 修改，故由脚手架/受管写入直接同步。
+   */
+  syncSchedulingHeaderDependency(
+    file: string,
+    dependency: string,
+    meta?: VersionMetaInput,
+  ): { updated: boolean; previous: string; value: string; skippedReason?: string } {
+    this.assertCodeArtifact(file)
+    const value = String(dependency ?? "").trim()
+    if (!value || value === "无") return { updated: false, previous: "", value }
+    if (/\s/.test(value)) return { updated: false, previous: "", value, skippedReason: "依赖值含空白字符" }
+    this.ensureVersioned(file)
+    const content = this.readArtifact(file)
+    const parsed = parseSchedulingHeader(content)
+    const previous = (parsed.fields["依赖"] ?? "").trim()
+    if (parsed.style !== "block") return { updated: false, previous, value, skippedReason: "缺少块注释代码头" }
+    if (previous && previous !== "无") return { updated: false, previous, value, skippedReason: "已有显式依赖" }
+    const lines = content.split("\n")
+    const lineIndex = lines.findIndex((line, index) => index < 20 && /^\s*\*\s*@依赖\s*[:：]/.test(line))
+    if (lineIndex < 0) return { updated: false, previous, value, skippedReason: "代码头缺少 @依赖 字段" }
+    const prov = this.lineAuthors(file, lines.length)
+    if (prov[lineIndex]?.author === "user") {
+      return { updated: false, previous, value, skippedReason: "代码头 @依赖 为用户手改" }
+    }
+    const replaced = lines[lineIndex]!.replace(/^(\s*\*\s*@依赖\s*[:：]\s*).*$/, `$1${value}`)
+    if (replaced === lines[lineIndex]) return { updated: false, previous, value }
+    lines[lineIndex] = replaced
+    const nextContent = lines.join("\n")
+    this.noteSelfWrite(file, nextContent)
+    this.writeFileAtomic(this.abs(file), nextContent)
+    this.verificationLog.delete(file)
+    const latest = this.index.latestVersion(file)
+    this.writeSnapshot(file, (latest?.version ?? 0) + 1, nextContent, {
+      artifact: file,
+      version: 0,
+      parent: latest?.version ?? 0,
+      author: meta?.author ?? "agent",
+      runId: meta?.runId,
+      designDocId: meta?.designDocId,
+      patches: [],
+      blocksChanged: [],
+      entitiesCommitted: meta?.entitiesCommitted ?? [],
+      contentHash: fingerprint(nextContent),
+      timestamp: now(),
+    })
+    return { updated: true, previous, value }
+  }
+
   // ── patch 协议 ───────────────────────────────────────────────────
 
   patchLines(patches: Patch[], ctx?: PatchContext): PatchOutcome[] {
@@ -481,7 +534,7 @@ export class VdsStore {
       }
     }
 
-    const nextContent = lines.join("\n")
+    const nextContent = ctx?.transformContent ? ctx.transformContent(lines.join("\n")) : lines.join("\n")
     ctx?.validateContent?.(nextContent)
     this.noteSelfWrite(artifact, nextContent)
     this.writeFileAtomic(this.abs(artifact), nextContent)

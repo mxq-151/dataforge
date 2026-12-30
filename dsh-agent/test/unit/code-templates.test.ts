@@ -5,7 +5,9 @@ import { afterAll, describe, expect, it } from "vitest"
 import { jvmEntryClassName, renderSchedulingHeader, renderSkeleton } from "../../src/core/code/templates"
 import { parseSchedulingHeader, validateSchedulingHeader } from "../../src/core/code/scheduling-header"
 import { staticLint } from "../../src/core/code/sandbox"
-import { deriveDependencies } from "../../src/core/code/dependencies"
+import { deriveDependencies, deriveDependenciesForFile } from "../../src/core/code/dependencies"
+import { emptyDesignDocModel } from "../../src/core/design-doc-model/store"
+import { createDocumentFromDesignDocModel } from "@dataforge/contracts"
 import { evaluateCodeCommitGate } from "../../src/core/code/verification"
 
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "code-templates-"))
@@ -537,6 +539,64 @@ describe("deriveDependencies", () => {
       "olist.olist_ods_olist_job_prod_OrdersJob",
     ])
     expect(result.unresolved).toEqual(["dwd_bad"])
+  })
+
+  it("上游产物尚未落盘时按 tableMappings 合成非 ODS 任务引用；ODS 源表不合成", () => {
+    const root = fs.mkdtempSync(path.join(tmp, "dep-synth-"))
+    const mappings = [
+      { layer: "ods", database: "olist_ods", table: "ods_olist_orders", engine: "hive" },
+      { layer: "dwd", database: "olist_dwd", table: "olist_dwd.dwd_order", engine: "hive" },
+    ]
+    const withEnv = deriveDependencies({
+      workspaceRoot: root,
+      upstreamTables: ["olist_dwd.dwd_order", "olist_ods.ods_olist_orders"],
+      targetTable: "olist_dws.dws_summary",
+      projectCode: "olist",
+      deployEnv: "prod",
+      mappings,
+    })
+    expect(withEnv.dependencies).toEqual(["olist.olist_hive_olist_dwd_prod_dwd_order"])
+    expect(withEnv.unresolved).toEqual(["olist_ods.ods_olist_orders"])
+    const noEnv = deriveDependencies({
+      workspaceRoot: root,
+      upstreamTables: ["olist_dwd.dwd_order"],
+      targetTable: "olist_dws.dws_summary",
+      projectCode: "olist",
+      mappings,
+    })
+    expect(noEnv.dependencies).toEqual(["olist.dwd_order"])
+  })
+
+  it("deriveDependenciesForFile 从 @entity / @quality target 与设计文档 tableMappings 推导", () => {
+    const root = fs.mkdtempSync(path.join(tmp, "dep-file-"))
+    fs.mkdirSync(path.join(root, "docs/DEPF"), { recursive: true })
+    const model = emptyDesignDocModel()
+    model.design = {
+      layers: [{ code: "dwd" }, { code: "dws" }],
+      tableMappings: [
+        { code: "TM_F_DWD", layer: "dwd", database: "olist_dwd", table: "dwd_depf_order", engine: "hive", materializes: [] },
+        { code: "TM_F_DWS", layer: "dws", database: "olist_dws", table: "dws_depf_summary", engine: "hive", materializes: [], sources: ["olist_dwd.dwd_depf_order"] },
+      ],
+    }
+    fs.writeFileSync(path.join(root, "docs/DEPF/DEPF_数仓设计.md"), createDocumentFromDesignDocModel(model, "DEPF"), "utf8")
+    const etl = deriveDependenciesForFile({
+      workspaceRoot: root,
+      file: "sql/hive/olist_dws/dws_depf_summary.sql",
+      content: "-- @entity: olist_dws.dws_depf_summary\nSELECT 1;",
+      projectCode: "olist",
+      deployEnv: "prod",
+    })
+    expect(etl.isQuality).toBe(false)
+    expect(etl.dependencies).toEqual(["olist.olist_hive_olist_dwd_prod_dwd_depf_order"])
+    const quality = deriveDependenciesForFile({
+      workspaceRoot: root,
+      file: "sql/hive/olist_quality/q_depf.sql",
+      content: "-- @quality: q_depf type=NOT_NULL target=olist_dwd.dwd_depf_order fields=order_id\nSELECT 1;",
+      projectCode: "olist",
+      deployEnv: "prod",
+    })
+    expect(quality.isQuality).toBe(true)
+    expect(quality.dependencies).toEqual(["olist.olist_hive_olist_dwd_prod_dwd_depf_order"])
   })
 
   it("同名表跨目录产物全部匹配（hive/doris）", () => {
