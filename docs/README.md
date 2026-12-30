@@ -9,10 +9,10 @@ docs/
 ├── README.md                        # 本文件：导航 + 写作约定
 ├── advantages/                      # 一、项目优势（为什么选 DataForge）
 │   ├── dev-as-governance.md         # 开发即治理理念（源自根 README 第四节，待展开）
-│   └── comparison-with-ontology.md  # 与传统本体建模对比 ✅（会员/非会员指标示例 + 建模维护与智能问数两条路线）
+│   ├── comparison-with-ontology.md  # 与传统本体建模对比 ✅（会员/非会员指标示例 + 建模维护与智能问数两条路线）
+│   └── demo-metric-writeback.md     # 优势实证 Demo：改指标 → 回写语义规约 → 智能问数 ✅（原 demo.md）
 ├── tutorials/                       # 二、快速教程（最短路径跑通主链路）
-│   ├── quickstart.md                # 快速开始：登录 → 数据源 → 权限 → 开发上线 ✅（已迁移）
-│   └── demo-metric-writeback.md     # 端到端演示：改指标 → 回写语义规约 → 智能问数 ✅（原 demo.md，已迁移）
+│   └── quickstart.md                # 快速开始：登录 → 数据源 → 权限 → 开发上线 ✅（已迁移）
 ├── guides/                          # 三、实战指南（按应用主题组织，不按模块罗列）
 │   ├── login-and-settings.md        # 登录与基础设置：后端地址、账号、模型 API Key
 │   ├── configure-datasource.md      # 配置数据源：接入、连接管理、数据集成
@@ -36,7 +36,7 @@ docs/
 
 | 层 | 读者 | 回答的问题 | 写法要求 |
 |---|---|---|---|
-| advantages/ | 决策者、评估者 | 为什么是 DataForge 而不是传统本体建模 | 讲理念与对比，不写操作步骤 |
+| advantages/ | 决策者、评估者 | 为什么是 DataForge 而不是传统本体建模 | 讲理念与对比；实证 Demo 以「优势 → 动作 → 可观察证据」组织，不写纯操作步骤 |
 | tutorials/ | 新用户 | 最短路径跑通主链路 | 步骤化、可复制粘贴、每步有预期结果 |
 | guides/ | 日常使用者 | 「配置数据」「分配权限」「开发流程」这类事怎么从头做到尾 | 按应用主题串联，操作可跨模块；界面细节点到为止 |
 | specs/ | 开发者 + AI | 什么是对的：命名、编码、输出物 | 条款式、可校验、给正反例 |
@@ -79,12 +79,12 @@ guides/ 下每篇按此结构写，缺省小节可标「暂无」但不删除标
 
 ## 现有文件迁移映射
 
-> 迁移已于 2026-12-30 执行完毕（git mv）；`dsh-agent/src/shared/naming-rules.ts` 的 `DDL_NAMING_SPEC_PATH` 与各文档相对链接已同步修正。advantages/、guides/、images/ 为空目录（.gitkeep 占位）。
+> 迁移已于 2026-12-30 执行完毕（git mv）；`dsh-agent/src/shared/naming-rules.ts` 的 `DDL_NAMING_SPEC_PATH` 与各文档相对链接已同步修正。demo-metric-writeback.md 同日由 tutorials/ 移入 advantages/ 并改写为优势实证 Demo。guides/、images/ 为空目录（.gitkeep 占位）。
 
 | 现路径 | 目标路径 | 说明 |
 |---|---|---|
 | quickstart.md | tutorials/quickstart.md | 已迁移，内容待校对 |
-| demo.md | tutorials/demo-metric-writeback.md | 更名以体现场景 |
+| demo.md | advantages/demo-metric-writeback.md | 更名以体现场景，并移入 advantages/ 作为对比优势的实证 Demo |
 | docs-agent-warehouse-naming-spec.md | specs/warehouse-naming-spec.md | 去掉 agent 前缀，面向人与 AI |
 | code-agent-coding-spec.md | specs/code-agent-coding-spec.md | 原样迁移 |
 | agent-output-spec.md | specs/agent-output-spec.md | 原样迁移 |
@@ -94,4 +94,4 @@ guides/ 下每篇按此结构写，缺省小节可标「暂无」但不删除标
 
 - **P0（先写）**：advantages 两篇（从根 README 第四节抽出扩写）、tutorials/quickstart 校对、guides/dev-workflow、guides/ai-collaboration
 - **P1（次之）**：guides/configure-datasource、guides/assign-permissions、guides/query-and-analysis、specs/ 四篇迁移校对与补写
-- **P2（补全）**：guides/login-and-settings、guides/asset-and-lineage、tutorials/demo-metric-writeback 改写、截图补齐
+- **P2（补全）**：guides/login-and-settings、guides/asset-and-lineage、advantages/demo-metric-writeback 校对、截图补齐
