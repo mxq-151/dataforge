@@ -23,7 +23,6 @@ docs/
 ├── specs/                           # 三、规范（长期生效，人与 AI 共同遵守）
 │   ├── warehouse-naming-spec.md     # 库表命名规范 ✅（原 docs-agent-warehouse-naming-spec.md）
 │   ├── code-agent-coding-spec.md    # code-agent 编码规范：SQL / Spark / Flink ✅
-│   ├── agent-output-spec.md         # 各 Agent 输出物规范 ✅
 │   └── design-doc-template.md       # 数仓设计文档模板（章节结构与口径写法，待写）
 └── images/                          # 教程截图（docs 专用，勿与根 assets/ 混用）
     └── <主题名>/<场景>.png
@@ -37,7 +36,7 @@ docs/
 |---|---|---|---|
 | advantages/ | 决策者、评估者 | 为什么是 DataForge 而不是传统本体建模 | 讲理念与对比；实证 Demo 以「优势 → 动作 → 可观察证据」组织，不写纯操作步骤 |
 | guides/ | 新用户与日常使用者 | 「快速上手」「配置数据」「分配权限」「开发流程」这类事怎么从头做到尾 | 按应用主题串联，操作可跨模块；`quickstart.md` 为最短路径，步骤化、可复制粘贴、每步有预期结果 |
-| specs/ | 开发者 + AI | 什么是对的：命名、编码、输出物 | 条款式、可校验、给正反例 |
+| specs/ | 开发者 + AI | 什么是对的：命名、编码 | 条款式、可校验、给正反例 |
 
 ## 实战指南统一骨架
 
@@ -85,7 +84,6 @@ docs/
 | demo.md | advantages/demo-metric-writeback.md | 更名以体现场景，并移入 advantages/ 作为对比优势的实证 Demo |
 | docs-agent-warehouse-naming-spec.md | specs/warehouse-naming-spec.md | 去掉 agent 前缀，面向人与 AI |
 | code-agent-coding-spec.md | specs/code-agent-coding-spec.md | 原样迁移 |
-| agent-output-spec.md | specs/agent-output-spec.md | 原样迁移 |
 | 其余 7 个 `*-plan.md` | 保持原位 | 内部工程方案，不纳入文档体系 |
 
 ## 编写优先级
