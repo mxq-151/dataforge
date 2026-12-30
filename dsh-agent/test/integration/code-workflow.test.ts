@@ -582,6 +582,57 @@ describe("DataForge designDoc 输入门禁", () => {
     expect(engineMismatch).toMatchObject({ ok: false, error: { code: "E_ENGINE_MISMATCH" } })
   })
 
+  it("code_scaffold 从设计 sources 推导 @依赖；既有文件 @依赖 为无时返回 dependencies 与补全 warning", async () => {
+    const codeAgent = { id: acpId, session: { id: acpId, header: { id: acpId, cwd: root } } }
+    const domain = "DEP"
+    const docPath = `docs/${domain}/${domain}_数仓设计.md`
+    const absolute = path.join(root, docPath)
+    fs.mkdirSync(path.dirname(absolute), { recursive: true })
+    const model = emptyDesignDocModel()
+    model.design = {
+      layers: [{ code: "ods" }, { code: "dwd" }],
+      tableMappings: [
+        { code: "TM_DEP_ODS", layer: "ods", database: "olist_ods", table: "ods_dep_order", engine: "hive", materializes: [] },
+        { code: "TM_DEP_DWD", layer: "dwd", database: "olist_dwd", table: "dwd_dep_order", engine: "hive", materializes: [], sources: ["olist_ods.ods_dep_order"] },
+      ],
+    }
+    fs.writeFileSync(absolute, createDocumentFromDesignDocModel(model, domain), "utf8")
+    fs.mkdirSync(path.join(root, "sql/hive/olist_ods"), { recursive: true })
+    fs.writeFileSync(
+      path.join(root, "sql/hive/olist_ods/ods_dep_order.sql"),
+      "-- @entity: olist_ods.ods_dep_order\n-- @layer: ods\nSELECT 1;\n",
+      "utf8",
+    )
+    const args = {
+      templateId: "etl-dwd-hive-sql",
+      engine: "hive",
+      targetTable: "olist_dwd.dwd_dep_order",
+      designDoc: docPath,
+      datasource: "ctx_hive_prod",
+    }
+    const expectedDep = "ctxproj.ctxproj_hive_olist_ods_prod_ods_dep_order"
+    const first = await host.call("code_scaffold", args, codeAgent) as {
+      ok: boolean
+      data?: { file?: string; dependencies?: string[]; warnings?: string[] }
+    }
+    expect(first.ok, JSON.stringify(first)).toBe(true)
+    expect(first.data?.dependencies).toEqual([expectedDep])
+    const file = first.data!.file!
+    const content = fs.readFileSync(path.join(root, file), "utf8")
+    expect(content).toContain(` * @依赖: ${expectedDep}`)
+
+    // 模拟旧产物代码头 @依赖 仍为「无」：再次 scaffold 必须返回依赖与补全 warning
+    fs.writeFileSync(path.join(root, file), content.replace(/ \* @依赖: .*/, " * @依赖: 无"), "utf8")
+    const second = await host.call("code_scaffold", args, codeAgent) as {
+      ok: boolean
+      data?: { existed?: boolean; dependencies?: string[]; warnings?: string[] }
+    }
+    expect(second.ok, JSON.stringify(second)).toBe(true)
+    expect(second.data?.existed).toBe(true)
+    expect(second.data?.dependencies).toEqual([expectedDep])
+    expect(second.data?.warnings?.some(item => item.includes("@依赖") && item.includes("vds_patchCode"))).toBe(true)
+  })
+
   it("code_scaffold incrementalPlan 读取 design.qualityMappings.ruleCode（无 mapping.code 字段）", async () => {
     const codeAgent = { id: acpId, session: { id: acpId, header: { id: acpId, cwd: root } } }
     const docPath = "docs/QMAP/QMAP_数仓设计.md"
@@ -727,6 +778,8 @@ describe("DataForge designDoc 输入门禁", () => {
     expect(dq.ok).toBe(true)
     const dqContent = fs.readFileSync(path.join(root, dq.data!.file!), "utf8")
     expect(dqContent).toContain('-- 质检参数（2.4 params={"note":"non-null"}）：检查 SQL 条件阈值以设计文档 2.4 为准')
+    // 质检 SQL 的 @依赖 指向被检表自身的 ETL 产物任务（而非被检表的上游来源）
+    expect(dqContent).toContain(" * @依赖: ctxproj.ctxproj_hive_olist_dwd_prod_dwd_bind_order")
   })
 
   it("code_scaffold：design.tableMappings.engine 与目标表 payload.engine 不一致报 E_ENGINE_MISMATCH", async () => {

@@ -487,7 +487,7 @@ describe("新协议锚点（@metric / @metric-time / @metric-drillable / @metric
 })
 
 describe("deriveDependencies", () => {
-  it("匹配工作区 @entity 并拼完整任务名；缺上下文返回 unresolved", () => {
+  it("匹配工作区 @entity 并拼完整任务名；缺部署环境按作业名兜底；缺项目编码返回 unresolved", () => {
     const root = fs.mkdtempSync(path.join(tmp, "dep-"))
     fs.mkdirSync(path.join(root, "sql/hive/dwd"), { recursive: true })
     fs.writeFileSync(path.join(root, "sql/hive/dwd/dwd_order.sql"), "-- @entity: dwd_order（dwd）\nSELECT 1;\n", "utf8")
@@ -498,10 +498,12 @@ describe("deriveDependencies", () => {
     expect(noContext.dependencies).toEqual([])
     expect(noContext.unresolved).toEqual(["dwd_order"])
     expect(noContext.reason).toContain("项目编码")
-    expect(noContext.reason).toContain("deployEnv（部署环境）")
+    expect(noContext.reason).not.toContain("deployEnv（部署环境）")
+    // 真实 code 会话默认只有 projectCode：输出环境无关的 {项目编码}.{作业名}，避免 @依赖 恒为空
     const noEnv = deriveDependencies({ workspaceRoot: root, upstreamTables: ["dwd_order"], projectCode: "olist" })
-    expect(noEnv.reason).toContain("deployEnv（部署环境）")
-    expect(noEnv.reason).not.toContain("projectCode（项目编码）")
+    expect(noEnv.dependencies).toEqual(["olist.dwd_order"])
+    expect(noEnv.unresolved).toEqual([])
+    expect(noEnv.reason).toBeUndefined()
     const selfDep = deriveDependencies({ workspaceRoot: root, upstreamTables: ["dwd_order"], targetTable: "dwd_order", projectCode: "olist", deployEnv: "prod" })
     expect(selfDep.dependencies).toEqual([])
     expect(selfDep.unresolved).toEqual([])

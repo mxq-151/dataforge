@@ -7,6 +7,7 @@ import { runDqRule, runTest, sqlDryrun, engineOf, type SandboxResult } from "../
 import { makeVerificationRecord, type VerificationKind } from "../../core/code/verification"
 import { fingerprint } from "../../core/vds/fingerprint"
 import { renderSkeleton, type QualityRuleSkeletonInput } from "../../core/code/templates"
+import { parseSchedulingHeader } from "../../core/code/scheduling-header"
 import { bareTableOf, deriveDependencies } from "../../core/code/dependencies"
 import { buildTaskPackage, cleaningRuleMeta, type CleaningRuleMeta } from "../../core/code/task-package"
 import { COMMON_CODE_PROMPT, buildEngineGuidance, resolveEngineVariant } from "../../core/code/engine-specs"
@@ -296,28 +297,33 @@ export function apply(ctx: DshContext, config?: Record<string, unknown>): void {
         if (rawDatasource && !datasource) {
           scaffoldWarnings.push(`@数据源 "${rawDatasource}" 含空白字符，已按缺失处理；请填写调度系统已注册的精确数据源名`)
         }
-        // @依赖：从设计表来源 / 血缘推导上游表，匹配工作区产物后拼完整任务名
+        // @依赖：ETL 从设计表来源/血缘推导上游表；质检 SQL 依赖被检表自身的 ETL 产物任务
+        const isQualityJob = args.templateId.startsWith("dq-job")
         const upstreamTables = new Set<string>()
-        for (const source of targetMapping?.sources ?? []) {
-          if (String(source ?? "").trim()) upstreamTables.add(String(source).trim())
-        }
         const targetBare = bareTableOf(args.targetTable)
-        for (const edge of pack.entities.lineage ?? []) {
-          const payload = (edge.payload ?? {}) as Record<string, unknown>
-          const downstream = String(payload["downstreamTable"] ?? "")
-          const upstream = String(payload["upstreamTable"] ?? "")
-          if (downstream && upstream && bareTableOf(downstream) === targetBare) upstreamTables.add(upstream)
+        if (isQualityJob) {
+          if (String(args.targetTable ?? "").trim()) upstreamTables.add(String(args.targetTable).trim())
+        } else {
+          for (const source of targetMapping?.sources ?? []) {
+            if (String(source ?? "").trim()) upstreamTables.add(String(source).trim())
+          }
+          for (const edge of pack.entities.lineage ?? []) {
+            const payload = (edge.payload ?? {}) as Record<string, unknown>
+            const downstream = String(payload["downstreamTable"] ?? "")
+            const upstream = String(payload["upstreamTable"] ?? "")
+            if (downstream && upstream && bareTableOf(downstream) === targetBare) upstreamTables.add(upstream)
+          }
         }
         const derivedDeps = deriveDependencies({
           workspaceRoot: root,
           upstreamTables: [...upstreamTables],
-          targetTable: args.targetTable,
+          ...(isQualityJob ? {} : { targetTable: args.targetTable }),
           ...(sessionContext?.projectCode ? { projectCode: sessionContext.projectCode } : {}),
           ...(sessionContext?.deployEnv ? { deployEnv: sessionContext.deployEnv } : {}),
         })
         if (derivedDeps.unresolved.length > 0) {
           scaffoldWarnings.push(
-            `@依赖 无法解析上游任务：${derivedDeps.unresolved.join("、")}${derivedDeps.reason ? `（${derivedDeps.reason}）` : ""}；请按实际上游作业补全，勿编造任务名`,
+            `@依赖 无法解析${isQualityJob ? "被检表 ETL 任务" : "上游任务"}：${derivedDeps.unresolved.join("、")}${derivedDeps.reason ? `（${derivedDeps.reason}）` : ""}；请按实际上游作业补全，勿编造任务名`,
           )
         }
         const parseJsonParams = (raw: unknown): Record<string, unknown> | undefined => {
@@ -488,6 +494,15 @@ export function apply(ctx: DshContext, config?: Record<string, unknown>): void {
         if (fs.existsSync(abs)) {
           // 既有文件：返回基线信息与增量计划，不覆盖（增量走 patchCode）
           const existingContent = fs.readFileSync(abs, "utf8")
+          const existingHeaderDependency = (parseSchedulingHeader(existingContent).fields["依赖"] ?? "").trim()
+          if (derivedDeps.dependencies.length > 0 && (!existingHeaderDependency || existingHeaderDependency === "无")) {
+            const lines = existingContent.split(/\r?\n/)
+            const depLineIndex = lines.findIndex((line, index) => index < 20 && /@依赖\s*[:：]/.test(line))
+            const depLine = depLineIndex >= 0 ? `第 ${depLineIndex + 1} 行` : "代码头 @依赖 行"
+            scaffoldWarnings.push(
+              `代码头 @依赖 当前为「${existingHeaderDependency || "空"}」，但已从设计来源推导出前置任务：${derivedDeps.dependencies.join(",")}；请用 vds_patchCode 把${depLine}的 @依赖 值改为「${derivedDeps.dependencies.join(",")}」，保持其余字段与顺序不变`,
+            )
+          }
           const artifactKind: "etl" | "quality" = args.templateId.startsWith("dq-job")
             || isQualitySqlPath(skeleton.file)
             ? "quality"
@@ -553,6 +568,7 @@ export function apply(ctx: DshContext, config?: Record<string, unknown>): void {
             baseline: pack.baseline.publishVersion,
             ...(engineGuidance ? { engineGuidance } : {}),
             incrementalPlan,
+            ...(derivedDeps.dependencies.length > 0 ? { dependencies: derivedDeps.dependencies } : {}),
             ...(scaffoldWarnings.length > 0 ? { warnings: scaffoldWarnings } : {}),
           })
         }
@@ -564,6 +580,7 @@ export function apply(ctx: DshContext, config?: Record<string, unknown>): void {
           templateId: skeleton.templateId,
           engine: effectiveEngine,
           ...(engineGuidance ? { engineGuidance } : {}),
+          ...(derivedDeps.dependencies.length > 0 ? { dependencies: derivedDeps.dependencies } : {}),
           ...(scaffoldWarnings.length > 0 ? { warnings: scaffoldWarnings } : {}),
         })
       },

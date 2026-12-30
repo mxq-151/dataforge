@@ -1,7 +1,11 @@
 /**
  * 调度代码头 @依赖 推导：从设计表映射/血缘上游表，匹配工作区已有代码产物的 @entity，
- * 按调度任务命名口径拼完整任务名（{项目编码}_{中段}_{环境}_{类名|SQL文件名}）。
- * 无法确定的依赖不编造，返回 unresolved 由调用方写入 warnings。
+ * 生成可被调度提交解析的任务引用：
+ * - 会话上下文含 projectCode + deployEnv：完整任务名 {项目编码}_{中段}_{环境}_{类名|SQL文件名}；
+ * - 仅有 projectCode（缺部署环境，真实会话默认）：环境无关引用 {项目编码}.{作业名}，
+ *   调度提交时按所选部署环境解析为完整任务名（同目录按作业名兜底匹配），避免依赖恒为空；
+ * - 缺 projectCode 无法确定所属项目：返回 unresolved，不编造任务名。
+ * 找不到工作区上游产物的表同样返回 unresolved，由调用方写入 warnings。
  */
 import fs from "node:fs"
 import path from "node:path"
@@ -35,6 +39,11 @@ function sanitizeSegment(value: string): string {
   return cleaned
 }
 
+function leafOf(absolute: string): string {
+  const fileName = path.basename(absolute)
+  return sanitizeSegment(fileName.replace(/\.[^.]+$/, ""))
+}
+
 function taskNameFor(input: {
   root: string
   absolute: string
@@ -43,8 +52,7 @@ function taskNameFor(input: {
 }): string | undefined {
   const relative = path.relative(input.root, input.absolute).replaceAll(path.sep, "/")
   const segments = relative.split("/").filter(Boolean)
-  const fileName = segments[segments.length - 1] ?? ""
-  const leaf = sanitizeSegment(fileName.replace(/\.[^.]+$/, ""))
+  const leaf = leafOf(input.absolute)
   if (!leaf) return undefined
   const projectCode = sanitizeSegment(input.projectCode)
   const deployEnv = sanitizeSegment(input.deployEnv)
@@ -69,7 +77,7 @@ function taskNameFor(input: {
   return undefined
 }
 
-/** 推导 @依赖：上游表在当前工作区有产物且会话上下文齐全时返回完整任务名引用。 */
+/** 推导 @依赖：上游表在当前工作区有产物时返回可被调度解析的任务引用。 */
 export function deriveDependencies(input: {
   workspaceRoot: string
   upstreamTables: string[]
@@ -85,15 +93,11 @@ export function deriveDependencies(input: {
   const wanted = new Set(upstreamRaw.map(bareTableOf).filter(Boolean))
   const projectCode = input.projectCode?.trim()
   const deployEnv = input.deployEnv?.trim()
-  if (!projectCode || !deployEnv) {
-    const missing = [
-      ...(!projectCode ? ["projectCode（项目编码）"] : []),
-      ...(!deployEnv ? ["deployEnv（部署环境）"] : []),
-    ]
+  if (!projectCode) {
     return {
       dependencies: [],
       unresolved: upstreamRaw,
-      reason: `缺少会话上下文：${missing.join("、")}，无法拼完整调度任务名`,
+      reason: "缺少会话上下文：projectCode（项目编码），无法确定调度任务所属项目",
     }
   }
   const resolvedAnchors = new Set<string>()
@@ -120,10 +124,17 @@ export function deriveDependencies(input: {
         .filter(Boolean)
       for (const anchor of anchors) {
         if (!wanted.has(anchor)) continue
-        const taskName = taskNameFor({ root: input.workspaceRoot, absolute, projectCode, deployEnv })
-        if (!taskName) continue
+        let ref: string | undefined
+        if (deployEnv) {
+          const taskName = taskNameFor({ root: input.workspaceRoot, absolute, projectCode, deployEnv })
+          if (taskName) ref = `${projectCode}.${taskName}`
+        } else {
+          // 缺部署环境上下文：输出环境无关引用（调度提交时按所选环境解析为完整任务名）
+          const leaf = leafOf(absolute)
+          if (leaf) ref = `${projectCode}.${leaf}`
+        }
+        if (!ref) continue
         resolvedAnchors.add(anchor)
-        const ref = `${projectCode}.${taskName}`
         if (!dependencies.includes(ref)) dependencies.push(ref)
       }
     }

@@ -108,6 +108,21 @@ describe('任务节点与本地依赖', () => {
     );
   });
 
+  test('@依赖 为 {项目编码}.{作业名}（环境无关）时按作业名匹配同批任务', async () => {
+    const dwd = file('sql/hive/olist_dwd/dwd_order.sql', 'SQL', 'sql');
+    const dws = file('sql/hive/olist_dws/dws_order.sql', 'SQL', 'sql');
+    const contents = new Map([
+      [dwd.path, header('无') + 'select 1'],
+      [dws.path, header('olist.dwd_order') + 'select 1']
+    ]);
+    const graph = await buildScheduleGraph({ ...graphOptions([dwd, dws], contents), projectCode: 'olist' });
+    assert.equal(graph.edges.length, 1);
+    assert.equal(graph.edges[0].sourceCode, graph.nodes[0].code);
+    assert.equal(graph.edges[0].targetCode, graph.nodes[1].code);
+    assert.deepEqual(graph.preview[1].dependencies, ['dwd_order']);
+    assert.equal(graph.unresolved.length, 0);
+  });
+
   test('同文件夹内缺失的依赖进入未解析清单', async () => {
     const a = file('jobs/a.py');
     const contents = new Map([[a.path, header('not_exists') + 'print(1)']]);
