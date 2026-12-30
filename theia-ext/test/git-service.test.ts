@@ -1077,6 +1077,57 @@ test('pull：ff-only 成功更新 / 再次拉取无更新 / 脏工作区拒绝 /
   }
 });
 
+test('pull：本地仅独立初始化提交时自动对齐远端无关历史并设置 upstream；本地有额外提交则仍报分叉', async () => {
+  const { base, service, projectRoot, cleanup } = setup();
+  try {
+    const remote = initBare(base);
+    const root = projectRoot('olist');
+    // 远端尚无同名分支时先本地独立初始化
+    const ensured = await service.ensureProjectRepo({ projectRoot: root, projectCode: 'olist', repoUrl: remote });
+    assert.equal(ensured.action, 'initialized');
+    assert.equal(gitSync(root, ['rev-list', '--count', 'HEAD']), '1');
+
+    // 另一工作区后向远端推送同名分支（无关历史）
+    const seed = createRemoteWork(remote, 'project/olist', base);
+    commitAndPush(seed, { 'docs/readme.md': 'remote\n', '.gitignore': `${GITIGNORE_BASE_ENTRIES.join('\n')}\n` }, 'remote seed');
+
+    const pulled = await service.pull({ projectRoot: root, projectCode: 'olist', repoUrl: remote });
+    assert.equal(pulled.ok, true, pulled.error);
+    assert.equal(pulled.updated, true);
+    assert.equal(pulled.message, '本地为独立初始化，已对齐远端 origin/project/olist');
+    assert.equal(fs.readFileSync(path.join(root, 'docs', 'readme.md'), 'utf8'), 'remote\n');
+    assert.equal(gitSync(root, ['rev-parse', '--abbrev-ref', '@{upstream}']), 'origin/project/olist');
+    assert.equal(gitSync(root, ['status', '--porcelain']), '');
+
+    const again = await service.pull({ projectRoot: root, projectCode: 'olist' });
+    assert.equal(again.ok, true, again.error);
+    assert.equal(again.updated, false);
+    assert.equal(again.message, '已是最新，无需更新');
+
+    // 本地有初始化之外的提交：不自动对齐，保留本地提交并报分叉
+    const remote2 = initBare(base, 'remote2.git');
+    const root2 = projectRoot('keep');
+    const ensured2 = await service.ensureProjectRepo({ projectRoot: root2, projectCode: 'keep', repoUrl: remote2 });
+    assert.equal(ensured2.action, 'initialized');
+    writeFile(root2, 'local.txt', 'local\n');
+    gitSync(root2, ['add', '-A']);
+    gitSync(root2, ['-c', 'user.name=Local', '-c', 'user.email=local@example.com', 'commit', '-q', '-m', 'local work']);
+    const localHead = gitSync(root2, ['rev-parse', 'HEAD']);
+    const seed2 = createRemoteWork(remote2, 'project/keep', base);
+    commitAndPush(seed2, { 'remote.txt': 'remote\n' }, 'remote seed');
+
+    const forked = await service.pull({ projectRoot: root2, projectCode: 'keep', repoUrl: remote2 });
+    assert.equal(forked.ok, false);
+    assert.equal(forked.updated, false);
+    assert.equal(forked.message, '本地与远端已分叉，无法快进合并，请人工处理');
+    assert.equal(gitSync(root2, ['rev-parse', 'HEAD']), localHead);
+    assert.equal(fs.readFileSync(path.join(root2, 'local.txt'), 'utf8'), 'local\n');
+    assert.equal(fs.existsSync(path.join(root2, 'remote.txt')), false);
+  } finally {
+    cleanup();
+  }
+});
+
 // ============================== testConnection ==============================
 
 test('testConnection：返回远端分支列表与 branchExists；空远端 / 非法地址 / 私钥缺失 / 不可达', async () => {

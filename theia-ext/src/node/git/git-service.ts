@@ -1484,7 +1484,22 @@ export class GitService {
     }
   }
 
-  /** 快进拉取（工作区须干净；分叉/冲突只报告不破坏工作区） */
+  /** 本地分支是否仅含独立初始化提交（单提交且仅跟踪 .gitignore），对齐远端不会丢失本地内容 */
+  private async isInitOnlyBranch(root: string): Promise<boolean> {
+    try {
+      const { stdout: countOut } = await execGit(['rev-list', '--count', 'HEAD'], this.execOptions({ cwd: root }));
+      if (Number.parseInt(countOut.trim(), 10) !== 1) {
+        return false;
+      }
+      const { stdout: filesOut } = await execGit(['ls-tree', '-r', '--name-only', 'HEAD'], this.execOptions({ cwd: root }));
+      const files = filesOut.split(/\r?\n/).map(line => line.trim()).filter(Boolean);
+      return files.length === 1 && files[0] === '.gitignore';
+    } catch {
+      return false;
+    }
+  }
+
+  /** 快进拉取（工作区须干净；分叉/冲突只报告不破坏工作区；本地仅含独立初始化提交时对齐远端） */
   async pull(req: GitPullRequest): Promise<GitPullResponse> {
     try {
       const root = this.resolveProjectRoot(req?.projectRoot, req?.projectCode);
@@ -1527,6 +1542,32 @@ export class GitService {
           }));
         } catch (error) {
           const detail = this.errorMessage(error);
+          const diverged = /not possible to fast-forward|diverg|refusing to merge|unrelated histories|fatal: Not possible/i.test(
+            `${detail}\n${error instanceof GitCommandError ? error.stderr : ''}`
+          );
+          // 独立初始化与远端分支历史无关（如另一工作区后推送了同名分支）：本地无额外内容时直接对齐远端
+          if (diverged && (await this.isInitOnlyBranch(root))) {
+            try {
+              const remoteRef = `refs/remotes/origin/${branch}`;
+              await execGit(['fetch', 'origin', `+refs/heads/${branch}:${remoteRef}`], this.execOptions({
+                cwd: root,
+                timeoutMs: this.timeouts.network,
+                sshKeyPath: sshKey,
+                maxBuffer: GIT_DEFAULT_MAX_BUFFER
+              }));
+              await execGit(['branch', `--set-upstream-to=origin/${branch}`, branch], this.execOptions({ cwd: root }));
+              await execGit(['reset', '--hard', remoteRef], this.execOptions({ cwd: root }));
+              const after = await this.readHead(root);
+              const updated = !!after && before !== after;
+              return {
+                ok: true,
+                updated,
+                message: updated ? `本地为独立初始化，已对齐远端 origin/${branch}` : '已是最新，无需更新'
+              };
+            } catch {
+              // 对齐失败按原分叉错误返回，不改动本地
+            }
+          }
           let conflicts: string[] = [];
           try {
             const after = await this.computeStatus(root, code, { branchPrefix: req.branchPrefix });
@@ -1534,9 +1575,6 @@ export class GitService {
           } catch {
             conflicts = [];
           }
-          const diverged = /not possible to fast-forward|diverg|refusing to merge|unrelated histories|fatal: Not possible/i.test(
-            `${detail}\n${error instanceof GitCommandError ? error.stderr : ''}`
-          );
           return {
             ok: false,
             updated: false,
