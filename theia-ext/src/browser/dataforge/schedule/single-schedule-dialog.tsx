@@ -5,15 +5,18 @@ import {
   DSTaskType,
   ExecutionType,
   Priority,
+  ReleaseState,
   TASK_CATEGORIES,
   TASK_TYPE_LABELS,
-  getDefaultTaskParams
+  getDefaultTaskParams,
+  parseReleaseState
 } from '../types/dolphinscheduler';
 import { DeployEnv, DEFAULT_DEPLOY_ENV, ScheduleFile, useDsCatalog, withDeployEnvSuffix } from './schedule-shared';
 import DeployEnvRadio from './deploy-env-radio';
 import { composeTaskName, composeWorkflowBaseName, dirNameOf, leafNameOf, scheduleScopeOf } from './name-rules';
 import { firstPackageOf } from '../services/projectLayout';
 import { detectSqlType, sanitizeDsName, stripFileHeader } from './task-node';
+import { updateWorkflowDefinition } from './workflow-update';
 import { parseDependencyHeader } from './workflow-dependencies';
 import { parseFileHeader } from '../utils/fileHeader';
 import { packageOfSource } from '../services/projectLayout';
@@ -517,7 +520,8 @@ export const SingleScheduleDialog: React.FC<SingleScheduleDialogProps> = ({
           }
         }
 
-        const updateRes = await api.workflowDefinition.update(project.code, existingWorkflow.code, {
+        const keepOnline = parseReleaseState(workflowDefinition.releaseState) === ReleaseState.ONLINE;
+        const { autoOfflined } = await updateWorkflowDefinition(api, project.code, existingWorkflow.code, workflowDefinition, {
           name: workflowDefinition.name,
           description: '',
           executionType: workflowDefinition.executionType,
@@ -525,10 +529,10 @@ export const SingleScheduleDialog: React.FC<SingleScheduleDialogProps> = ({
           globalParams,
           nodes,
           edges: nextEdges,
-          release: false
+          release: keepOnline
         });
-        if (updateRes.code !== 0) {
-          throw new Error(`更新工作流失败：code=${updateRes.code}，msg=${updateRes.msg || '(空)'}`);
+        if (autoOfflined) {
+          onLog('INFO', `[schedule] 工作流 ${workflowDefinition.name} 当前已上线，已自动下线后更新${keepOnline ? '并重新上线' : ''}`);
         }
         onLog('OK', `[schedule] 单任务已更新工作流 ${workflowDefinition.name}（code=${existingWorkflow.code}），任务 ${taskName}`);
         await onSubmitted?.();

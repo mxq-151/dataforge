@@ -41,6 +41,17 @@ describe('目录结构与分层识别', () => {
     assert.equal(classifyCodePath('sql/hive/olist_dwd/dwd_order_d.sql').submittable, true);
   });
 
+  test('质检 SQL 规则编码命名可提交（无分层推导），带层前缀时仍推导分层', () => {
+    const ruleCode = classifyCodePath('sql/spark/olist_quality/qol_order_row_count_mom.sql');
+    assert.equal(ruleCode.submittable, true);
+    assert.equal(ruleCode.layer, undefined);
+    assert.equal(classifyScheduleFile({ path: '/p/sql/spark/olist_quality/qol_order_row_count_mom.sql', relativePath: 'sql/spark/olist_quality/qol_order_row_count_mom.sql', name: 'qol_order_row_count_mom.sql', ext: 'sql', size: 1 }).taskType, 'SQL');
+    assert.equal(classifyCodePath('sql/spark/olist_quality/dwd_order.sql').layer, 'dwd');
+    // 旧式 quality 目录与 sql/<engine>/<layer> 目录仍不可提交
+    assert.equal(classifyCodePath('sql/hive/quality/qol_order_row_count_mom.sql').submittable, false);
+    assert.equal(classifyCodePath('sql/hive/dwd/dwd_order.sql').submittable, false);
+  });
+
   test('分层拼写错误被拒绝（ad / adss / dimm）', () => {
     assert.equal(classifyCodePath('sqls/ad/x.sql').submittable, false);
     assert.equal(classifyCodePath('sqls/ad/x.sql').reason, GATE_REASON.noLayer);

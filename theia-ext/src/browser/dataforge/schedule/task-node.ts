@@ -70,13 +70,137 @@ export const stripFileHeader = (content: string): string => {
   return code.join('\n').trim();
 };
 
-/** SQL 是否为查询语句（决定 DS 的 sqlType） */
-export const detectSqlType = (sql: string): '0' | '1' => {
-  const upper = sql.trim().toUpperCase();
-  if (['SELECT', 'WITH', 'SHOW', 'DESC', 'EXPLAIN'].some(prefix => upper.startsWith(prefix))) {
-    return '0';
+/** 非查询语句（写操作 / DDL）顶层关键字 */
+const SQL_WRITE_KEYWORDS = new Set([
+  'INSERT',
+  'UPDATE',
+  'DELETE',
+  'MERGE',
+  'REPLACE',
+  'CREATE',
+  'ALTER',
+  'DROP',
+  'TRUNCATE',
+  'LOAD',
+  'SET',
+  'USE',
+  'GRANT',
+  'REVOKE'
+]);
+/** CTE 主语句只可能是查询或 DML：WITH 之后出现这些顶层关键字即非查询 */
+const CTE_DML_KEYWORDS = new Set(['INSERT', 'UPDATE', 'DELETE', 'MERGE', 'REPLACE']);
+const QUERY_LEAD_KEYWORDS = new Set(['SELECT', 'WITH', 'SHOW', 'DESC', 'DESCRIBE', 'EXPLAIN', 'VALUES']);
+
+/** 去掉注释与字符串字面量，避免其中的关键字干扰语句类型判定 */
+function stripSqlCommentsAndLiterals(sql: string): string {
+  let out = '';
+  let i = 0;
+  while (i < sql.length) {
+    const ch = sql[i]!;
+    const next = sql[i + 1];
+    if (ch === '-' && next === '-') {
+      while (i < sql.length && sql[i] !== '\n') i += 1;
+      out += ' ';
+      continue;
+    }
+    if (ch === '/' && next === '*') {
+      i += 2;
+      while (i < sql.length && !(sql[i] === '*' && sql[i + 1] === '/')) i += 1;
+      i += 2;
+      out += ' ';
+      continue;
+    }
+    if (ch === "'" || ch === '"' || ch === '`') {
+      const quote = ch;
+      i += 1;
+      while (i < sql.length) {
+        if (sql[i] === '\\' && quote !== '`') {
+          i += 2;
+          continue;
+        }
+        if (sql[i] === quote) {
+          if (sql[i + 1] === quote) {
+            i += 2;
+            continue;
+          }
+          i += 1;
+          break;
+        }
+        i += 1;
+      }
+      out += ' ';
+      continue;
+    }
+    out += ch;
+    i += 1;
   }
-  return '1';
+  return out;
+}
+
+/** 括号外（depth=0）的单词序列：忽略 CTE 定义体、子查询与函数参数括号内的内容 */
+function topLevelSqlWords(statement: string): string[] {
+  const words: string[] = [];
+  let depth = 0;
+  let word = '';
+  let wordDepth = 0;
+  const flush = (): void => {
+    if (word && wordDepth === 0) words.push(word.toUpperCase());
+    word = '';
+  };
+  for (const ch of statement) {
+    if (ch === '(') {
+      flush();
+      depth += 1;
+      continue;
+    }
+    if (ch === ')') {
+      flush();
+      depth = Math.max(0, depth - 1);
+      continue;
+    }
+    if (/[A-Za-z0-9_$]/.test(ch)) {
+      if (!word) wordDepth = depth;
+      word += ch;
+      continue;
+    }
+    flush();
+  }
+  flush();
+  return words;
+}
+
+/** 单条语句是否为查询：CTE（WITH ...）以顶层主语句关键字判定，不能只看开头关键字 */
+function isQueryStatement(statement: string): boolean {
+  const words = topLevelSqlWords(statement);
+  if (words.length === 0) return true;
+  const lead = words[0]!;
+  if (SQL_WRITE_KEYWORDS.has(lead)) return false;
+  if (lead === 'WITH') {
+    return !words.slice(1).find(word => CTE_DML_KEYWORDS.has(word));
+  }
+  return QUERY_LEAD_KEYWORDS.has(lead);
+}
+
+/** SQL 是否为查询语句（决定 DS 的 sqlType：'0' 查询 / '1' 非查询） */
+export const detectSqlType = (sql: string): '0' | '1' => {
+  const cleaned = stripSqlCommentsAndLiterals(sql);
+  const statements: string[] = [];
+  let depth = 0;
+  let current = '';
+  for (const ch of cleaned) {
+    if (ch === '(') depth += 1;
+    else if (ch === ')') depth = Math.max(0, depth - 1);
+    if (ch === ';' && depth === 0) {
+      statements.push(current);
+      current = '';
+      continue;
+    }
+    current += ch;
+  }
+  statements.push(current);
+  const meaningful = statements.filter(statement => topLevelSqlWords(statement).length > 0);
+  if (meaningful.length === 0) return '1';
+  return meaningful.every(isQueryStatement) ? '0' : '1';
 };
 
 export const formatSize = (size: number): string => (size >= 1024 ? `${(size / 1024).toFixed(1)} KB` : `${size} B`);

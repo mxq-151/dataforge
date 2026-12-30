@@ -184,7 +184,8 @@ export async function buildScheduleGraph(options: BuildGraphOptions): Promise<Sc
         resolvedLocal.push(dep.taskName);
         continue;
       }
-      if (dep.projectCode && !sameProject) {
+      if (dep.projectCode) {
+        // 本地（当前勾选文件）未命中：交给调度任务索引解析；同项目跨文件夹/跨工作流依赖同样走索引生成前置依赖节点
         externalCandidates.push({ target: node, dep, label: `${dep.projectCode}.${dep.taskName}` });
         continue;
       }
@@ -207,7 +208,7 @@ export async function buildScheduleGraph(options: BuildGraphOptions): Promise<Sc
         unresolved.push({
           from: candidate.target.name,
           label: candidate.label,
-          reason: options.externalResolver ? '调度系统中未找到同名任务' : '未配置调度 API，无法解析跨项目依赖'
+          reason: options.externalResolver ? '调度系统中未找到同名任务' : '未配置调度 API，无法解析前置依赖任务'
         });
         previewUnresolved.get(candidate.target.name)?.push(candidate.label);
         continue;

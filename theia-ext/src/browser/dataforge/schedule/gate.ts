@@ -38,7 +38,7 @@ function expectedPackageOfSourcePath(relativePath: string): string {
   return segments.slice(srcIndex + 3, -1).join('.').toLowerCase();
 }
 
-/** sql/{engine}/{业务}_quality/*.sql 质检 SQL 无分层目录与 @layer 锚点，按文件名前缀推导分层，不参与 ETL 分层一致性校验。 */
+/** sql/{engine}/{业务}_quality/*.sql 质检 SQL 无分层目录与 @layer 锚点（文件名=规则编码，带层前缀时仅用于推导分层），不参与 ETL 分层一致性校验。 */
 function isQualitySqlPath(relativePath: string): boolean {
   const segments = pathSegments(relativePath);
   return (segments[0] ?? '').toLowerCase() === 'sql' && isQualityDirectory(segments[2]);

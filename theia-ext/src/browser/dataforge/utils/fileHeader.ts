@@ -66,6 +66,7 @@ export interface FileHeaderInfo {
    * 时间类参数以 `${变量名}` 变量描述，与 SQL 正文同名；未声明或写「无」为空串。
    */
   programArgs?: string;
+  /** 调度数据源名称；未声明或写「无」为空串。 */
   dataSource?: string;
   /**
    * 代码头注释风格。
@@ -77,6 +78,19 @@ export interface FileHeaderInfo {
 }
 
 const LINE_HEADER_PATTERN = /^\s*(?:--|\/\/|#)\s*@(\S+):\s*(.*)$/;
+
+/** 代码头字段的统一空值哨兵：写「无」表示未声明，解析层归一为空串，避免下游把「无」当作真实取值。 */
+const EMPTY_FIELD_SENTINEL = '无';
+const OPTIONAL_HEADER_FIELDS = ['dependency', 'programArgs', 'dataSource', 'engine'] as const;
+
+function normalizeHeaderSentinels(info: FileHeaderInfo): void {
+  for (const field of OPTIONAL_HEADER_FIELDS) {
+    const value = info[field];
+    if (typeof value === 'string' && value.trim() === EMPTY_FIELD_SENTINEL) {
+      info[field] = '';
+    }
+  }
+}
 
 function parseHeaderField(key: string, value: string, info: FileHeaderInfo): void {
   switch (key) {
@@ -173,7 +187,11 @@ export const parseFileHeader = (content: string): FileHeaderInfo | null => {
     }
   }
 
-  return foundAny ? info : info.style === 'none' ? null : info;
+  if (!foundAny) {
+    return info.style === 'none' ? null : info;
+  }
+  normalizeHeaderSentinels(info);
+  return info;
 };
 
 

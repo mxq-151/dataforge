@@ -30,6 +30,8 @@ import type { JarPackageType } from './jar-pipeline';
 import { applyLineageToOthers, buildOpenLineageArgs, shouldInjectLineage } from './lineage';
 import { ResolvedDependency, findDependencyCycle, layoutByDependency } from './workflow-dependencies';
 import { applyAppNameToNodes } from '../utils/appName';
+import { parseFileHeader } from '../utils/fileHeader';
+import { updateWorkflowDefinition } from './workflow-update';
 import { validateWorkflowNodes } from '../utils/workflowNodeValidation';
 import { findNonProdDatabases, prodDatabaseViolationMessage } from '../utils/prodDatabaseGuard';
 import { PROD_SCHEDULE_ROLE_DENIED_MESSAGE, SCHEDULE_ROLE_DENIED_MESSAGE } from '../utils/roleAccess';
@@ -199,9 +201,9 @@ export const FolderScheduleDialog: React.FC<FolderScheduleDialogProps> = ({
         if (file.taskType !== 'SQL') {
           continue;
         }
-        const match = /@数据源[:\s]+(\S+)/.exec(read.get(file.path) ?? '');
-        if (match) {
-          return match[1].trim();
+        const declared = parseFileHeader(read.get(file.path) ?? '')?.dataSource?.trim();
+        if (declared) {
+          return declared;
         }
       }
       return '';
@@ -565,9 +567,19 @@ export const FolderScheduleDialog: React.FC<FolderScheduleDialogProps> = ({
         const existing = listRes.code === 0 ? (listRes.data?.totalList ?? []).find(item => item.name === name) : undefined;
 
         if (existing) {
-          const res = await api.workflowDefinition.update(matchedProject.code, existing.code, { ...rest, name, nodes, release });
-          if (res.code !== 0) {
-            throw new Error(res.msg || '更新工作流失败');
+          const { autoOfflined } = await updateWorkflowDefinition(api, matchedProject.code, existing.code, existing, {
+            ...rest,
+            name,
+            nodes,
+            release
+          });
+          if (autoOfflined) {
+            onLog(
+              'INFO',
+              release
+                ? `工作流「${name}」当前已上线，已自动下线后更新并重新上线`
+                : `工作流「${name}」当前已上线，已自动下线后更新（未勾选自动上线，更新后保持下线）`
+            );
           }
           onLog('OK', `已更新调度工作流「${name}」（code=${existing.code}）`);
         } else {

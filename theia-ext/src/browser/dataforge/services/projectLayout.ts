@@ -66,7 +66,8 @@ export function isQualityDirectory(segment: string | undefined): boolean {
  * 从路径中识别数仓分层目录。
  * - 只看目录段，文件名里带 ods 不算；
  * - 支持嵌套更深（sqls/ods/daily/x.sql、spark-app/src/main/java/com/dataforge/ods/job/X.java）；
- * - `sql/{engine}/{业务}_quality/{table}.sql` 无分层目录段，按目标表名前缀 `<layer>_` 推导；
+ * - `sql/{engine}/{业务}_quality/{ruleCode}.sql` 无分层目录段：文件名带 `<layer>_` 前缀时按前缀推导，
+ *   否则（规范的规则编码命名）不作分层推导，由 classifyCodePath 按合法质检目录放行；
  * - 大小写不敏感，反斜杠路径先规范化。
  */
 export function detectLayer(relativePath: string): LayerHit | undefined {
@@ -83,7 +84,7 @@ export function detectLayer(relativePath: string): LayerHit | undefined {
         if (isLayer(token)) return { layer: token, index: 2 };
       }
     }
-    // 库目录无分层后缀（或 {业务}_quality 目录）时按文件名层前缀推导
+    // 库目录无分层后缀（或 {业务}_quality 目录）时按文件名层前缀推导；规则编码命名不推导
     const fileName = segments[segments.length - 1] ?? '';
     const match = /^(ods|dwd|dws|dim|ads)_/i.exec(fileName);
     if (match) {
@@ -141,12 +142,13 @@ export interface GateDecision {
 export const GATE_REASON = {
   outsideArea: '不在可提交目录（sql/、sqls/、python/、spark-app/、flink-app/）下',
   venv: '位于 python 虚拟环境目录（仅 python/<环境>/ods|dwd|dws|dim|ads 为代码区）',
-  noLayer: '路径中缺少数仓分层目录（ods/dwd/dws/dim/ads）',
-  qualityNoLayer: '质检 SQL 文件名必须以分层前缀（ods_/dwd_/dws_/dim_/ads_）开头，无法推导数仓分层'
+  noLayer: '路径中缺少数仓分层目录（ods/dwd/dws/dim/ads）'
 } as const;
 
 /**
  * 提交调度闸门：只有代码区 + 数仓分层目录下的数据开发代码才可提交。
+ * 质检 SQL（`sql/{engine}/{业务}_quality/<ruleCode>.sql`）文件名即规则编码、无分层前缀，
+ * 质检目录本身即合法代码区，可提交但不参与 ETL 的分层一致性校验。
  * Windows 反斜杠、大小写差异都在 normalizeRelativePath / lowercase 里统一处理。
  */
 export function classifyCodePath(relativePath: string): GateDecision {
@@ -161,7 +163,10 @@ export function classifyCodePath(relativePath: string): GateDecision {
   if (!hit) {
     const segments = pathSegments(relativePath);
     const isQualitySql = area === 'sql' && segments.length >= 4 && isQualityDirectory(segments[2]);
-    return { submittable: false, area, reason: isQualitySql ? GATE_REASON.qualityNoLayer : GATE_REASON.noLayer };
+    if (isQualitySql) {
+      return { submittable: true, area };
+    }
+    return { submittable: false, area, reason: GATE_REASON.noLayer };
   }
   return { submittable: true, area, layer: hit.layer };
 }

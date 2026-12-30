@@ -239,6 +239,21 @@ describe('跨项目依赖（DEPENDENT 节点）', () => {
     assert.match(graph.unresolved[0].reason, /未配置调度 API/);
   });
 
+  test('同项目跨工作流依赖（本地未命中）通过调度任务索引解析为 DEPENDENT 节点', async () => {
+    const a = file('jobs/a.py');
+    const contents = new Map([[a.path, header('current.upstream') + 'print(1)']]);
+    const graph = await buildScheduleGraph({
+      ...graphOptions([a], contents),
+      projectName: 'current',
+      projectCode: 'current',
+      externalResolver: { resolve: async dep => (dep.taskName === 'upstream' ? resolved : undefined) }
+    });
+    assert.equal(graph.nodes.length, 2);
+    assert.ok(graph.nodes.some(node => node.taskType === 'DEPENDENT'));
+    assert.equal(graph.edges.length, 1);
+    assert.equal(graph.unresolved.length, 0);
+  });
+
   test('当前项目名一致时按本地依赖处理，不生成 DEPENDENT 节点', async () => {
     const a = file('jobs/a.py');
     const b = file('jobs/b.py');

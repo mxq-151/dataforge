@@ -5,6 +5,7 @@ import { test, describe } from 'node:test';
 import * as assert from 'node:assert/strict';
 import { generateFileHeader, parseFileHeader } from '../src/browser/dataforge/utils/fileHeader';
 import { classifyScheduleFile } from '../src/browser/dataforge/schedule/gate';
+import { classifyCodePath } from '../src/browser/dataforge/services/projectLayout';
 import { scheduleScopeOf } from '../src/browser/dataforge/schedule/name-rules';
 import { detectSqlType, buildTaskNode, stripFileHeader } from '../src/browser/dataforge/schedule/task-node';
 import { programArgsToLocalParams, programArgsToMainArgs, unresolvedProgramVariables } from '../src/browser/dataforge/utils/programArgs';
@@ -27,6 +28,22 @@ describe('代码头生成 v2（去除 @数仓）', () => {
     assert.equal(header.includes('@数仓'), false);
     const parsed = parseFileHeader(header);
     assert.equal(parsed?.style, 'line');
+  });
+
+  test('代码头空值哨兵「无」解析归一为空串（@数据源 不当作真实数据源名）', () => {
+    const parsed = parseFileHeader([
+      '/*',
+      ' * @备注: 目标表 dwd_olist_prod.dwd_order：明细',
+      ' * @引擎: spark',
+      ' * @依赖: 无',
+      ' * @程序参数: 无',
+      ' * @数据源: 无',
+      ' */'
+    ].join('\n'));
+    assert.equal(parsed?.dataSource, '');
+    assert.equal(parsed?.dependency, '');
+    assert.equal(parsed?.programArgs, '');
+    assert.equal(parsed?.engine, 'spark');
   });
 
   test('旧文件 @数仓 字段解析时被忽略', () => {
@@ -56,22 +73,33 @@ describe('sql/ 目录调度闸门与命名', () => {
     assert.match(rejected.reason ?? '', /缺少数仓分层目录/);
   });
 
-  test('sql/<engine>/<业务>_quality/<layer>_*.sql 可提交（按文件名推导层）', () => {
-    const file = {
-      path: '/p/sql/hive/olist_quality/dwd_order.sql',
-      relativePath: 'sql/hive/olist_quality/dwd_order.sql',
-      name: 'dwd_order.sql',
+  test('sql/<engine>/<业务>_quality/<ruleCode>.sql 可提交（规则编码命名无分层前缀；带层前缀仍按前缀推导层）', () => {
+    // 规范命名：质检 SQL 文件名=规则编码（无分层前缀），质检目录本身即合法代码区
+    const ruleCodeNamed = {
+      path: '/p/sql/spark/olist_quality/qol_order_row_count_mom.sql',
+      relativePath: 'sql/spark/olist_quality/qol_order_row_count_mom.sql',
+      name: 'qol_order_row_count_mom.sql',
       ext: 'sql',
       size: 1
     };
-    assert.equal(classifyScheduleFile(file).taskType, 'SQL');
+    const classified = classifyScheduleFile(ruleCodeNamed);
+    assert.equal(classified.taskType, 'SQL');
+    const decision = classifyCodePath(ruleCodeNamed.relativePath);
+    assert.equal(decision.submittable, true);
+    assert.equal(decision.layer, undefined);
     assert.equal(scheduleScopeOf({ dirPath: 'sql/hive/olist_quality' }), 'hive_olist_quality');
-    const oldDir = { ...file, path: '/p/sql/hive/quality/dwd_order.sql', relativePath: 'sql/hive/quality/dwd_order.sql' };
+    // 文件名带分层前缀时仍按前缀推导分层
+    const layered = {
+      ...ruleCodeNamed,
+      path: '/p/sql/hive/olist_quality/dwd_order.sql',
+      relativePath: 'sql/hive/olist_quality/dwd_order.sql',
+      name: 'dwd_order.sql'
+    };
+    assert.equal(classifyScheduleFile(layered).taskType, 'SQL');
+    assert.equal(classifyCodePath(layered.relativePath).layer, 'dwd');
+    // 旧式 quality 目录不再兼容
+    const oldDir = { ...ruleCodeNamed, path: '/p/sql/hive/quality/dwd_order.sql', relativePath: 'sql/hive/quality/dwd_order.sql' };
     assert.equal(classifyScheduleFile(oldDir).taskType, undefined);
-    const bad = { ...file, name: 'badname.sql', path: '/p/sql/hive/olist_quality/badname.sql', relativePath: 'sql/hive/olist_quality/badname.sql' };
-    const rejected = classifyScheduleFile(bad);
-    assert.equal(rejected.taskType, undefined);
-    assert.match(rejected.reason ?? '', /分层前缀/);
   });
 
   test('包名与源码目录不一致时拦截（同分层不同子包）', () => {
@@ -271,5 +299,19 @@ describe('@程序参数 消费与代码头剥离', () => {
     const params = JSON.parse(node.taskParams) as { sqlType?: string; localParams?: Array<{ prop: string; value: string }> };
     assert.equal(params.sqlType, '0');
     assert.deepEqual(params.localParams, [{ prop: 'dt', direct: 'IN', type: 'VARCHAR', value: '$[yyyyMMdd]' }]);
+  });
+
+  test('CTE（WITH）包装的 INSERT/UPDATE/DELETE 判定为非查询（sqlType=1）', () => {
+    assert.equal(
+      detectSqlType("WITH s AS (SELECT 1 AS a)\nINSERT OVERWRITE TABLE dwd_x PARTITION (dt = '20260101') SELECT a FROM s;"),
+      '1'
+    );
+    assert.equal(detectSqlType('WITH s AS (SELECT 1) UPDATE dwd_x SET a = 1 WHERE b IN (SELECT 1)'), '1');
+    assert.equal(detectSqlType('WITH s AS (SELECT 1) DELETE FROM dwd_x WHERE EXISTS (SELECT 1)'), '1');
+    // 查询语句与注释/字符串内关键字不能误判
+    assert.equal(detectSqlType("-- note\n/* block */\nWITH s AS (SELECT 1) SELECT * FROM s;"), '0');
+    assert.equal(detectSqlType("INSERT INTO t SELECT 'WITH insert' AS note FROM x"), '1');
+    assert.equal(detectSqlType('SELECT 1'), '0');
+    assert.equal(detectSqlType('DESC dwd_x'), '0');
   });
 });
