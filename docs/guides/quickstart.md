@@ -12,7 +12,7 @@
 | --- | --- | --- |
 | dataforge-server（JDK 17） | 监听 `8082`，接口前缀 `/api` | 登录、项目、语义管理、智能问数后端 |
 | PostgreSQL 18 | 监听 `5432`，数据落在命名卷 | 初始化 `dataforge` 库，执行仓库自带 DDL 与初始化 SQL |
-| 初始化数据 | 内置 admin / test 账号、角色、菜单、租户、示例项目 | 登录后即可进入工作台，无需手工建用户与授权 |
+| 初始化数据 | 内置 admin / test 账号、角色、菜单、代理用户、示例项目 | 登录后即可进入工作台，无需手工建用户与授权 |
 | 语义种子 | `lexicon:common`（问数语义词典）、`lexicon:olist`（Olist 业务词典） | 问数按规范词汇检索、识别业务口径 |
 | 数据源种子 | `postgresql_datasource` 指向容器内置 PostgreSQL / olist 数仓 | 数据探索选中它即可问数；`kyuubi_datasource` 指向外部 Kyuubi，精简镜像中忽略 |
 | 问数开关 | `ASKDATA_ENABLED=true`、`ASKDATA_SCOPE_MODE=all` | 演示环境放开检索范围，避免未配置库白名单时查不到表 |

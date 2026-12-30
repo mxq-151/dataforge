@@ -104,7 +104,7 @@ export function buildPolicyPayload({
   const denyRoleItems = toRoleItems(form.denyRoleItems);
 
   if (allowItems.length === 0 && allowRoleItems.length === 0) {
-    return '请至少添加一个允许授权项（显式用户/角色或租户角色）';
+    return '请至少添加一个允许授权项（显式用户/角色或代理用户角色）';
   }
   for (const item of allowItems) {
     if (item.users.length === 0 && item.groups.length === 0) return '显式授权项必须填写用户或角色';

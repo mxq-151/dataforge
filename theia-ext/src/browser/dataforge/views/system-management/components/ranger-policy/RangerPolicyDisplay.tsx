@@ -164,7 +164,7 @@ export function renderPrincipals(items: RangerPolicyItem[]): React.ReactNode {
   ));
 }
 
-/** 策略主体 → 租户/角色回显（未绑定租户的原始主体不会出现在这里）。 */
+/** 策略主体 → 代理用户/角色回显（未绑定代理用户的原始主体不会出现在这里）。 */
 export function renderRoleRefs(refs: RangerRoleRef[] | undefined): React.ReactNode {
   if (!refs?.length) return <span style={{ color: '#666' }}>-</span>;
   return refs.map(ref => (
@@ -174,7 +174,7 @@ export function renderRoleRefs(refs: RangerRoleRef[] | undefined): React.ReactNo
       style={{ margin: '1px' }}
       title={ref.rangerRole}
     >
-      {ref.tenantName} / {ref.roleName}
+      {ref.proxyName} / {ref.roleName}
     </span>
   ));
 }

@@ -67,10 +67,10 @@ export const PolicyItemEditor: React.FC<PolicyItemEditorProps> = ({
           />
         </div>
         <div className="sys-mgmt__form-group">
-          <label>角色标识（Ranger 主体；来自「租户-角色」绑定）</label>
+          <label>角色标识（Ranger 主体；来自「代理用户-角色」绑定）</label>
           {roleMappings.length === 0 && (
             <div className="sys-mgmt__ranger-form-hint">
-              暂无「租户-角色」绑定：只能选择通配 * 或保留历史值。请先在「用户管理 → 租户与角色」完成绑定。
+              暂无「代理用户-角色」绑定：只能选择通配 * 或保留历史值。请先在「用户管理 → 代理用户与角色」完成绑定。
             </div>
           )}
           <MultiSelect
@@ -81,7 +81,7 @@ export const PolicyItemEditor: React.FC<PolicyItemEditorProps> = ({
             enableSelectAll
           />
           <div className="sys-mgmt__ranger-form-hint">
-            空选表示该授权项只按上方用户生效；* 表示匹配所有 Ranger 角色。日常授权建议使用下方「允许角色授权项（租户 +
+            空选表示该授权项只按上方用户生效；* 表示匹配所有 Ranger 角色。日常授权建议使用下方「允许角色授权项（代理用户 +
             角色）」，这里主要用于兼容 Ranger 既有的角色主体字段。
           </div>
         </div>
@@ -137,7 +137,7 @@ interface RoleItemEditorProps {
   onRemove: () => void;
 }
 
-/** 租户 + 角色授权项（按 roleMappingIds 提交）。 */
+/** 代理用户 + 角色授权项（按 roleMappingIds 提交）。 */
 export const RoleItemEditor: React.FC<RoleItemEditorProps> = ({
   item,
   index,
@@ -150,11 +150,11 @@ export const RoleItemEditor: React.FC<RoleItemEditorProps> = ({
   <div key={index} className="sys-mgmt__ranger-item">
     <div className="sys-mgmt__form-group">
       <label>
-        角色（多选，可搜索；显示 租户 / 角色 / 角色标识） <span className="sys-mgmt__required">*</span>
+        角色（多选，可搜索；显示 代理用户 / 角色 / 角色标识） <span className="sys-mgmt__required">*</span>
       </label>
       {roleMappings.length === 0 ? (
         <div className="sys-mgmt__ranger-form-hint">
-          暂无租户角色绑定。请先在「用户管理 → 租户与角色」完成绑定后，再按角色授权。
+          暂无代理用户角色绑定。请先在「用户管理 → 代理用户与角色」完成绑定后，再按角色授权。
         </div>
       ) : (
         <>
@@ -162,7 +162,7 @@ export const RoleItemEditor: React.FC<RoleItemEditorProps> = ({
             options={[
               ...roleMappings.map(mapping => ({
                 value: mapping.id,
-                label: `${mapping.tenantName} / ${mapping.roleName}`,
+                label: `${mapping.proxyName} / ${mapping.roleName}`,
                 tag: mapping.rangerRole
               })),
               ...item.roleMappingIds
@@ -171,11 +171,11 @@ export const RoleItemEditor: React.FC<RoleItemEditorProps> = ({
             ]}
             selectedValues={item.roleMappingIds}
             onChange={ids => onPatch({ roleMappingIds: ids })}
-            placeholder="选择角色（提交时由后端解析为租户角色）"
+            placeholder="选择角色（提交时由后端解析为代理用户角色）"
             enableSelectAll
           />
           <div className="sys-mgmt__ranger-form-hint">
-            选中的角色仍按 roleMappingIds 提交，鉴权链路按「用户 → 租户 → 角色」解析。
+            选中的角色仍按 roleMappingIds 提交，鉴权链路按「用户 → 代理用户 → 角色」解析。
           </div>
         </>
       )}

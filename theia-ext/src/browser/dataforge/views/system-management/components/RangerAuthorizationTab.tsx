@@ -36,7 +36,7 @@ function renderRoles(roles: RangerRoleRef[] | undefined): React.ReactNode {
       style={{ margin: '1px' }}
       title={role.rangerRole}
     >
-      角色 {role.tenantName} / {role.roleName}
+      角色 {role.proxyName} / {role.roleName}
     </span>
   ));
 }
@@ -220,22 +220,22 @@ const RangerAuthorizationTab: React.FC = () => {
     }
   };
 
-  const tenantLabel = (data: RangerAuthorizeResult): string => {
-    if (!data.tenantName && !data.tenantCode) return '无';
-    if (data.tenantName && data.tenantCode) return `${data.tenantName}（${data.tenantCode}）`;
-    return data.tenantName || data.tenantCode || '无';
+  const proxyLabel = (data: RangerAuthorizeResult): string => {
+    if (!data.proxyName && !data.proxyCode) return '无';
+    if (data.proxyName && data.proxyCode) return `${data.proxyName}（${data.proxyCode}）`;
+    return data.proxyName || data.proxyCode || '无';
   };
 
-  /** 租户闸门：用户未归属租户、或租户下没有角色绑定，都会被显式拒绝，即使策略里有 * 也不放行。 */
+  /** 代理用户闸门：用户未归属代理用户、或代理用户下没有角色绑定，都会被显式拒绝，即使策略里有 * 也不放行。 */
   const gateText = (data: RangerAuthorizeResult): string => {
-    if (data.rolesOverridden) return '调试覆盖：已跳过租户解析（仅管理员可用）';
-    if (data.tenantBound === false) return '未通过：用户未归属租户';
-    if (!data.roles || data.roles.length === 0) return '未通过：该租户下没有已绑定的角色';
-    return '通过：已按「用户 → 租户 → 角色」解析出生效角色';
+    if (data.rolesOverridden) return '调试覆盖：已跳过代理用户解析（仅管理员可用）';
+    if (data.proxyBound === false) return '未通过：用户未归属代理用户';
+    if (!data.roles || data.roles.length === 0) return '未通过：该代理用户下没有已绑定的角色';
+    return '通过：已按「用户 → 代理用户 → 角色」解析出生效角色';
   };
 
   const gateDenied = (data: RangerAuthorizeResult): boolean =>
-    !data.rolesOverridden && (data.tenantBound === false || !data.roles || data.roles.length === 0);
+    !data.rolesOverridden && (data.proxyBound === false || !data.roles || data.roles.length === 0);
 
   return (
     <div className="sys-mgmt__section">
@@ -353,11 +353,11 @@ const RangerAuthorizationTab: React.FC = () => {
                 </strong>
               </div>
               <div>
-                <span>所属租户</span>
-                <strong>{tenantLabel(result)}</strong>
+                <span>所属代理用户</span>
+                <strong>{proxyLabel(result)}</strong>
               </div>
               <div>
-                <span>租户闸门</span>
+                <span>代理用户闸门</span>
                 <strong>
                   <span className={`sys-mgmt__tag ${gateDenied(result) ? 'sys-mgmt__tag--danger' : 'sys-mgmt__tag--success'}`}>
                     {gateDenied(result) ? '未通过' : '通过'}
@@ -367,7 +367,7 @@ const RangerAuthorizationTab: React.FC = () => {
               </div>
               <div>
                 <span>生效角色</span>
-                <strong>{result.roles?.length ? result.roles.join(', ') : '无（该租户下没有已绑定角色）'}</strong>
+                <strong>{result.roles?.length ? result.roles.join(', ') : '无（该代理用户下没有已绑定角色）'}</strong>
               </div>
               <div>
                 <span>命中策略</span>
@@ -417,7 +417,7 @@ const RangerAuthorizationTab: React.FC = () => {
             <input
               className="sys-mgmt__input"
               value={grantPrincipal}
-              placeholder={grantMode === 'user' ? '用户名，如 alice' : '角色标识，如 df_tenant_a_ops_engineer'}
+              placeholder={grantMode === 'user' ? '用户名，如 alice' : '角色标识，如 df_proxy_a_ops_engineer'}
               onChange={e => setGrantPrincipal(e.target.value)}
             />
             <select className="sys-mgmt__select sys-mgmt__select--small" value={grantService} onChange={e => setGrantService(e.target.value)}>

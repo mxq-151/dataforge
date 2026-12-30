@@ -76,8 +76,8 @@ export interface AuthUser {
   menuTags: string[];
   /** 当前用户有权限的项目（含权限类型），超管也可能为空（后端不返回，由各模块对超管放行） */
   projectCodes: ProjectPermissionInfo[];
-  tenantId?: number;
-  tenantName?: string;
+  proxyId?: number;
+  proxyName?: string;
   isSuperAdmin: boolean;
   currentRoleId: number | null;
 }
@@ -96,8 +96,8 @@ function toAuthUser(info: CurrentUserInfo): AuthUser {
     roleIds: info.roles.map(r => r.id),
     menuTags,
     projectCodes: getProjectCodesWithDefault(info),
-    tenantId: info.tenantId,
-    tenantName: info.tenantName,
+    proxyId: info.proxyId,
+    proxyName: info.proxyName,
     isSuperAdmin: superAdmin,
     currentRoleId: info.roles.length > 0 ? info.roles[0].id : null
   };

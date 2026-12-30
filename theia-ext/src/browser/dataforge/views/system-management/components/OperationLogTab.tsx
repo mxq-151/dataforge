@@ -352,8 +352,8 @@ const OperationLogTab: React.FC = () => {
                   <span>{detailLog.userId}</span>
                 </div>
                 <div className="sys-mgmt__detail-item">
-                  <span className="sys-mgmt__detail-label">租户</span>
-                  <span>{detailLog.tenantName || '-'}</span>
+                  <span className="sys-mgmt__detail-label">代理用户</span>
+                  <span>{detailLog.proxyName || '-'}</span>
                 </div>
                 <div className="sys-mgmt__detail-item">
                   <span className="sys-mgmt__detail-label">模块</span>

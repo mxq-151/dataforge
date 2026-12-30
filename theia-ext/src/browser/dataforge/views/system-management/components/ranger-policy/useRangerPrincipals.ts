@@ -6,7 +6,7 @@ import type { MultiSelectOption } from '../MultiSelect';
 
 /** 用户/角色主体选择的候选项来源。 */
 export function useRangerPrincipals() {
-  /** 租户 + 角色绑定，用于把授权项从「写角色标识」改为「选角色」。 */
+  /** 代理用户 + 角色绑定，用于把授权项从「写角色标识」改为「选角色」。 */
   const [roleMappings, setRoleMappings] = useState<RangerRoleMapping[]>([]);
   /** 用户主体只能从平台用户列表里选，不再允许手输。 */
   const [userOptions, setUserOptions] = useState<MultiSelectOption<string>[]>([]);
@@ -47,7 +47,7 @@ export function useRangerPrincipals() {
   }, [loadRoleMappings, loadUsers]);
 
   /**
-   * 显式授权项里的「角色标识」选项：来自「租户-角色」绑定，按 Ranger 角色标识去重。
+   * 显式授权项里的「角色标识」选项：来自「代理用户-角色」绑定，按 Ranger 角色标识去重。
    * 不再要求用户背标识字符串；* 单独列出表示匹配所有角色。
    */
   const rangerRoleOptions = useMemo<MultiSelectOption<string>[]>(() => {
@@ -59,7 +59,7 @@ export function useRangerPrincipals() {
       { value: '*', label: '全部角色（*）', tag: '通配' },
       ...Array.from(byRole.values()).map(mapping => ({
         value: mapping.rangerRole,
-        label: `${mapping.tenantName} / ${mapping.roleName}`,
+        label: `${mapping.proxyName} / ${mapping.roleName}`,
         tag: mapping.rangerRole
       }))
     ];

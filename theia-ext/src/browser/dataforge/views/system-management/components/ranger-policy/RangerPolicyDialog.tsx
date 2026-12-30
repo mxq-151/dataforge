@@ -197,7 +197,7 @@ const RangerPolicyDialog: React.FC<Props> = ({
           </div>
 
           <div className="sys-mgmt__form-group">
-            <label>允许角色授权项（租户 + 角色）</label>
+            <label>允许角色授权项（代理用户 + 角色）</label>
             {form.allowRoleItems.map((item, idx) => (
               <RoleItemEditor
                 key={idx}

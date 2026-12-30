@@ -88,7 +88,7 @@ const RangerPolicyList: React.FC<Props> = ({
             <th>服务</th>
             <th>资源</th>
             <th>授权对象</th>
-            <th>租户 / 角色</th>
+            <th>代理用户 / 角色</th>
             <th>效力</th>
             <th>状态</th>
             <th className="sys-mgmt__th-actions">操作</th>

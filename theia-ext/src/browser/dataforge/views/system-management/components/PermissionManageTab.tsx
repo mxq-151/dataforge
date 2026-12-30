@@ -15,7 +15,7 @@ type PermSubTab = 'menu' | 'ranger' | 'authorize' | 'project';
  *   原先本地的文件权限、库表权限配置入口已移除（后端返回 410）。
  * - 项目权限：平台研发项目的协作权限，不属于大数据资源权限，保持本地模型。
  *
- * 租户与角色绑定统一在「用户管理 → 租户与角色」维护，这里不再重复提供入口。
+ * 代理用户与角色绑定统一在「用户管理 → 代理用户与角色」维护，这里不再重复提供入口。
  */
 const PermissionManageTab: React.FC = () => {
   const [activeSubTab, setActiveSubTab] = useState<PermSubTab>('menu');

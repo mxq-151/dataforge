@@ -18,7 +18,7 @@ export interface PolicyItemForm {
   delegateAdmin: boolean;
 }
 
-/** 以「租户 + 角色」为入口的授权项，提交时由后端解析为该租户的 Ranger 角色。 */
+/** 以「代理用户 + 角色」为入口的授权项，提交时由后端解析为该代理用户的 Ranger 角色。 */
 export interface RoleItemForm {
   roleMappingIds: number[];
   accesses: string[];
@@ -135,7 +135,7 @@ export function splitHbaseTable(value: string): { namespace: string; table: stri
 }
 
 /**
- * 编辑回填时把策略项拆成「显式用户/手工角色标识」与「租户角色」两部分：
+ * 编辑回填时把策略项拆成「显式用户/手工角色标识」与「代理用户角色」两部分：
  * 后者用 roleMappingIds 表示，避免把角色标识当手工主体重新写回。
  */
 export function splitPolicyItems(items: RangerPolicyItem[]): { explicit: PolicyItemForm[]; roles: RoleItemForm[] } {

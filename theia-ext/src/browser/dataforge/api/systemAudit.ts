@@ -6,7 +6,7 @@ export interface AuditLog {
   id: number;
   userId: number;
   username: string;
-  tenantName: string;
+  proxyName: string;
   module: string;
   operation: string;
   operationType: string;

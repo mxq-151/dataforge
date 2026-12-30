@@ -64,8 +64,8 @@ export interface CurrentUserInfo {
   menuTags: string[];
   /** 当前用户有权限的项目列表（含权限类型），不再是无权限信息的纯编码数组 */
   projectCodes: ProjectPermissionInfo[];
-  tenantId?: number;
-  tenantName?: string;
+  proxyId?: number;
+  proxyName?: string;
 }
 
 export interface ChangePasswordDTO {

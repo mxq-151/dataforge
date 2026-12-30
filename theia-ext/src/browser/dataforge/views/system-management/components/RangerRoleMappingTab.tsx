@@ -5,14 +5,14 @@ import type {
   RangerFailure,
   RangerHealth,
   RangerRoleMapping,
-  TenantRoleView
+  ProxyRoleView
 } from '../../../api/ranger';
 import { describeRangerError, describeRangerFailure } from '../../../api/ranger';
 import { rangerService } from '../../../services/ranger-service';
 import { systemRoleApi } from '../../../api/systemRole';
-import { tenantApi } from '../../../api/systemTenant';
+import { proxyApi } from '../../../api/systemProxy';
 import type { RoleInfo } from '../../../api/systemRole';
-import type { TenantVO } from '../../../api/systemTenant';
+import type { ProxyVO } from '../../../api/systemProxy';
 import { useToast } from '../../../components/Toast';
 import { renderPagination } from './PermissionShared';
 
@@ -30,10 +30,10 @@ function validateRoleIdentifier(name: string): string | null {
   return null;
 }
 
-/** 角色标识预览：后端规则为 df_<租户码>_<角色码>，非法字符替换为 _ 并合并连续 _。 */
-function previewRoleIdentifier(tenantCode?: string, roleCode?: string): string {
-  if (!tenantCode || !roleCode) return '';
-  return `df_${tenantCode}_${roleCode}`
+/** 角色标识预览：后端规则为 df_<代理用户码>_<角色码>，非法字符替换为 _ 并合并连续 _。 */
+function previewRoleIdentifier(proxyCode?: string, roleCode?: string): string {
+  if (!proxyCode || !roleCode) return '';
+  return `df_${proxyCode}_${roleCode}`
     .toLowerCase()
     .replace(/[^a-z0-9._-]/g, '_')
     .replace(/_+/g, '_')
@@ -49,29 +49,29 @@ interface PreviewState {
 }
 
 interface CreateForm {
-  tenantId: number | '';
+  proxyId: number | '';
   roleId: number | '';
   rangerRole: string;
   description: string;
 }
 
-const emptyCreateForm = (): CreateForm => ({ tenantId: '', roleId: '', rangerRole: '', description: '' });
+const emptyCreateForm = (): CreateForm => ({ proxyId: '', roleId: '', rangerRole: '', description: '' });
 
 interface RangerRoleMappingTabProps {
   embedded?: boolean;
-  /** 角色视角：固定角色，仅管理该角色的租户绑定（用于角色定义表格的「绑定租户」弹窗） */
+  /** 角色视角：固定角色，仅管理该角色的代理用户绑定（用于角色定义表格的「绑定代理用户」弹窗） */
   fixedRole?: RoleInfo;
 }
 
 /**
- * 租户与角色绑定。
+ * 代理用户与角色绑定。
  *
- * 角色属于租户、不能跨租户共享；用户是租户的登录身份。这里为租户绑定角色，
+ * 角色属于代理用户、不能跨代理用户共享；用户是代理用户的登录身份。这里为代理用户绑定角色，
  * 平台会在 Ranger 侧登记同名角色实体，策略主体直接写该角色，因此角色加人/减人
  * 不会改动策略。改名与解绑会先收敛引用该角色的策略，执行前统一 dry-run 预览。
  *
- * 传入 fixedRole 时切换为「角色视角」：列表只展示该角色的租户绑定，绑定弹窗中
- * 角色固定，只需选择租户。
+ * 传入 fixedRole 时切换为「角色视角」：列表只展示该角色的代理用户绑定，绑定弹窗中
+ * 角色固定，只需选择代理用户。
  */
 const RangerRoleMappingTab: React.FC<RangerRoleMappingTabProps> = ({ embedded = false, fixedRole }) => {
   const toast = useToast();
@@ -85,14 +85,14 @@ const RangerRoleMappingTab: React.FC<RangerRoleMappingTabProps> = ({ embedded = 
   const [total, setTotal] = useState(0);
   const [loading, setLoading] = useState(false);
 
-  const [tenants, setTenants] = useState<TenantVO[]>([]);
+  const [proxies, setProxies] = useState<ProxyVO[]>([]);
   const [roles, setRoles] = useState<RoleInfo[]>([]);
 
   const [createOpen, setCreateOpen] = useState(false);
   const [createForm, setCreateForm] = useState<CreateForm>(emptyCreateForm());
-  const [tenantRoles, setTenantRoles] = useState<TenantRoleView[]>([]);
-  const [tenantRolesLoading, setTenantRolesLoading] = useState(false);
-  const [tenantRolesError, setTenantRolesError] = useState<string | null>(null);
+  const [proxyRoles, setProxyRoles] = useState<ProxyRoleView[]>([]);
+  const [proxyRolesLoading, setProxyRolesLoading] = useState(false);
+  const [proxyRolesError, setProxyRolesError] = useState<string | null>(null);
   const [submitLoading, setSubmitLoading] = useState(false);
 
   const [renameTarget, setRenameTarget] = useState<RangerRoleMapping | null>(null);
@@ -155,11 +155,11 @@ const RangerRoleMappingTab: React.FC<RangerRoleMappingTabProps> = ({ embedded = 
   }, [keyword, page, fixedRole, toast]);
 
   const loadOptions = useCallback(async () => {
-    const [tenantRes, roleRes] = await Promise.allSettled([
-      tenantApi.getList({ current: 1, size: 500 }),
+    const [proxyRes, roleRes] = await Promise.allSettled([
+      proxyApi.getList({ current: 1, size: 500 }),
       systemRoleApi.getAllRoles()
     ]);
-    setTenants(tenantRes.status === 'fulfilled' ? tenantRes.value.data?.records || [] : []);
+    setProxies(proxyRes.status === 'fulfilled' ? proxyRes.value.data?.records || [] : []);
     setRoles(roleRes.status === 'fulfilled' ? roleRes.value.data || [] : []);
   }, []);
 
@@ -172,39 +172,39 @@ const RangerRoleMappingTab: React.FC<RangerRoleMappingTabProps> = ({ embedded = 
     void loadMappings();
   }, [loadMappings]);
 
-  /** 角色列表随所选租户收敛：只保留尚未绑定到该租户的角色。 */
-  const loadTenantRoles = useCallback(
-    async (tenantId: number | '') => {
-      if (!tenantId) {
-        setTenantRoles([]);
-        setTenantRolesError(null);
+  /** 角色列表随所选代理用户收敛：只保留尚未绑定到该代理用户的角色。 */
+  const loadProxyRoles = useCallback(
+    async (proxyId: number | '') => {
+      if (!proxyId) {
+        setProxyRoles([]);
+        setProxyRolesError(null);
         return;
       }
-      setTenantRolesLoading(true);
-      setTenantRolesError(null);
+      setProxyRolesLoading(true);
+      setProxyRolesError(null);
       try {
-        const res = await rangerService.listTenantRoles(Number(tenantId));
-        setTenantRoles(res.data || []);
+        const res = await rangerService.listProxyRoles(Number(proxyId));
+        setProxyRoles(res.data || []);
       } catch (e) {
-        setTenantRoles([]);
-        setTenantRolesError(describeRangerError(e, { path: `GET /api/ranger/tenants/${tenantId}/roles` }));
+        setProxyRoles([]);
+        setProxyRolesError(describeRangerError(e, { path: `GET /api/ranger/proxies/${proxyId}/roles` }));
       } finally {
-        setTenantRolesLoading(false);
+        setProxyRolesLoading(false);
       }
     },
     []
   );
 
-  const handleTenantChange = (value: string) => {
-    const tenantId = value ? Number(value) : '';
-    setCreateForm(form => ({ ...form, tenantId, roleId: fixedRole ? fixedRole.id : '' }));
-    void loadTenantRoles(tenantId);
+  const handleProxyChange = (value: string) => {
+    const proxyId = value ? Number(value) : '';
+    setCreateForm(form => ({ ...form, proxyId, roleId: fixedRole ? fixedRole.id : '' }));
+    void loadProxyRoles(proxyId);
   };
 
-  const selectedTenant = tenants.find(t => t.id === createForm.tenantId);
+  const selectedProxy = proxies.find(t => t.id === createForm.proxyId);
   const selectedRole = fixedRole ?? roles.find(r => r.id === createForm.roleId);
-  const generatedRoleId = previewRoleIdentifier(selectedTenant?.tenantCode, selectedRole?.roleCode);
-  const boundRoleIds = new Set(tenantRoles.map(item => item.roleId));
+  const generatedRoleId = previewRoleIdentifier(selectedProxy?.proxyCode, selectedRole?.roleCode);
+  const boundRoleIds = new Set(proxyRoles.map(item => item.roleId));
   const fixedRoleAlreadyBound = fixedRole ? boundRoleIds.has(fixedRole.id) : false;
   const availableRoles = fixedRole
     ? fixedRoleAlreadyBound
@@ -213,8 +213,8 @@ const RangerRoleMappingTab: React.FC<RangerRoleMappingTabProps> = ({ embedded = 
     : roles.filter(role => !boundRoleIds.has(role.id));
 
   const handleCreate = async () => {
-    if (!createForm.tenantId) {
-      toast.warning('请选择租户');
+    if (!createForm.proxyId) {
+      toast.warning('请选择代理用户');
       return;
     }
     const roleId = fixedRole ? fixedRole.id : createForm.roleId;
@@ -223,11 +223,11 @@ const RangerRoleMappingTab: React.FC<RangerRoleMappingTabProps> = ({ embedded = 
       return;
     }
     if (fixedRole && fixedRoleAlreadyBound) {
-      toast.warning('该租户已绑定该角色，无需重复绑定');
+      toast.warning('该代理用户已绑定该角色，无需重复绑定');
       return;
     }
-    if (fixedRole && tenantRolesError) {
-      toast.warning('无法确认该租户的绑定状态，请重试读取后再绑定');
+    if (fixedRole && proxyRolesError) {
+      toast.warning('无法确认该代理用户的绑定状态，请重试读取后再绑定');
       return;
     }
     const custom = createForm.rangerRole.trim();
@@ -241,7 +241,7 @@ const RangerRoleMappingTab: React.FC<RangerRoleMappingTabProps> = ({ embedded = 
     setSubmitLoading(true);
     try {
       const res = await rangerService.createRoleMapping({
-        tenantId: Number(createForm.tenantId),
+        proxyId: Number(createForm.proxyId),
         roleId: Number(roleId),
         rangerRole: custom || undefined,
         description: createForm.description.trim() || undefined
@@ -249,12 +249,12 @@ const RangerRoleMappingTab: React.FC<RangerRoleMappingTabProps> = ({ embedded = 
       const mapping = res.data;
       toast.info(
         mapping
-          ? `角色已绑定：${mapping.tenantName} / ${mapping.roleName}（标识 ${mapping.rangerRole}）`
+          ? `角色已绑定：${mapping.proxyName} / ${mapping.roleName}（标识 ${mapping.rangerRole}）`
           : '角色已绑定'
       );
       setCreateOpen(false);
       setCreateForm(emptyCreateForm());
-      setTenantRoles([]);
+      setProxyRoles([]);
       await loadMappings();
       await loadHealth();
     } catch (e) {
@@ -310,7 +310,7 @@ const RangerRoleMappingTab: React.FC<RangerRoleMappingTabProps> = ({ embedded = 
       setRenameTarget(null);
       setPreview({
         title: '确认修改角色标识',
-        message: `将把角色「${renameTarget.tenantName} / ${renameTarget.roleName}」的标识从 ${renameTarget.rangerRole} 改为 ${nextRole}，并同步更新策略中的角色主体，将影响 ${previewResult?.affectedPolicyCount ?? 0} 条策略。`,
+        message: `将把角色「${renameTarget.proxyName} / ${renameTarget.roleName}」的标识从 ${renameTarget.rangerRole} 改为 ${nextRole}，并同步更新策略中的角色主体，将影响 ${previewResult?.affectedPolicyCount ?? 0} 条策略。`,
         confirmText: '确认修改',
         result: previewResult || null,
         onConfirm: async () => {
@@ -336,7 +336,7 @@ const RangerRoleMappingTab: React.FC<RangerRoleMappingTabProps> = ({ embedded = 
       const result = res.data;
       setPreview({
         title: '确认解绑角色',
-        message: `解绑「${row.tenantName} / ${row.roleName}」（角色标识 ${row.rangerRole}）将影响 ${result?.affectedPolicyCount ?? 0} 条策略（移除这些策略中的该角色主体）。`,
+        message: `解绑「${row.proxyName} / ${row.roleName}」（角色标识 ${row.rangerRole}）将影响 ${result?.affectedPolicyCount ?? 0} 条策略（移除这些策略中的该角色主体）。`,
         confirmText: '确认解绑',
         result: result || null,
         onConfirm: async () => {
@@ -360,12 +360,12 @@ const RangerRoleMappingTab: React.FC<RangerRoleMappingTabProps> = ({ embedded = 
       const res = await rangerService.bootstrapRoleMappings({ dryRun: true });
       const planned = res.data || [];
       if (planned.length === 0) {
-        toast.info('没有待补建的角色：已分配给租户的角色都已登记');
+        toast.info('没有待补建的角色：已分配给代理用户的角色都已登记');
         return;
       }
       setPreview({
         title: '批量补建角色绑定',
-        message: `将为 ${planned.length} 个尚未登记角色实体的「租户角色」补建绑定，是否继续？`,
+        message: `将为 ${planned.length} 个尚未登记角色实体的「代理用户角色」补建绑定，是否继续？`,
         confirmText: '确认补建',
         result: null,
         onConfirm: async () => {
@@ -405,10 +405,10 @@ const RangerRoleMappingTab: React.FC<RangerRoleMappingTabProps> = ({ embedded = 
         <div className="sys-mgmt__ranger-header">
           <div>
             <div className="sys-mgmt__section-title">
-              <Link2 size={14} /> 租户与角色
+              <Link2 size={14} /> 代理用户与角色
             </div>
             <div className="sys-mgmt__ranger-subtitle">
-              角色属于租户，不能跨租户共享；用户是租户的登录身份。为租户绑定角色即授予该租户全部用户相应权限，
+              角色属于代理用户，不能跨代理用户共享；用户是代理用户的登录身份。为代理用户绑定角色即授予该代理用户全部用户相应权限，
               角色加人/减人无需改动策略。修改角色标识或解绑会先收敛相关策略。
             </div>
           </div>
@@ -442,13 +442,13 @@ const RangerRoleMappingTab: React.FC<RangerRoleMappingTabProps> = ({ embedded = 
       <div className="sys-mgmt__toolbar">
         {fixedRole ? (
           <div className="sys-mgmt__section-title">
-            <Link2 size={14} /> 已绑定租户
+            <Link2 size={14} /> 已绑定代理用户
           </div>
         ) : (
           <div className="sys-mgmt__search">
             <Search size={14} />
             <input
-              placeholder="搜索租户 / 角色"
+              placeholder="搜索代理用户 / 角色"
               value={keyword}
               onChange={e => {
                 setKeyword(e.target.value);
@@ -463,7 +463,7 @@ const RangerRoleMappingTab: React.FC<RangerRoleMappingTabProps> = ({ embedded = 
               className="sys-mgmt__btn"
               disabled={unavailable || bootstrapLoading}
               onClick={() => void handleBootstrap()}
-              title="为已分配给租户但尚未登记的角色补建绑定"
+              title="为已分配给代理用户但尚未登记的角色补建绑定"
             >
               <Wand2 size={14} /> {bootstrapLoading ? '补建中...' : '补建未登记角色'}
             </button>
@@ -473,12 +473,12 @@ const RangerRoleMappingTab: React.FC<RangerRoleMappingTabProps> = ({ embedded = 
             disabled={unavailable}
             onClick={() => {
               setCreateForm(fixedRole ? { ...emptyCreateForm(), roleId: fixedRole.id } : emptyCreateForm());
-              setTenantRoles([]);
-              setTenantRolesError(null);
+              setProxyRoles([]);
+              setProxyRolesError(null);
               setCreateOpen(true);
             }}
           >
-            <Link2 size={14} /> {fixedRole ? '绑定租户' : '绑定角色'}
+            <Link2 size={14} /> {fixedRole ? '绑定代理用户' : '绑定角色'}
           </button>
         </div>
       </div>
@@ -487,7 +487,7 @@ const RangerRoleMappingTab: React.FC<RangerRoleMappingTabProps> = ({ embedded = 
         <table className="sys-mgmt__table">
           <thead>
             <tr>
-              <th>租户</th>
+              <th>代理用户</th>
               <th>角色</th>
               <th>角色编码</th>
               <th>角色标识</th>
@@ -507,16 +507,16 @@ const RangerRoleMappingTab: React.FC<RangerRoleMappingTabProps> = ({ embedded = 
               <tr>
                 <td colSpan={7} className="sys-mgmt__table-empty">
                   {fixedRole
-                    ? '该角色尚未绑定任何租户。点击「绑定租户」为该角色分配租户。'
-                    : '暂无租户角色绑定。点击「绑定角色」为租户分配角色后，该租户用户即获得对应数据权限。'}
+                    ? '该角色尚未绑定任何代理用户。点击「绑定代理用户」为该角色分配代理用户。'
+                    : '暂无代理用户角色绑定。点击「绑定角色」为代理用户分配角色后，该代理用户用户即获得对应数据权限。'}
                 </td>
               </tr>
             ) : (
               mappings.map(row => (
                 <tr key={row.id}>
                   <td>
-                    <span className="sys-mgmt__tag sys-mgmt__tag--info">{row.tenantName}</span>
-                    <div className="sys-mgmt__cell-sub">{row.tenantCode}</div>
+                    <span className="sys-mgmt__tag sys-mgmt__tag--info">{row.proxyName}</span>
+                    <div className="sys-mgmt__cell-sub">{row.proxyCode}</div>
                   </td>
                   <td>{row.roleName}</td>
                   <td>
@@ -554,7 +554,7 @@ const RangerRoleMappingTab: React.FC<RangerRoleMappingTabProps> = ({ embedded = 
         <div className="sys-mgmt__modal-overlay">
           <div className="sys-mgmt__modal" style={{ maxWidth: 560 }}>
             <div className="sys-mgmt__modal-header">
-              <span>{fixedRole ? '绑定租户' : '绑定角色'}</span>
+              <span>{fixedRole ? '绑定代理用户' : '绑定角色'}</span>
               <button className="sys-mgmt__modal-close" onClick={() => setCreateOpen(false)}>
                 ✕
               </button>
@@ -562,21 +562,21 @@ const RangerRoleMappingTab: React.FC<RangerRoleMappingTabProps> = ({ embedded = 
             <div className="sys-mgmt__modal-body">
               <div className="sys-mgmt__form-item">
                 <label className="sys-mgmt__form-label">
-                  租户 <span className="sys-mgmt__required">*</span>
+                  代理用户 <span className="sys-mgmt__required">*</span>
                 </label>
                 <select
                   className="sys-mgmt__select"
-                  value={createForm.tenantId}
-                  onChange={e => handleTenantChange(e.target.value)}
+                  value={createForm.proxyId}
+                  onChange={e => handleProxyChange(e.target.value)}
                 >
-                  <option value="">请选择租户</option>
-                  {tenants.map(tenant => (
-                    <option key={tenant.id} value={tenant.id}>
-                      {tenant.tenantName}（{tenant.tenantCode}）
+                  <option value="">请选择代理用户</option>
+                  {proxies.map(proxy => (
+                    <option key={proxy.id} value={proxy.id}>
+                      {proxy.proxyName}（{proxy.proxyCode}）
                     </option>
                   ))}
                 </select>
-                <div className="sys-mgmt__form-hint">用户与租户一一对应；为该租户绑定角色后，其用户即继承该角色权限。</div>
+                <div className="sys-mgmt__form-hint">用户与代理用户一一对应；为该代理用户绑定角色后，其用户即继承该角色权限。</div>
               </div>
 
               <div className="sys-mgmt__form-item">
@@ -591,16 +591,16 @@ const RangerRoleMappingTab: React.FC<RangerRoleMappingTabProps> = ({ embedded = 
                   <select
                     className="sys-mgmt__select"
                     value={createForm.roleId}
-                    disabled={!createForm.tenantId || tenantRolesLoading || !!tenantRolesError}
+                    disabled={!createForm.proxyId || proxyRolesLoading || !!proxyRolesError}
                     onChange={e => setCreateForm(form => ({ ...form, roleId: e.target.value ? Number(e.target.value) : '' }))}
                   >
                     <option value="">
-                      {!createForm.tenantId
-                        ? '请先选择租户'
-                        : tenantRolesLoading
-                          ? '加载该租户角色...'
+                      {!createForm.proxyId
+                        ? '请先选择代理用户'
+                        : proxyRolesLoading
+                          ? '加载该代理用户角色...'
                           : availableRoles.length === 0
-                            ? '该租户已绑定全部角色'
+                            ? '该代理用户已绑定全部角色'
                             : '请选择角色'}
                     </option>
                     {availableRoles.map(role => (
@@ -610,17 +610,17 @@ const RangerRoleMappingTab: React.FC<RangerRoleMappingTabProps> = ({ embedded = 
                     ))}
                   </select>
                 )}
-                {tenantRolesError && (
+                {proxyRolesError && (
                   <div className="sys-mgmt__form-hint sys-mgmt__form-hint--error">
-                    无法读取该租户已绑定角色：{tenantRolesError}
-                    <button className="sys-mgmt__link" onClick={() => void loadTenantRoles(createForm.tenantId)}>
+                    无法读取该代理用户已绑定角色：{proxyRolesError}
+                    <button className="sys-mgmt__link" onClick={() => void loadProxyRoles(createForm.proxyId)}>
                       重试
                     </button>
                   </div>
                 )}
-                {!tenantRolesError && createForm.tenantId && availableRoles.length === 0 && !tenantRolesLoading && (
+                {!proxyRolesError && createForm.proxyId && availableRoles.length === 0 && !proxyRolesLoading && (
                   <div className="sys-mgmt__form-hint">
-                    {fixedRole ? '该租户已绑定该角色，无需重复绑定。' : '该租户已绑定全部角色，无需重复绑定。'}
+                    {fixedRole ? '该代理用户已绑定该角色，无需重复绑定。' : '该代理用户已绑定全部角色，无需重复绑定。'}
                   </div>
                 )}
               </div>
@@ -638,7 +638,7 @@ const RangerRoleMappingTab: React.FC<RangerRoleMappingTabProps> = ({ embedded = 
                     ? `将使用手工角色标识：${createForm.rangerRole.trim()}`
                     : generatedRoleId
                       ? `留空将自动生成：${generatedRoleId}`
-                      : '选择租户与角色后展示自动生成结果'}
+                      : '选择代理用户与角色后展示自动生成结果'}
                 </div>
               </div>
 
@@ -659,7 +659,7 @@ const RangerRoleMappingTab: React.FC<RangerRoleMappingTabProps> = ({ embedded = 
               </button>
               <button
                 className="sys-mgmt__btn sys-mgmt__btn--primary"
-                disabled={submitLoading || unavailable || (!!fixedRole && !!createForm.tenantId && tenantRolesLoading)}
+                disabled={submitLoading || unavailable || (!!fixedRole && !!createForm.proxyId && proxyRolesLoading)}
                 onClick={() => void handleCreate()}
               >
                 {submitLoading ? '提交中...' : '确认绑定'}
@@ -682,7 +682,7 @@ const RangerRoleMappingTab: React.FC<RangerRoleMappingTabProps> = ({ embedded = 
               <div className="sys-mgmt__form-item">
                 <label className="sys-mgmt__form-label">绑定关系</label>
                 <div className="sys-mgmt__form-static">
-                  {renameTarget.tenantName} / {renameTarget.roleName}
+                  {renameTarget.proxyName} / {renameTarget.roleName}
                 </div>
               </div>
               <div className="sys-mgmt__form-item">
@@ -764,7 +764,7 @@ const RangerRoleMappingTab: React.FC<RangerRoleMappingTabProps> = ({ embedded = 
                   <table className="sys-mgmt__table">
                     <thead>
                       <tr>
-                        <th>租户</th>
+                        <th>代理用户</th>
                         <th>角色</th>
                         <th>角色标识</th>
                       </tr>
@@ -772,7 +772,7 @@ const RangerRoleMappingTab: React.FC<RangerRoleMappingTabProps> = ({ embedded = 
                     <tbody>
                       {bootstrapPlan.map(item => (
                         <tr key={item.id}>
-                          <td>{item.tenantName}</td>
+                          <td>{item.proxyName}</td>
                           <td>{item.roleName}</td>
                           <td>{item.rangerRole}</td>
                         </tr>

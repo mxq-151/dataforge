@@ -52,16 +52,16 @@ export const rangerService = {
     return rangerApi.grants(params);
   },
 
-  listTenantRoles(tenantId: number) {
-    return rangerApi.listTenantRoles(tenantId);
+  listProxyRoles(proxyId: number) {
+    return rangerApi.listProxyRoles(proxyId);
   },
 
-  bindTenantRole(tenantId: number, roleId: number) {
-    return rangerApi.bindTenantRole(tenantId, roleId);
+  bindProxyRole(proxyId: number, roleId: number) {
+    return rangerApi.bindProxyRole(proxyId, roleId);
   },
 
-  unbindTenantRole(tenantId: number, roleId: number, options?: Parameters<typeof rangerApi.unbindTenantRole>[2]) {
-    return rangerApi.unbindTenantRole(tenantId, roleId, options);
+  unbindProxyRole(proxyId: number, roleId: number, options?: Parameters<typeof rangerApi.unbindProxyRole>[2]) {
+    return rangerApi.unbindProxyRole(proxyId, roleId, options);
   },
 
   listRoleMappings(params: Parameters<typeof rangerApi.listRoleMappings>[0]) {

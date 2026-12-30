@@ -9,7 +9,7 @@ import { getApiHost } from '../session';
 
 export interface AgentIdentity {
   userKey?: string;
-  tenantId?: string;
+  proxyId?: string;
   hostKey?: string;
   projectCode?: string;
   projectRoot?: string;
@@ -22,14 +22,14 @@ export interface AgentIdentityOptions {
 
 /** 纯映射：user 为空时 userKey 必须缺省（由 agentkit 关闭跨 session 恢复）。 */
 export function toAgentIdentity(
-  user: Pick<AuthUser, 'id' | 'tenantId'> | null,
+  user: Pick<AuthUser, 'id' | 'proxyId'> | null,
   host: string | null | undefined,
   options: AgentIdentityOptions
 ): AgentIdentity {
   return {
     // 只用稳定的用户 ID；username 可改名，不能作为跨会话归属键。
     userKey: user ? String(user.id) : undefined,
-    tenantId: user?.tenantId !== undefined && user?.tenantId !== null ? String(user.tenantId) : undefined,
+    proxyId: user?.proxyId !== undefined && user?.proxyId !== null ? String(user.proxyId) : undefined,
     hostKey: host || undefined,
     projectCode: options.projectId || undefined,
     projectRoot: options.directory || undefined

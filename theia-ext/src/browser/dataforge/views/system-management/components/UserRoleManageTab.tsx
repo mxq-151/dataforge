@@ -2,10 +2,10 @@ import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { Plus, Edit3, Trash2, UserCheck, Shield, Search, RotateCcw, Building2, Link2, Unlink, KeyRound } from 'lucide-react';
 import type { UserInfo, ChangePasswordDTO } from '../../../api/systemUser';
 import type { RoleInfo } from '../../../api/systemRole';
-import type { TenantVO, TenantDTO } from '../../../api/systemTenant';
+import type { ProxyVO, ProxyDTO } from '../../../api/systemProxy';
 import { systemUserService } from '../../../services/system-user-service';
 import { systemRoleService } from '../../../services/system-role-service';
-import { systemTenantService } from '../../../services/system-tenant-service';
+import { systemProxyService } from '../../../services/system-proxy-service';
 import MultiSelect from './MultiSelect';
 import RangerRoleMappingTab from './RangerRoleMappingTab';
 import { useToast } from '../../../components/Toast';
@@ -20,7 +20,7 @@ const ROLE_TYPE_MAP: Record<string, { label: string; color: string }> = {
   DATA_ANALYST: { label: '数据分析师', color: '#89d185' }
 };
 
-type UserRoleSubTab = 'user' | 'role' | 'tenant';
+type UserRoleSubTab = 'user' | 'role' | 'proxy';
 
 const validatePassword = (password: string): string | null => {
   if (!password) return '请输入密码';
@@ -75,23 +75,23 @@ const UserRoleManageTab: React.FC = () => {
   const [assignDialogOpen, setAssignDialogOpen] = useState(false);
   const [currentUser, setCurrentUser] = useState<UserInfo | null>(null);
   const [selectedRoleIds, setSelectedRoleIds] = useState<number[]>([]);
-  /** 角色定义表格「租户绑定」弹窗当前操作的角色 */
+  /** 角色定义表格「代理用户绑定」弹窗当前操作的角色 */
   const [roleBindingTarget, setRoleBindingTarget] = useState<RoleInfo | null>(null);
 
   const [submitLoading, setSubmitLoading] = useState(false);
   const [confirmModal, setConfirmModal] = useState<ConfirmModalState>({ visible: false, title: '', message: '', onConfirm: () => {} });
 
-  const [tenantList, setTenantList] = useState<TenantVO[]>([]);
-  const [tenantTotal, setTenantTotal] = useState(0);
-  const [tenantPage, setTenantPage] = useState(1);
-  const [tenantLoading, setTenantLoading] = useState(false);
-  const [tenantSearch, setTenantSearch] = useState('');
-  const [appliedTenantSearch, setAppliedTenantSearch] = useState('');
-  const [tenantDialogOpen, setTenantDialogOpen] = useState(false);
-  const [tenantDialogTitle, setTenantDialogTitle] = useState('新增租户');
-  const [tenantForm, setTenantForm] = useState<Partial<TenantDTO>>({
-    tenantName: '',
-    tenantCode: '',
+  const [proxyList, setProxyList] = useState<ProxyVO[]>([]);
+  const [proxyTotal, setProxyTotal] = useState(0);
+  const [proxyPage, setProxyPage] = useState(1);
+  const [proxyLoading, setProxyLoading] = useState(false);
+  const [proxySearch, setProxySearch] = useState('');
+  const [appliedProxySearch, setAppliedProxySearch] = useState('');
+  const [proxyDialogOpen, setProxyDialogOpen] = useState(false);
+  const [proxyDialogTitle, setProxyDialogTitle] = useState('新增代理用户');
+  const [proxyForm, setProxyForm] = useState<Partial<ProxyDTO>>({
+    proxyName: '',
+    proxyCode: '',
     contactName: '',
     contactPhone: '',
     contactEmail: '',
@@ -100,7 +100,7 @@ const UserRoleManageTab: React.FC = () => {
     password: ''
   });
   const [bindUserDialogOpen, setBindUserDialogOpen] = useState(false);
-  const [currentTenant, setCurrentTenant] = useState<TenantVO | null>(null);
+  const [currentProxy, setCurrentProxy] = useState<ProxyVO | null>(null);
   const [selectedUserId, setSelectedUserId] = useState<number | null>(null);
 
   const [passwordDialogOpen, setPasswordDialogOpen] = useState(false);
@@ -141,18 +141,18 @@ const UserRoleManageTab: React.FC = () => {
     loadRoles();
   }, [loadRoles]);
 
-  const loadTenants = useCallback(async () => {
-    setTenantLoading(true);
+  const loadProxies = useCallback(async () => {
+    setProxyLoading(true);
     try {
-      const res = await systemTenantService.list({ current: tenantPage, size: 10, tenantName: appliedTenantSearch || undefined });
-      setTenantList(res.data.records || []);
-      setTenantTotal(res.data.total || 0);
+      const res = await systemProxyService.list({ current: proxyPage, size: 10, proxyName: appliedProxySearch || undefined });
+      setProxyList(res.data.records || []);
+      setProxyTotal(res.data.total || 0);
     } catch (e) {
       console.error(e);
     } finally {
-      setTenantLoading(false);
+      setProxyLoading(false);
     }
-  }, [tenantPage, appliedTenantSearch]);
+  }, [proxyPage, appliedProxySearch]);
 
   const loadAllUsers = useCallback(async () => {
     if (allUsersCache.current) {
@@ -170,8 +170,8 @@ const UserRoleManageTab: React.FC = () => {
   }, []);
 
   useEffect(() => {
-    if (activeSubTab === 'tenant') loadTenants();
-  }, [activeSubTab, loadTenants]);
+    if (activeSubTab === 'proxy') loadProxies();
+  }, [activeSubTab, loadProxies]);
 
   const handleAddUser = () => {
     setUserDialogTitle('新增用户');
@@ -362,11 +362,11 @@ const UserRoleManageTab: React.FC = () => {
     }
   };
 
-  const handleAddTenant = () => {
-    setTenantDialogTitle('新增租户');
-    setTenantForm({
-      tenantName: '',
-      tenantCode: '',
+  const handleAddProxy = () => {
+    setProxyDialogTitle('新增代理用户');
+    setProxyForm({
+      proxyName: '',
+      proxyCode: '',
       contactName: '',
       contactPhone: '',
       contactEmail: '',
@@ -374,15 +374,15 @@ const UserRoleManageTab: React.FC = () => {
       status: 1,
       password: ''
     });
-    setTenantDialogOpen(true);
+    setProxyDialogOpen(true);
   };
 
-  const handleEditTenant = (row: TenantVO) => {
-    setTenantDialogTitle('编辑租户');
-    setTenantForm({
+  const handleEditProxy = (row: ProxyVO) => {
+    setProxyDialogTitle('编辑代理用户');
+    setProxyForm({
       id: row.id,
-      tenantName: row.tenantName,
-      tenantCode: row.tenantCode,
+      proxyName: row.proxyName,
+      proxyCode: row.proxyCode,
       contactName: row.contactName,
       contactPhone: row.contactPhone,
       contactEmail: row.contactEmail,
@@ -390,19 +390,19 @@ const UserRoleManageTab: React.FC = () => {
       status: row.status,
       password: ''
     });
-    setTenantDialogOpen(true);
+    setProxyDialogOpen(true);
   };
 
-  const handleDeleteTenant = (row: TenantVO) => {
+  const handleDeleteProxy = (row: ProxyVO) => {
     setConfirmModal({
       visible: true,
       title: '确认删除',
-      message: `确定要删除租户"${row.tenantName}"吗？`,
+      message: `确定要删除代理用户"${row.proxyName}"吗？`,
       onConfirm: async () => {
         try {
-          await systemTenantService.remove(row.id);
-          loadTenants();
-          toast.info(`租户"${row.tenantName}"已删除`);
+          await systemProxyService.remove(row.id);
+          loadProxies();
+          toast.info(`代理用户"${row.proxyName}"已删除`);
         } catch (e) {
           toast.error(`删除失败: ${e instanceof Error ? e.message : String(e)}`);
         }
@@ -411,25 +411,25 @@ const UserRoleManageTab: React.FC = () => {
     });
   };
 
-  const handleSubmitTenant = async () => {
-    const tenantNameErr = validateName(tenantForm.tenantName, '租户名称');
-    if (tenantNameErr) {
-      toast.warning(tenantNameErr);
+  const handleSubmitProxy = async () => {
+    const proxyNameErr = validateName(proxyForm.proxyName, '代理用户名称');
+    if (proxyNameErr) {
+      toast.warning(proxyNameErr);
       return;
     }
-    const tenantCodeErr = validateCode(tenantForm.tenantCode, '租户编码');
-    if (tenantCodeErr) {
-      toast.warning(tenantCodeErr);
+    const proxyCodeErr = validateCode(proxyForm.proxyCode, '代理用户编码');
+    if (proxyCodeErr) {
+      toast.warning(proxyCodeErr);
       return;
     }
-    if (!tenantForm.id) {
-      const pwdError = validatePassword(tenantForm.password || '');
+    if (!proxyForm.id) {
+      const pwdError = validatePassword(proxyForm.password || '');
       if (pwdError) {
         toast.warning(pwdError);
         return;
       }
-    } else if (tenantForm.password) {
-      const pwdError = validatePassword(tenantForm.password);
+    } else if (proxyForm.password) {
+      const pwdError = validatePassword(proxyForm.password);
       if (pwdError) {
         toast.warning(pwdError);
         return;
@@ -437,10 +437,10 @@ const UserRoleManageTab: React.FC = () => {
     }
     setSubmitLoading(true);
     try {
-      if (tenantForm.id) await systemTenantService.update(tenantForm as TenantDTO);
-      else await systemTenantService.create(tenantForm as TenantDTO);
-      setTenantDialogOpen(false);
-      loadTenants();
+      if (proxyForm.id) await systemProxyService.update(proxyForm as ProxyDTO);
+      else await systemProxyService.create(proxyForm as ProxyDTO);
+      setProxyDialogOpen(false);
+      loadProxies();
     } catch (e) {
       console.error(e);
     } finally {
@@ -448,26 +448,26 @@ const UserRoleManageTab: React.FC = () => {
     }
   };
 
-  const handleBindUser = (row: TenantVO) => {
-    setCurrentTenant(row);
+  const handleBindUser = (row: ProxyVO) => {
+    setCurrentProxy(row);
     setSelectedUserId(row.userId || null);
     loadAllUsers();
     setBindUserDialogOpen(true);
   };
 
   const handleSubmitBindUser = async () => {
-    if (!currentTenant || !selectedUserId) {
+    if (!currentProxy || !selectedUserId) {
       toast.warning('请选择要绑定的用户');
       return;
     }
     setSubmitLoading(true);
     try {
-      if (currentTenant.userId && currentTenant.userId !== selectedUserId) {
-        await systemTenantService.unbindUser(currentTenant.id, currentTenant.userId);
+      if (currentProxy.userId && currentProxy.userId !== selectedUserId) {
+        await systemProxyService.unbindUser(currentProxy.id, currentProxy.userId);
       }
-      await systemTenantService.bindUser(currentTenant.id, selectedUserId);
+      await systemProxyService.bindUser(currentProxy.id, selectedUserId);
       setBindUserDialogOpen(false);
-      loadTenants();
+      loadProxies();
     } catch (e) {
       console.error(e);
     } finally {
@@ -475,16 +475,16 @@ const UserRoleManageTab: React.FC = () => {
     }
   };
 
-  const handleUnbindUser = (row: TenantVO) => {
+  const handleUnbindUser = (row: ProxyVO) => {
     if (!row.userId) return;
     setConfirmModal({
       visible: true,
       title: '解绑用户',
-      message: `确定要解绑租户"${row.tenantName}"与用户"${row.username}"的关联吗？`,
+      message: `确定要解绑代理用户"${row.proxyName}"与用户"${row.username}"的关联吗？`,
       onConfirm: async () => {
         try {
-          await systemTenantService.unbindUser(row.id, row.userId!);
-          loadTenants();
+          await systemProxyService.unbindUser(row.id, row.userId!);
+          loadProxies();
         } catch (e) {
           console.error(e);
         }
@@ -513,8 +513,8 @@ const UserRoleManageTab: React.FC = () => {
 
   const subTabs: { id: UserRoleSubTab; label: string; icon: React.ReactNode }[] = [
     { id: 'user', label: '用户管理', icon: <UserCheck size={14} /> },
-    { id: 'role', label: '租户与角色', icon: <Shield size={14} /> },
-    { id: 'tenant', label: '租户管理', icon: <Building2 size={14} /> }
+    { id: 'role', label: '代理用户与角色', icon: <Shield size={14} /> },
+    { id: 'proxy', label: '代理用户管理', icon: <Building2 size={14} /> }
   ];
 
   return (
@@ -642,7 +642,7 @@ const UserRoleManageTab: React.FC = () => {
             <div>
               <h3 className="sys-mgmt__section-title">角色定义</h3>
               <div className="sys-mgmt__ranger-subtitle">
-                平台角色库。角色需要绑定到租户后才会生效；未绑定租户的角色不会产生任何授权。可在「租户绑定」列中绑定或解绑租户。
+                平台角色库。角色需要绑定到代理用户后才会生效；未绑定代理用户的角色不会产生任何授权。可在「代理用户绑定」列中绑定或解绑代理用户。
               </div>
             </div>
             <button className="sys-mgmt__btn sys-mgmt__btn--primary" onClick={handleAddRole}>
@@ -659,7 +659,7 @@ const UserRoleManageTab: React.FC = () => {
                   <th>描述</th>
                   <th>状态</th>
                   <th>创建时间</th>
-                  <th>租户绑定</th>
+                  <th>代理用户绑定</th>
                   <th className="sys-mgmt__th-actions">操作</th>
                 </tr>
               </thead>
@@ -699,7 +699,7 @@ const UserRoleManageTab: React.FC = () => {
                       <td>{row.createTime || '-'}</td>
                       <td>
                         <button className="sys-mgmt__btn-link" onClick={() => setRoleBindingTarget(row)}>
-                          <Link2 size={12} /> 绑定租户
+                          <Link2 size={12} /> 绑定代理用户
                         </button>
                       </td>
                       <td className="sys-mgmt__td-actions">
@@ -719,21 +719,21 @@ const UserRoleManageTab: React.FC = () => {
         </div>
       )}
 
-      {activeSubTab === 'tenant' && (
+      {activeSubTab === 'proxy' && (
         <div className="sys-mgmt__section">
           <div className="sys-mgmt__toolbar">
             <div className="sys-mgmt__search-bar">
               <input
                 className="sys-mgmt__input"
-                placeholder="搜索租户名称"
-                value={tenantSearch}
-                onChange={e => setTenantSearch(e.target.value)}
+                placeholder="搜索代理用户名称"
+                value={proxySearch}
+                onChange={e => setProxySearch(e.target.value)}
               />
               <button
                 className="sys-mgmt__btn sys-mgmt__btn--primary"
                 onClick={() => {
-                  setTenantPage(1);
-                  setAppliedTenantSearch(tenantSearch);
+                  setProxyPage(1);
+                  setAppliedProxySearch(proxySearch);
                 }}
               >
                 <Search size={14} /> 查询
@@ -741,24 +741,24 @@ const UserRoleManageTab: React.FC = () => {
               <button
                 className="sys-mgmt__btn"
                 onClick={() => {
-                  setTenantSearch('');
-                  setAppliedTenantSearch('');
-                  setTenantPage(1);
+                  setProxySearch('');
+                  setAppliedProxySearch('');
+                  setProxyPage(1);
                 }}
               >
                 <RotateCcw size={14} /> 重置
               </button>
             </div>
-            <button className="sys-mgmt__btn sys-mgmt__btn--primary" onClick={handleAddTenant}>
-              <Plus size={14} /> 新增租户
+            <button className="sys-mgmt__btn sys-mgmt__btn--primary" onClick={handleAddProxy}>
+              <Plus size={14} /> 新增代理用户
             </button>
           </div>
           <div className="sys-mgmt__table-wrap">
             <table className="sys-mgmt__table">
               <thead>
                 <tr>
-                  <th>租户名称</th>
-                  <th>租户编码</th>
+                  <th>代理用户名称</th>
+                  <th>代理用户编码</th>
                   <th>联系人</th>
                   <th>联系电话</th>
                   <th>关联用户</th>
@@ -768,24 +768,24 @@ const UserRoleManageTab: React.FC = () => {
                 </tr>
               </thead>
               <tbody>
-                {tenantLoading ? (
+                {proxyLoading ? (
                   <tr>
                     <td colSpan={8} className="sys-mgmt__table-empty">
                       加载中...
                     </td>
                   </tr>
-                ) : tenantList.length === 0 ? (
+                ) : proxyList.length === 0 ? (
                   <tr>
                     <td colSpan={8} className="sys-mgmt__table-empty">
                       暂无数据
                     </td>
                   </tr>
                 ) : (
-                  tenantList.map(row => (
+                  proxyList.map(row => (
                     <tr key={row.id}>
-                      <td>{row.tenantName}</td>
+                      <td>{row.proxyName}</td>
                       <td>
-                        <span className="sys-mgmt__tag">{row.tenantCode}</span>
+                        <span className="sys-mgmt__tag">{row.proxyCode}</span>
                       </td>
                       <td>{row.contactName || '-'}</td>
                       <td>{row.contactPhone || '-'}</td>
@@ -803,7 +803,7 @@ const UserRoleManageTab: React.FC = () => {
                       </td>
                       <td>{row.createTime || '-'}</td>
                       <td className="sys-mgmt__td-actions">
-                        <button className="sys-mgmt__btn-link" onClick={() => handleEditTenant(row)}>
+                        <button className="sys-mgmt__btn-link" onClick={() => handleEditProxy(row)}>
                           <Edit3 size={12} /> 编辑
                         </button>
                         <button className="sys-mgmt__btn-link" onClick={() => handleBindUser(row)}>
@@ -814,7 +814,7 @@ const UserRoleManageTab: React.FC = () => {
                             <Unlink size={12} /> 解绑
                           </button>
                         )}
-                        <button className="sys-mgmt__btn-link sys-mgmt__btn-link--danger" onClick={() => handleDeleteTenant(row)}>
+                        <button className="sys-mgmt__btn-link sys-mgmt__btn-link--danger" onClick={() => handleDeleteProxy(row)}>
                           <Trash2 size={12} /> 删除
                         </button>
                       </td>
@@ -824,7 +824,7 @@ const UserRoleManageTab: React.FC = () => {
               </tbody>
             </table>
           </div>
-          {renderPagination(tenantPage, tenantTotal, setTenantPage)}
+          {renderPagination(proxyPage, proxyTotal, setProxyPage)}
         </div>
       )}
 
@@ -1022,7 +1022,7 @@ const UserRoleManageTab: React.FC = () => {
           <div className="sys-mgmt__modal sys-mgmt__modal--role-binding">
             <div className="sys-mgmt__modal-header">
               <h3>
-                租户绑定 · {roleBindingTarget.roleName}（{roleBindingTarget.roleCode}）
+                代理用户绑定 · {roleBindingTarget.roleName}（{roleBindingTarget.roleCode}）
               </h3>
               <button className="sys-mgmt__modal-close" onClick={() => setRoleBindingTarget(null)}>
                 ×
@@ -1080,39 +1080,39 @@ const UserRoleManageTab: React.FC = () => {
         </div>
       )}
 
-      {tenantDialogOpen && (
+      {proxyDialogOpen && (
         <div className="sys-mgmt__modal-overlay">
           <div className="sys-mgmt__modal">
             <div className="sys-mgmt__modal-header">
-              <h3>{tenantDialogTitle}</h3>
-              <button className="sys-mgmt__modal-close" onClick={() => setTenantDialogOpen(false)}>
+              <h3>{proxyDialogTitle}</h3>
+              <button className="sys-mgmt__modal-close" onClick={() => setProxyDialogOpen(false)}>
                 ×
               </button>
             </div>
             <div className="sys-mgmt__modal-body">
               <div className="sys-mgmt__form-group">
                 <label>
-                  租户名称 <span className="sys-mgmt__required">*</span>
+                  代理用户名称 <span className="sys-mgmt__required">*</span>
                 </label>
                 <input
                   className="sys-mgmt__input"
                   maxLength={64}
-                  value={tenantForm.tenantName || ''}
-                  onChange={e => setTenantForm(f => ({ ...f, tenantName: e.target.value }))}
-                  placeholder="请输入租户名称"
+                  value={proxyForm.proxyName || ''}
+                  onChange={e => setProxyForm(f => ({ ...f, proxyName: e.target.value }))}
+                  placeholder="请输入代理用户名称"
                 />
               </div>
               <div className="sys-mgmt__form-group">
                 <label>
-                  租户编码 <span className="sys-mgmt__required">*</span>
+                  代理用户编码 <span className="sys-mgmt__required">*</span>
                 </label>
                 <input
                   className="sys-mgmt__input"
                   maxLength={32}
-                  value={tenantForm.tenantCode || ''}
-                  onChange={e => setTenantForm(f => ({ ...f, tenantCode: e.target.value }))}
-                  placeholder="请输入租户编码（英文）"
-                  disabled={!!tenantForm.id}
+                  value={proxyForm.proxyCode || ''}
+                  onChange={e => setProxyForm(f => ({ ...f, proxyCode: e.target.value }))}
+                  placeholder="请输入代理用户编码（英文）"
+                  disabled={!!proxyForm.id}
                 />
               </div>
               <div className="sys-mgmt__form-row">
@@ -1121,8 +1121,8 @@ const UserRoleManageTab: React.FC = () => {
                   <input
                     className="sys-mgmt__input"
                     maxLength={64}
-                    value={tenantForm.contactName || ''}
-                    onChange={e => setTenantForm(f => ({ ...f, contactName: e.target.value }))}
+                    value={proxyForm.contactName || ''}
+                    onChange={e => setProxyForm(f => ({ ...f, contactName: e.target.value }))}
                     placeholder="请输入联系人"
                   />
                 </div>
@@ -1131,8 +1131,8 @@ const UserRoleManageTab: React.FC = () => {
                   <input
                     className="sys-mgmt__input"
                     maxLength={20}
-                    value={tenantForm.contactPhone || ''}
-                    onChange={e => setTenantForm(f => ({ ...f, contactPhone: e.target.value }))}
+                    value={proxyForm.contactPhone || ''}
+                    onChange={e => setProxyForm(f => ({ ...f, contactPhone: e.target.value }))}
                     placeholder="请输入联系电话"
                   />
                 </div>
@@ -1143,35 +1143,35 @@ const UserRoleManageTab: React.FC = () => {
                   className="sys-mgmt__input"
                   type="email"
                   maxLength={128}
-                  value={tenantForm.contactEmail || ''}
-                  onChange={e => setTenantForm(f => ({ ...f, contactEmail: e.target.value }))}
+                  value={proxyForm.contactEmail || ''}
+                  onChange={e => setProxyForm(f => ({ ...f, contactEmail: e.target.value }))}
                   placeholder="请输入联系邮箱"
                 />
               </div>
-              {!tenantForm.id && (
+              {!proxyForm.id && (
                 <div className="sys-mgmt__form-group">
                   <label>
-                    租户密码 <span className="sys-mgmt__required">*</span>
+                    代理用户密码 <span className="sys-mgmt__required">*</span>
                   </label>
                   <input
                     className="sys-mgmt__input"
                     type="password"
                     maxLength={20}
-                    value={tenantForm.password || ''}
-                    onChange={e => setTenantForm(f => ({ ...f, password: e.target.value }))}
+                    value={proxyForm.password || ''}
+                    onChange={e => setProxyForm(f => ({ ...f, password: e.target.value }))}
                     placeholder="6-20位，含大小写字母/数字/特殊字符至少3种"
                   />
                 </div>
               )}
-              {tenantForm.id && (
+              {proxyForm.id && (
                 <div className="sys-mgmt__form-group">
-                  <label>租户密码</label>
+                  <label>代理用户密码</label>
                   <input
                     className="sys-mgmt__input"
                     type="password"
                     maxLength={20}
-                    value={tenantForm.password || ''}
-                    onChange={e => setTenantForm(f => ({ ...f, password: e.target.value }))}
+                    value={proxyForm.password || ''}
+                    onChange={e => setProxyForm(f => ({ ...f, password: e.target.value }))}
                     placeholder="留空则不修改"
                   />
                 </div>
@@ -1180,8 +1180,8 @@ const UserRoleManageTab: React.FC = () => {
                 <label>描述</label>
                 <textarea
                   className="sys-mgmt__textarea"
-                  value={tenantForm.description || ''}
-                  onChange={e => setTenantForm(f => ({ ...f, description: e.target.value }))}
+                  value={proxyForm.description || ''}
+                  onChange={e => setProxyForm(f => ({ ...f, description: e.target.value }))}
                   placeholder="请输入描述"
                   rows={3}
                 />
@@ -1190,14 +1190,14 @@ const UserRoleManageTab: React.FC = () => {
                 <label>状态</label>
                 <div className="sys-mgmt__switch">
                   <button
-                    className={`sys-mgmt__switch-btn ${tenantForm.status === 1 ? 'sys-mgmt__switch-btn--active' : ''}`}
-                    onClick={() => setTenantForm(f => ({ ...f, status: 1 }))}
+                    className={`sys-mgmt__switch-btn ${proxyForm.status === 1 ? 'sys-mgmt__switch-btn--active' : ''}`}
+                    onClick={() => setProxyForm(f => ({ ...f, status: 1 }))}
                   >
                     启用
                   </button>
                   <button
-                    className={`sys-mgmt__switch-btn ${tenantForm.status !== 1 ? 'sys-mgmt__switch-btn--active' : ''}`}
-                    onClick={() => setTenantForm(f => ({ ...f, status: 0 }))}
+                    className={`sys-mgmt__switch-btn ${proxyForm.status !== 1 ? 'sys-mgmt__switch-btn--active' : ''}`}
+                    onClick={() => setProxyForm(f => ({ ...f, status: 0 }))}
                   >
                     禁用
                   </button>
@@ -1205,10 +1205,10 @@ const UserRoleManageTab: React.FC = () => {
               </div>
             </div>
             <div className="sys-mgmt__modal-footer">
-              <button className="sys-mgmt__btn" onClick={() => setTenantDialogOpen(false)}>
+              <button className="sys-mgmt__btn" onClick={() => setProxyDialogOpen(false)}>
                 取消
               </button>
-              <button className="sys-mgmt__btn sys-mgmt__btn--primary" disabled={submitLoading} onClick={handleSubmitTenant}>
+              <button className="sys-mgmt__btn sys-mgmt__btn--primary" disabled={submitLoading} onClick={handleSubmitProxy}>
                 {submitLoading ? '提交中...' : '确定'}
               </button>
             </div>
@@ -1216,7 +1216,7 @@ const UserRoleManageTab: React.FC = () => {
         </div>
       )}
 
-      {bindUserDialogOpen && currentTenant && (
+      {bindUserDialogOpen && currentProxy && (
         <div className="sys-mgmt__modal-overlay">
           <div className="sys-mgmt__modal">
             <div className="sys-mgmt__modal-header">
@@ -1227,14 +1227,14 @@ const UserRoleManageTab: React.FC = () => {
             </div>
             <div className="sys-mgmt__modal-body">
               <p style={{ marginBottom: 12, color: '#999' }}>
-                当前租户：
+                当前代理用户：
                 <strong style={{ color: '#ccc' }}>
-                  {currentTenant.tenantName} ({currentTenant.tenantCode})
+                  {currentProxy.proxyName} ({currentProxy.proxyCode})
                 </strong>
               </p>
-              {currentTenant.userId && (
+              {currentProxy.userId && (
                 <p style={{ marginBottom: 12, color: '#d1a855', fontSize: 12 }}>
-                  当前已绑定用户：{currentTenant.userRealName || currentTenant.username}，选择新用户将自动解绑旧用户
+                  当前已绑定用户：{currentProxy.userRealName || currentProxy.username}，选择新用户将自动解绑旧用户
                 </p>
               )}
               <div className="sys-mgmt__form-group">
