@@ -129,13 +129,13 @@ test('supervisor：handshake 就绪由适配器驱动，并发 start 单飞', as
 
 test('agentkit 身份：完整透传；user 缺失时 userKey 缺省以关闭跨 session 恢复', () => {
   const identity = toAgentIdentity(
-    { id: 42, tenantId: 7 },
+    { id: 42, proxyId: 7 },
     'http://localhost:8082',
     { projectId: 'olist', directory: '/workspace/olist' }
   );
   assert.deepEqual(identity, {
     userKey: '42',
-    tenantId: '7',
+    proxyId: '7',
     hostKey: 'http://localhost:8082',
     projectCode: 'olist',
     projectRoot: '/workspace/olist'
@@ -146,8 +146,8 @@ test('agentkit 身份：完整透传；user 缺失时 userKey 缺省以关闭跨
   assert.equal(anonymous.userKey, undefined);
   assert.equal(anonymous.projectRoot, '/w');
 
-  const noTenant = toAgentIdentity({ id: 42 }, undefined, {});
-  assert.equal(noTenant.tenantId, undefined);
-  assert.equal(noTenant.hostKey, undefined);
-  assert.equal(noTenant.projectRoot, undefined);
+  const noProxy = toAgentIdentity({ id: 42 }, undefined, {});
+  assert.equal(noProxy.proxyId, undefined);
+  assert.equal(noProxy.hostKey, undefined);
+  assert.equal(noProxy.projectRoot, undefined);
 });
