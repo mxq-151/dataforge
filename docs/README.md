@@ -13,16 +13,17 @@ docs/
 │   └── demo-metric-writeback.md     # 优势实证 Demo：改指标 → 回写语义规约 → 智能问数 ✅（原 demo.md）
 ├── guides/                          # 二、实战指南（按应用主题组织，不按模块罗列）
 │   ├── quickstart.md                # 快速开始：拉镜像 → 看代码 → 智能问数 ✅（镜像体验版）
-│   ├── login-and-settings.md        # 登录与基础设置：后端地址、账号、模型 API Key
-│   ├── configure-datasource.md      # 配置数据源：接入、连接管理、数据集成
-│   ├── assign-permissions.md        # 分配权限：租户/角色/用户、模块权限、Ranger 数据权限
-│   ├── dev-workflow.md              # 数据开发全流程：需求 → 数仓设计 → 生成代码 → 编译校验 → 回写语义规约 → 提交调度 → 运行诊断
-│   ├── query-and-analysis.md        # 用数与问数：数据探索、智能问数、分层选表与降层证明
-│   ├── asset-and-lineage.md         # 资产与追溯：资产目录、语义资产、数据血缘
-│   └── ai-collaboration.md          # 与开发助手协作：模式切换（docs/code/data/general）、上下文管理、回滚
+│   ├── login-and-settings.md        # 登录与基础设置：后端地址、账号、环境与模型配置 ✅
+│   ├── configure-datasource.md      # 配置数据源：接入、连接测试、元数据同步、数据集成 ✅
+│   ├── assign-permissions.md        # 分配权限：用户/角色、菜单权限、Ranger 数据权限、项目权限 ✅
+│   ├── dev-workflow.md              # 数据开发全流程：设计 → 代码 → 校验 → 回写发布 → 调度 ✅
+│   ├── query-and-analysis.md        # 用数与问数：数据探索、智能问数、分层选表与 SQL 校验 ✅
+│   ├── asset-and-lineage.md         # 资产与追溯：发布资产读面、表/列级血缘 ✅
+│   └── ai-collaboration.md          # 与开发助手协作：模式边界、上下文、模型切换、回滚 ✅
 ├── specs/                           # 三、规范（长期生效，人与 AI 共同遵守）
 │   ├── warehouse-naming-spec.md     # 库表命名规范 ✅（原 docs-agent-warehouse-naming-spec.md）
 │   ├── code-agent-coding-spec.md    # code-agent 编码规范：SQL / Spark / Flink ✅
+│   ├── design-doc-content-spec.md   # docs-agent 数仓设计文档 2.1–2.7 内容规范 ✅
 │   └── design-doc-template.md       # 数仓设计文档模板（章节结构与口径写法，待写）
 └── images/                          # 教程截图（docs 专用，勿与根 assets/ 混用）
     └── <主题名>/<场景>.png
@@ -89,5 +90,5 @@ docs/
 ## 编写优先级
 
 - **P0（先写）**：advantages 两篇（从根 README 第四节抽出扩写）、guides/quickstart 校对并补镜像地址、guides/dev-workflow、guides/ai-collaboration
-- **P1（次之）**：guides/configure-datasource、guides/assign-permissions、guides/query-and-analysis、specs/ 四篇迁移校对与补写
+- **P1（次之）**：guides/configure-datasource、guides/assign-permissions、guides/query-and-analysis、specs/ 现存规范校对与补写
 - **P2（补全）**：guides/login-and-settings、guides/asset-and-lineage、advantages/demo-metric-writeback 校对、截图补齐
