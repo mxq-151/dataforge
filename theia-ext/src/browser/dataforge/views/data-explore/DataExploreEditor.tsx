@@ -1,29 +1,22 @@
 import React, { useState, useCallback, useRef, useEffect, useMemo } from 'react';
 import Editor, { useMonaco } from '@monaco-editor/react';
-import { AlertTriangle, ClipboardCopy, ClipboardPaste, ClipboardX, Play, ChevronDown, Square } from 'lucide-react';
+import { AlertTriangle, ClipboardCopy, ClipboardPaste, ClipboardX, Play, ChevronDown, Square, Save, SaveAll } from 'lucide-react';
 import ExecutionResultTabs from '../../features/execHistory';
 import type { ResultItem, HistoryItem, TabKey } from '../../features/execHistory';
 import TabBar from '../../components/editor/TabBar';
 import { useDataSourceCache } from '../../contexts/DataSourceContext';
 import { dataExploreService } from '../../services/data-explore-service';
 import type { CodeExecutionResult } from '../../api/codeExecution';
-import { sqlSemspecApi, resolveGuardMode, isWriteSql } from '../../api/sqlSemspec';
-import type { SqlSemspecBlockedPayload, SqlSemspecValidation, SqlGuardSkipInfo } from '../../api/sqlSemspec';
-import type { SemspecMeta } from '../../api/envelope';
-import SqlSemspecIssuesPanel from './SqlSemspecIssuesPanel';
 import { useSqlCompletion } from '../../hooks/useSqlCompletion';
 import { useAuth } from '../../contexts/AuthContext';
 import { useToast } from '../../components/Toast';
 import { initFileSystemAPI } from '../../hooks/useFileSystem';
-import {
-  buildScopedStorageKey,
-  ensureHistoryStore,
-  readHistory,
-  writeHistory,
-  TaskExecutionService,
-  parseSqlStatements
-} from '../../features/execHistory';
+import { TaskExecutionService, parseSqlStatements } from '../../features/execHistory';
 import type { TaskDefinition, TaskItem } from '../../features/execHistory';
+import type { ExecutionHistoryItem, SqlHistoryStore } from './sql-history';
+import type { NotebookTab, NotebookSaveResult } from './notebook-model';
+import { normalizeNotebookName, validateNotebookName } from '../../agent/data-explore-session';
+import { PromptDialog } from '../../../views/explorer-dialogs';
 import { registerAllTextmateLanguages } from '../../services/textmate';
 import './DataExploreEditor.css';
 
@@ -34,44 +27,32 @@ interface QueryResult {
   rowCount: number;
   outputLog?: string;
   sqlSnippet?: string;
-  guardSkip?: SqlGuardSkipInfo;
-}
-
-interface ExecutionHistoryItem {
-  id: string;
-  executionId: string | null;
-  timestamp: Date;
-  duration: number;
-  success: boolean;
-  errorMessage: string | null;
-  sqlSnippet: string;
-  affectedRows: number | null;
-  rowCount: number | null;
-  guardSkip?: SqlGuardSkipInfo;
 }
 
 interface DataExploreEditorProps {
   selectedDataSourceId: number | null;
   onDataSourceChange: (id: number | null) => void;
-  lastFileChangeSeq?: number;
-  lastFileChangePaths?: string[];
-  /** 会话目录列表（会话=标签页），每项为 individual/{timestamp}/user_{user}.sql */
-  sessionDirs?: Array<{ dir: string; filePath: string }>;
-  /** 会话目录版本号（新建/删除会话时递增，驱动标签页同步） */
-  sessionDirsVersion?: number;
-  /** 当前激活工作目录（对应激活标签） */
-  currentDirectory?: string | null;
-  /** 切换工作目录（切换标签） */
-  onSwitchSessionDir?: (dir: string) => void;
-  /** 关闭指定会话目录的文件标签（仅关闭标签，不删会话/目录） */
-  onCloseFile?: (dir: string) => void;
-  /** 会话目录 → 会话标题 映射（标签页显示与任务下拉的会话名称一致） */
-  sessionTitles?: Record<string, string>;
+  /** Notebook 列表：每个 Notebook 对应右侧一个标签页 */
+  notebooks: NotebookTab[];
+  /** 当前激活 Notebook ID */
+  activeNotebookId: string | null;
+  /** 切换 Notebook 标签页 */
+  onSelectNotebook: (id: string) => void;
+  /** 关闭 Notebook 标签页（不删除已保存文件） */
+  onCloseNotebook: (id: string) => void;
+  /** 新建空白 Notebook 草稿标签页 */
+  onCreateNotebook: () => void | Promise<void>;
+  /** 保存已保存 Notebook（覆盖原文件） */
+  onSaveNotebook: (tabId: string, sql: string) => Promise<NotebookSaveResult>;
+  /** 命名保存 Notebook（草稿绑定保存 / 已保存 Notebook 另存为） */
+  onSaveNotebookAs: (tabId: string, name: string, sql: string) => Promise<NotebookSaveResult>;
+  /** 与底部执行历史共用的历史存储 */
+  historyStore: SqlHistoryStore;
 }
 
 // ─── 工具函数 ────────────────────────────────────────────────
 
-/** 已保存到 individual 时间戳目录的默认 SQL（与 backend 新建会话目录写入内容一致） */
+/** 未保存 Notebook 草稿的默认 SQL */
 const DEFAULT_SQL = '-- 输入 SQL 查询语句\nSELECT * FROM users LIMIT 10;';
 
 /**
@@ -139,35 +120,10 @@ function mapTaskToHistoryItem(task: TaskItem): ExecutionHistoryItem {
     success: task.status === 'SUCCESS',
     errorMessage: task.result?.errorMessage ?? null,
     sqlSnippet: snippet.length > 100 ? snippet.slice(0, 100) + '...' : snippet,
+    sql: task.definition.code,
     affectedRows: task.result?.affectedRows ?? null,
-    rowCount: task.result ? computeRowCount(task.result) : null,
-    ...(task.result?.guardSkip ? { guardSkip: task.result.guardSkip } : {})
+    rowCount: task.result ? computeRowCount(task.result) : null
   };
-}
-
-// ─── 执行历史持久化（统一走 features/execHistory，落盘到主进程磁盘） ──
-
-const HISTORY_STORAGE_KEY = 'dataforge_dataexplore_history';
-
-interface SerializedHistoryItem {
-  id: string;
-  executionId: string | null;
-  timestamp: string; // ISO
-  duration: number;
-  success: boolean;
-  errorMessage: string | null;
-  sqlSnippet: string;
-  affectedRows: number | null;
-  rowCount: number | null;
-  guardSkip?: SqlGuardSkipInfo;
-}
-
-/** 把磁盘中的原始记录还原成领域对象（ISO 字符串 → Date） */
-function reviveHistoryItem(raw: unknown): ExecutionHistoryItem | null {
-  if (!raw || typeof raw !== 'object') return null;
-  const item = raw as SerializedHistoryItem;
-  if (typeof item.id !== 'string') return null;
-  return { ...item, timestamp: new Date(item.timestamp) };
 }
 
 // ─── 组件 ────────────────────────────────────────────────────
@@ -175,14 +131,14 @@ function reviveHistoryItem(raw: unknown): ExecutionHistoryItem | null {
 const DataExploreEditor: React.FC<DataExploreEditorProps> = ({
   selectedDataSourceId,
   onDataSourceChange,
-  lastFileChangeSeq,
-  lastFileChangePaths,
-  sessionDirs,
-  sessionDirsVersion,
-  currentDirectory,
-  onSwitchSessionDir,
-  onCloseFile,
-  sessionTitles
+  notebooks,
+  activeNotebookId,
+  onSelectNotebook,
+  onCloseNotebook,
+  onCreateNotebook,
+  onSaveNotebook,
+  onSaveNotebookAs,
+  historyStore
 }) => {
   const { user } = useAuth();
   const toast = useToast();
@@ -193,150 +149,109 @@ const DataExploreEditor: React.FC<DataExploreEditorProps> = ({
     const allowedRoleTypes = ['OPS_ENGINEER', 'DATA_DEV_ENGINEER'];
     return user.roles.some(r => allowedRoleTypes.includes(r.roleType));
   }, [user]);
-  // 每个会话目录的编辑器内容（dir → SQL）
+  // 每个 Notebook 标签页的编辑器内容（tabId → SQL）
   const [sqlContents, setSqlContents] = useState<Record<string, string>>({});
-  // 每个会话目录最近已保存内容（dir → SQL），用于自动保存 diff
+  // 每个 Notebook 最近一次已保存/初始加载内容（tabId → SQL），用于未保存标记
   const lastSavedRef = useRef<Record<string, string>>({});
-  // 每个会话目录对应的 SQL 文件路径（dir → filePath）
-  const sqlFilePathsRef = useRef<Record<string, string>>({});
-  // 始终指向最新的 sqlContents：供 effect 读取当前内容，避免把 sqlContents 放进依赖数组后自我触发
-  const sqlContentsRef = useRef(sqlContents);
-  sqlContentsRef.current = sqlContents;
-  // 已处理过的文件变更（`seq:dir`），防止同一次变更在重新渲染/切换标签时被重复应用
-  const handledFileChangeRef = useRef<string | null>(null);
-  // 本地激活目录（标签即时高亮；与 backend currentDirectory 同步）
-  const [localActiveDir, setLocalActiveDir] = useState<string | null>(null);
+  const [notebookDialog, setNotebookDialog] = useState<{
+    tabId: string;
+    mode: 'draft' | 'saveAs';
+    initialName: string;
+  } | null>(null);
   const [isExecuting, setIsExecuting] = useState(false);
   const [activeResultTab, setActiveResultTab] = useState<TabKey>('results');
   const [queryResults, setQueryResults] = useState<QueryResult[]>([]);
-  const [executionHistory, setExecutionHistory] = useState<ExecutionHistoryItem[]>([]);
   const [runningLogs, setRunningLogs] = useState('');
   const [_currentStatementIndex, setCurrentStatementIndex] = useState(-1);
-  // 本地闸口（角色/单语句限制）错误：红色条，与后端语法/语义规约校验分层展示。
+  // 本地闸口（角色/单语句限制）错误：红色条
   const [localGateError, setLocalGateError] = useState<string | null>(null);
-  // 写场景（整段脚本含写语句）：不做语义规约校验，权限交由 Ranger；仅作中性说明。
-  const [writeScenario, setWriteScenario] = useState(false);
-  // 后端 /sql/validate 结果（语法层 W_PARSE_FAILED + 语义规约规则 R1~R4）。
-  const [semspecValidation, setSemspecValidation] = useState<SqlSemspecValidation | null>(null);
-  const [semspecMeta, setSemspecMeta] = useState<SemspecMeta | undefined>(undefined);
-  // checkPermission hook 拒绝通道（409 E_SQL_SEMSPEC_BLOCKED），与 validate 的 issues 同构。
-  const [semspecBlocked, setSemspecBlocked] = useState<SqlSemspecBlockedPayload | null>(null);
-  const [guardValidating, setGuardValidating] = useState(false);
-  const [guardUnavailable, setGuardUnavailable] = useState<string | null>(null);
-  // 会话内钉定发布版：首次校验取 meta.publishVersion，后续校验/详情显式携带。
-  const pinnedPublishVersionRef = useRef<number | null>(null);
-  const lastBlockedExecutionRef = useRef<string | null>(null);
   const editorRef = useRef<any>(null);
+  const [editorReady, setEditorReady] = useState(false);
   const [cursorPosition, setCursorPosition] = useState({ line: 1, column: 1 });
+  // 编辑器当前是否存在非空选区：存在时执行按钮切换为「执行选中」
+  const [hasSelection, setHasSelection] = useState(false);
+  const ctrlEnterBoundRef = useRef(false);
   const handleExecuteRef = useRef<() => void>(() => {});
 
   // 任务执行服务
   const serviceRef = useRef<TaskExecutionService | null>(null);
-  // 已完成执行的历史累积（服务每次 submitTaskSet 会替换当前任务集，旧记录需要在此保留）
-  const accumulatedHistoryRef = useRef<ExecutionHistoryItem[]>([]);
-  // 记录上次合并的任务集 ID，避免 stop() 触发两次 notify 导致重复追加
-  const lastMergedTaskSetIdRef = useRef<string | null>(null);
   const toastRef = useRef(toast);
   toastRef.current = toast;
-
-  // 执行历史按「后端host + 用户」隔离存储（数据探索为平台级模块，无项目维度）
-  const historyStorageKey = useMemo(() => buildScopedStorageKey(HISTORY_STORAGE_KEY, user?.username || ''), [user?.username]);
-  const historyStorageKeyRef = useRef(historyStorageKey);
-  historyStorageKeyRef.current = historyStorageKey;
-
-  // 首次加载 / 切换 host+用户时：从统一历史库恢复对应作用域的历史
-  useEffect(() => {
-    let cancelled = false;
-    void ensureHistoryStore().then(() => {
-      if (cancelled) return;
-      const stored = readHistory(historyStorageKeyRef.current, reviveHistoryItem);
-      // 按 id 去重：旧版本 generateId 用 Date.now()+Math.random()，同一毫秒内浮点精度
-      // 丢失可能产生重复 id，导致 React 列表 key 重复告警（保留最新记录）
-      const seen = new Set<string>();
-      const deduped = stored.filter(item => {
-        if (seen.has(item.id)) return false;
-        seen.add(item.id);
-        return true;
-      });
-      accumulatedHistoryRef.current = deduped;
-      setExecutionHistory(deduped);
-    });
-    return () => {
-      cancelled = true;
-    };
-  }, [historyStorageKey]);
+  // 服务订阅回调只注册一次，用 ref 读取最新历史存储句柄
+  const historyStoreRef = useRef(historyStore);
+  historyStoreRef.current = historyStore;
 
   const { dataSources, getTablesByDataSourceId, updateTableColumns } = useDataSourceCache();
 
   const [tables, setTables] = useState<any[]>([]);
   const monaco = useMonaco();
 
-  // ── 多标签：激活标签 = backend.currentDirectory，本地切换即时高亮 ──
+  // ── 多标签：激活标签与左侧 Notebook 选中项保持一致 ──
   const activeDir = useMemo(() => {
-    const dirs = sessionDirs || [];
-    // 本地显式切换优先（标签即时高亮，不等后端异步重建连接）
-    if (localActiveDir && dirs.some(d => d.dir === localActiveDir)) return localActiveDir;
-    // 否则跟随后端 currentDirectory
-    if (currentDirectory && dirs.some(d => d.dir === currentDirectory)) return currentDirectory;
-    // 回退到首个会话目录（新建/删除后 currentDirectory 短暂指向已不存在目录时兜底）
-    return dirs[0]?.dir || null;
-  }, [currentDirectory, sessionDirs, localActiveDir]);
+    if (activeNotebookId && notebooks.some(n => n.id === activeNotebookId)) return activeNotebookId;
+    return notebooks[0]?.id || null;
+  }, [activeNotebookId, notebooks]);
 
-  // TabBar 标签模型（标签名 = 会话名称，与会话重命名保持一致；无映射时回退时间戳目录名）
-  const tabs = useMemo(
-    () =>
-      (sessionDirs || []).map(d => {
-        const name = sessionTitles?.[d.dir] || d.dir.split(/[\\/]/).pop() || d.filePath;
-        const content = sqlContents[d.dir];
-        const isModified = content !== undefined && content !== lastSavedRef.current[d.dir];
-        return { id: d.dir, name, path: d.filePath, isModified };
-      }),
-    [sessionDirs, sqlContents, sessionTitles]
+  const activeNotebook = useMemo(
+    () => notebooks.find(n => n.id === activeDir) ?? null,
+    [notebooks, activeDir]
   );
 
-  // 加载指定会话目录内容（尚未加载时），并注册文件路径
-  const loadSqlContent = useCallback(async (dir: string, filePath: string) => {
+  // 切换标签后旧选区失效，重置选中态
+  useEffect(() => {
+    setHasSelection(false);
+  }, [activeDir]);
+
+  // TabBar 标签模型
+  const tabs = useMemo(
+    () =>
+      notebooks.map(n => {
+        const content = sqlContents[n.id];
+        const isModified = content !== undefined && content !== lastSavedRef.current[n.id];
+        return { id: n.id, name: n.name, path: n.filePath ?? '未保存', isModified };
+      }),
+    [notebooks, sqlContents]
+  );
+
+  // 加载指定 Notebook 内容（尚未加载时）
+  const loadNotebookContent = useCallback(async (id: string, filePath: string | null) => {
+    if (!filePath) {
+      setSqlContents(prev => (prev[id] === DEFAULT_SQL ? prev : { ...prev, [id]: DEFAULT_SQL }));
+      lastSavedRef.current[id] = DEFAULT_SQL;
+      return;
+    }
     try {
       const api = await initFileSystemAPI();
-      const encoder = new TextEncoder();
       let text = '';
       if (await api.exists(filePath)) {
         const buf = await api.readFile(filePath);
         text = new TextDecoder().decode(buf);
       }
       const content = text || DEFAULT_SQL;
-      if (!text) {
-        await api.writeFile(filePath, encoder.encode(content));
-      }
-      setSqlContents(prev => (prev[dir] === content ? prev : { ...prev, [dir]: content }));
-      lastSavedRef.current[dir] = content;
+      setSqlContents(prev => (prev[id] === content ? prev : { ...prev, [id]: content }));
+      lastSavedRef.current[id] = content;
     } catch (error) {
-      console.error('[DataExploreEditor] 加载会话文件失败:', error);
-      setSqlContents(prev => (prev[dir] === DEFAULT_SQL ? prev : { ...prev, [dir]: DEFAULT_SQL }));
-      lastSavedRef.current[dir] = DEFAULT_SQL;
+      console.error('[DataExploreEditor] 加载 Notebook 文件失败:', error);
+      setSqlContents(prev => (prev[id] === DEFAULT_SQL ? prev : { ...prev, [id]: DEFAULT_SQL }));
+      lastSavedRef.current[id] = DEFAULT_SQL;
     }
   }, []);
 
-  // 激活目录变化：注册文件路径并加载内容（幂等，已在内存则跳过）
+  // 激活 Notebook 变化：尚未加载内容时读盘 / 初始化草稿
   useEffect(() => {
-    if (!activeDir) return;
-    const dirs = sessionDirs || [];
-    const item = dirs.find(d => d.dir === activeDir);
-    if (!item) return;
-    sqlFilePathsRef.current[activeDir] = item.filePath;
-    if (sqlContents[activeDir] === undefined) {
-      loadSqlContent(activeDir, item.filePath);
-    }
-  }, [activeDir, sessionDirs, sqlContents, loadSqlContent]);
+    if (!activeDir || !activeNotebook) return;
+    if (sqlContents[activeDir] !== undefined) return;
+    void loadNotebookContent(activeDir, activeNotebook.filePath);
+  }, [activeDir, activeNotebook, sqlContents, loadNotebookContent]);
 
-  // 会话目录列表变化：清理已删除会话的缓存内容；新建会话后重置本地激活跟随后端
+  // Notebook 列表变化：清理已关闭 Notebook 的内存缓存
   useEffect(() => {
-    const dirs = new Set((sessionDirs || []).map(d => d.dir));
+    const ids = new Set(notebooks.map(n => n.id));
     setSqlContents(prev => {
       let changed = false;
       const next: Record<string, string> = {};
       for (const k of Object.keys(prev)) {
-        if (dirs.has(k)) {
+        if (ids.has(k)) {
           next[k] = prev[k];
         } else {
           changed = true;
@@ -344,67 +259,10 @@ const DataExploreEditor: React.FC<DataExploreEditorProps> = ({
       }
       return changed ? next : prev;
     });
-    for (const ref of [lastSavedRef.current, sqlFilePathsRef.current]) {
-      for (const k of Object.keys(ref)) {
-        if (!dirs.has(k)) delete ref[k];
-      }
+    for (const k of Object.keys(lastSavedRef.current)) {
+      if (!ids.has(k)) delete lastSavedRef.current[k];
     }
-    setLocalActiveDir(null);
-  }, [sessionDirs]);
-
-  // 每秒自动保存当前激活会话的内容
-  useEffect(() => {
-    if (!activeDir) return;
-    const filePath = sqlFilePathsRef.current[activeDir];
-    if (!filePath) return;
-    const timer = setInterval(async () => {
-      const content = sqlContents[activeDir];
-      if (content === undefined) return;
-      if (content === lastSavedRef.current[activeDir]) return;
-      try {
-        const api = await initFileSystemAPI();
-        await api.writeFile(filePath, new TextEncoder().encode(content));
-        lastSavedRef.current[activeDir] = content;
-      } catch (error) {
-        console.error('[DataExploreEditor] 自动保存失败:', error);
-      }
-    }, 1000);
-    return () => clearInterval(timer);
-  }, [activeDir, sqlContents]);
-
-  // 监听 AI 智能体文件变更，刷新当前激活编辑器内容
-  // 依赖里刻意不含 sqlContents：effect 自身会写 sqlContents，若把它放进依赖，
-  // 每次输入都会重新触发并读盘，导致用户输入被磁盘旧内容回滚、且 lastSaved 被同步后永不落盘。
-  useEffect(() => {
-    if (!activeDir) return;
-    const filePath = sqlFilePathsRef.current[activeDir];
-    if (!lastFileChangeSeq || !lastFileChangePaths?.length || !filePath) return;
-    const normalized = filePath.replace(/\\/g, '/');
-    const isAffected = lastFileChangePaths.some(p => p.replace(/\\/g, '/') === normalized);
-    if (!isAffected) return;
-    // 同一次文件变更（同一 seq + 同一标签）只应用一次
-    const handledKey = `${lastFileChangeSeq}:${activeDir}`;
-    if (handledFileChangeRef.current === handledKey) return;
-    handledFileChangeRef.current = handledKey;
-
-    const targetDir = activeDir;
-    const before = sqlContentsRef.current[targetDir];
-    (async () => {
-      try {
-        const api = await initFileSystemAPI();
-        const buf = await api.readFile(filePath);
-        const text = new TextDecoder().decode(buf);
-        // 读盘期间用户可能继续输入：只有内容确实变化且编辑器内容未被改动时才覆盖
-        const current = sqlContentsRef.current[targetDir];
-        if (text && text !== current && current === before) {
-          setSqlContents(prev => ({ ...prev, [targetDir]: text }));
-          lastSavedRef.current[targetDir] = text;
-        }
-      } catch (error) {
-        console.error('[DataExploreEditor] 刷新文件内容失败:', error);
-      }
-    })();
-  }, [lastFileChangeSeq, lastFileChangePaths, activeDir]);
+  }, [notebooks]);
 
   // SQL 补全（统一使用 useSqlCompletion hook）
   const { setupSQLCompletion, disposeCompletion } = useSqlCompletion({
@@ -482,38 +340,21 @@ const DataExploreEditor: React.FC<DataExploreEditorProps> = ({
       const currentItems = visibleTasks.map(mapTaskToHistoryItem);
 
       if (service.isActive()) {
-        // 执行中：显示当前任务 + 已累积历史
-        setExecutionHistory([...currentItems, ...accumulatedHistoryRef.current]);
+        // 执行中：历史面板实时显示当前任务 + 已累积历史
+        historyStoreRef.current.showLive(currentItems);
 
         // 从已成功的任务中派生查询结果
         const results: QueryResult[] = [];
         for (const task of taskSet.tasks) {
           if (task.status === 'SUCCESS' && task.result) {
             const qr = deriveQueryResult(task);
-            if (qr) results.push({ ...qr, ...(task.result.guardSkip ? { guardSkip: task.result.guardSkip } : {}) });
+            if (qr) results.push(qr);
           }
         }
         setQueryResults(results);
       } else if (taskSet.status !== 'IDLE') {
-        // 后端 checkPermission hook 拒绝：409 + E_SQL_SEMSPEC_BLOCKED，issues 与 validate 同构。
-        const blockedTask = taskSet.tasks.find(t => t.result?.semspecBlock);
-        const blocked = blockedTask?.result?.semspecBlock;
-        if (blocked && lastBlockedExecutionRef.current !== blockedTask!.id) {
-          lastBlockedExecutionRef.current = blockedTask!.id;
-          setSemspecBlocked(blocked);
-          setSemspecValidation(null);
-          setSemspecMeta(undefined);
-          toastRef.current.warning('执行被后端语义规约守卫拒绝：请查看下方校验面板的规则码与建议');
-        }
-
-        // 执行结束：将当前任务合并到累积历史（同个 taskSetId 只合并一次，避免 stop
-        // 触发了 stopInternal + executeAllTasks 结束两次 notify 导致重复）
-        if (currentItems.length > 0 && lastMergedTaskSetIdRef.current !== taskSet.id) {
-          lastMergedTaskSetIdRef.current = taskSet.id;
-          accumulatedHistoryRef.current = [...currentItems, ...accumulatedHistoryRef.current];
-          writeHistory(historyStorageKeyRef.current, accumulatedHistoryRef.current);
-        }
-        setExecutionHistory([...accumulatedHistoryRef.current]);
+        // 执行结束：把当前任务合并到累积历史并落盘（同一 taskSetId 只合并一次）
+        historyStoreRef.current.commit(taskSet.id, currentItems);
 
         // 根据结果切换标签页
         if (taskSet.tasks.length === 1) {
@@ -598,57 +439,9 @@ const DataExploreEditor: React.FC<DataExploreEditorProps> = ({
     [canExecuteNonSelectSql]
   );
 
-  // ─── 语义规约校验（后端唯一规则实现，前端只消费结果）──────────────
-
-  /**
-   * 调后端 /sql/validate。数据源一律取数据源选择框当前值（datasourceName），
-   * 与执行、agent 会话上下文同源。只读探索场景按 §5.4 fail-open：
-   * 校验服务不可用时视为「未做语义规约校验」，放行并给黄色提示。
-   */
-  const runSemspecGuard = useCallback(
-    async (
-      sql: string,
-      datasourceName: string
-    ): Promise<{ validation: SqlSemspecValidation; meta?: SemspecMeta } | null> => {
-      setGuardValidating(true);
-      setGuardUnavailable(null);
-      try {
-        const res = await sqlSemspecApi.validateSql({
-          sql,
-          datasource: datasourceName,
-          ...(pinnedPublishVersionRef.current !== null
-            ? { publishVersion: pinnedPublishVersionRef.current }
-            : {})
-        });
-        setSemspecValidation(res.data);
-        setSemspecMeta(res.meta);
-        const version = res.meta?.publishVersion ?? res.data.publishVersion;
-        if (typeof version === 'number') {
-          pinnedPublishVersionRef.current = version;
-        }
-        return { validation: res.data, ...(res.meta ? { meta: res.meta } : {}) };
-      } catch (error) {
-        const status = (error as { code?: unknown }).code;
-        if (status === 404) {
-          // 无发布基线：后端 404 + E_NO_BASELINE，与“服务不可用”区分展示。
-          setGuardUnavailable('尚未发布语义规约基线');
-          toastRef.current.warning('尚未发布语义规约，本次未做语义规约校验（不代表通过）');
-          return null;
-        }
-        const reason = error instanceof Error ? error.message : String(error);
-        setGuardUnavailable(reason);
-        toastRef.current.warning(`语义规约校验未执行（按未校验处理）：${reason}`);
-        return null;
-      } finally {
-        setGuardValidating(false);
-      }
-    },
-    []
-  );
-
   // ─── 执行 / 停止 ────────────────────────────────────────────
 
-  /** 获取编辑器中选区文本或全部文本 */
+  /** 获取编辑器中选区文本或全部文本（执行用：有选区执行选区） */
   const getEditorSql = useCallback((): string => {
     if (editorRef.current) {
       const selection = editorRef.current.getSelection();
@@ -661,36 +454,85 @@ const DataExploreEditor: React.FC<DataExploreEditorProps> = ({
     return ((activeDir && sqlContents[activeDir]) || '').trim();
   }, [sqlContents, activeDir]);
 
-  /** stale 黄条按钮：只用当前 SQL / 数据源重新校验，不执行。 */
-  const handleRevalidate = useCallback(async () => {
-    const sql = getEditorSql();
-    const datasource = dataSources.find(ds => ds.id === selectedDataSourceId);
-    if (!sql || !datasource) return;
-    await runSemspecGuard(sql, datasource.datasourceName);
-  }, [getEditorSql, dataSources, selectedDataSourceId, runSemspecGuard]);
+  /** 获取编辑器完整内容（保存 Notebook 用，不受选区影响） */
+  const getFullEditorSql = useCallback((): string => {
+    if (editorRef.current) {
+      const model = editorRef.current.getModel();
+      if (model) return model.getValue() || '';
+    }
+    return (activeDir && sqlContents[activeDir]) || '';
+  }, [sqlContents, activeDir]);
 
-  /** 关闭标签页 = 仅关闭该会话目录的文件标签（不删会话/目录，与任务下拉勾选取消等价） */
-  const handleTabClose = useCallback(
-    (id: string) => {
-      onCloseFile?.(id);
+  /** 保存当前 Notebook（未保存草稿会弹出命名对话框） */
+  const handleSaveCurrentNotebook = useCallback(async () => {
+    if (!activeDir) return;
+    if (!activeNotebook?.filePath) {
+      setNotebookDialog({ tabId: activeDir, mode: 'draft', initialName: '' });
+      return;
+    }
+    const sql = getFullEditorSql();
+    const result = await onSaveNotebook(activeDir, sql);
+    if (!result.ok) {
+      toast.error(result.error || '保存 Notebook 失败');
+      return;
+    }
+    lastSavedRef.current[activeDir] = sql;
+    // 触发重渲染，刷新标签的未保存标记
+    setSqlContents(prev => ({ ...prev }));
+  }, [activeDir, activeNotebook, getFullEditorSql, onSaveNotebook, toast]);
+
+  /** 打开命名保存对话框（草稿为保存，已保存 Notebook 为另存为） */
+  const openSaveAsDialog = useCallback(() => {
+    if (!activeDir) return;
+    setNotebookDialog({
+      tabId: activeDir,
+      mode: activeNotebook?.filePath ? 'saveAs' : 'draft',
+      initialName: activeNotebook?.filePath ? activeNotebook.name : ''
+    });
+  }, [activeDir, activeNotebook]);
+
+  const handleNotebookDialogConfirm = useCallback(
+    async (name: string): Promise<{ ok: boolean; error?: string }> => {
+      const dialog = notebookDialog;
+      if (!dialog) return { ok: false, error: '保存参数缺失' };
+      const sql = getFullEditorSql();
+      const result = await onSaveNotebookAs(dialog.tabId, name, sql);
+      if (!result.ok) {
+        return { ok: false, error: result.error };
+      }
+      if (dialog.mode === 'draft') {
+        // 草稿绑定为已保存 Notebook：清除未保存标记
+        lastSavedRef.current[dialog.tabId] = sql;
+        setSqlContents(prev => ({ ...prev }));
+      }
+      setNotebookDialog(null);
+      return { ok: true };
     },
-    [onCloseFile]
+    [notebookDialog, getFullEditorSql, onSaveNotebookAs]
   );
 
-  /** 关闭除指定会话目录外的所有标签页 */
+  /** 关闭标签页 = 仅关闭该 Notebook 标签页（不删磁盘文件） */
+  const handleTabClose = useCallback(
+    (id: string) => {
+      onCloseNotebook(id);
+    },
+    [onCloseNotebook]
+  );
+
+  /** 关闭除指定 Notebook 外的所有标签页 */
   const handleTabCloseOthers = useCallback(
     (id: string) => {
-      (sessionDirs || []).forEach(d => {
-        if (d.dir !== id) onCloseFile?.(d.dir);
+      notebooks.forEach(n => {
+        if (n.id !== id) onCloseNotebook(n.id);
       });
     },
-    [sessionDirs, onCloseFile]
+    [notebooks, onCloseNotebook]
   );
 
   /** 关闭全部标签页 */
   const handleTabCloseAll = useCallback(() => {
-    (sessionDirs || []).forEach(d => onCloseFile?.(d.dir));
-  }, [sessionDirs, onCloseFile]);
+    notebooks.forEach(n => onCloseNotebook(n.id));
+  }, [notebooks, onCloseNotebook]);
 
   /** 统一执行入口：单条/多条语句均通过 TaskExecutionService 提交 */
   const handleExecute = useCallback(async () => {
@@ -701,11 +543,8 @@ const DataExploreEditor: React.FC<DataExploreEditorProps> = ({
     if (!sqlToExecute) return;
 
     setLocalGateError(null);
-    setSemspecBlocked(null);
-    setGuardUnavailable(null);
-    lastBlockedExecutionRef.current = null;
 
-    // ① 本地闸口：角色/单语句限制（与后端语法、语义规约分层展示）
+    // 本地闸口：角色/单语句限制
     const statements = parseSqlStatements(sqlToExecute);
     if (statements.length === 0) {
       toast.warning('未检测到有效的 SQL 语句');
@@ -729,27 +568,6 @@ const DataExploreEditor: React.FC<DataExploreEditorProps> = ({
       return;
     }
 
-    // ② 写场景不做语义规约校验（政策：写语句由 Ranger 在引擎侧鉴权，守卫不拦截）
-    const isWriteScenario = isWriteSql(sqlToExecute);
-    setWriteScenario(isWriteScenario);
-    if (isWriteScenario) {
-      setSemspecValidation(null);
-      setSemspecMeta(undefined);
-      setSemspecBlocked(null);
-      setGuardUnavailable(null);
-    } else {
-      // 只读：后端语义规约校验，issues 面板按规则码分组；error 级 issue 阻止执行
-      const guard = await runSemspecGuard(sqlToExecute, selectedDataSource.datasourceName);
-      if (guard && !guard.validation.ok) {
-        const mode = resolveGuardMode(guard.validation);
-        // observe 观察期只提示不阻断；未知模式按 enforce 处理（不静默放行）。
-        if (mode !== 'observe') {
-          toast.warning('SQL 未通过语义规约校验，已阻止执行；请按 issues 面板修正后重试');
-          return;
-        }
-      }
-    }
-
     const engineType = dataExploreService.resolveEngineType(selectedDataSource.datasourceType);
     const remark = `数据探索 - ${selectedDataSource.datasourceName}`;
 
@@ -766,14 +584,7 @@ const DataExploreEditor: React.FC<DataExploreEditorProps> = ({
     // 清空旧查询结果，提交任务集
     setQueryResults([]);
     service.submitTaskSet(tasks, logs => setRunningLogs(logs));
-  }, [
-    getEditorSql,
-    selectedDataSourceId,
-    dataSources,
-    validateSingleStatement,
-    runSemspecGuard,
-    toast
-  ]);
+  }, [getEditorSql, selectedDataSourceId, dataSources, validateSingleStatement, toast]);
 
   /** 停止执行 */
   const handleCancelExecution = useCallback(() => {
@@ -789,22 +600,34 @@ const DataExploreEditor: React.FC<DataExploreEditorProps> = ({
   const handleEditorMount = useCallback(
     (editor: any) => {
       editorRef.current = editor;
+      setEditorReady(true);
 
       // 监听光标位置变化
       editor.onDidChangeCursorPosition((e: any) => {
         setCursorPosition({ line: e.position.lineNumber, column: e.position.column });
       });
 
-      if (monaco) {
-        try {
-          editor.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.Enter, () => {
-            handleExecuteRef.current();
-          });
-        } catch {}
-      }
+      // 监听选区变化：刷新「执行选中」按钮状态
+      editor.onDidChangeCursorSelection((e: any) => {
+        setHasSelection(!!e?.selection && !e.selection.isEmpty());
+      });
     },
-    [monaco]
+    []
   );
+
+  // Ctrl/Cmd+Enter 执行：monaco 实例与编辑器挂载完成顺序不固定，两者都就绪后注册一次
+  useEffect(() => {
+    const editor = editorRef.current;
+    if (!monaco || !editor || ctrlEnterBoundRef.current) return;
+    try {
+      editor.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.Enter, () => {
+        handleExecuteRef.current();
+      });
+      ctrlEnterBoundRef.current = true;
+    } catch {
+      // monaco 尚未完全就绪时忽略，等待下次依赖变化重试
+    }
+  }, [monaco, editorReady]);
 
   // ─── 右键菜单 ─────────────────────────────────────────────────
 
@@ -948,9 +771,8 @@ const DataExploreEditor: React.FC<DataExploreEditorProps> = ({
   }, []);
 
   const handleClearHistory = useCallback(() => {
-    accumulatedHistoryRef.current = [];
-    setExecutionHistory([]);
-  }, []);
+    historyStore.clear();
+  }, [historyStore]);
 
   const editorOptions = useMemo(
     () => ({
@@ -1047,10 +869,10 @@ const DataExploreEditor: React.FC<DataExploreEditorProps> = ({
                 e.preventDefault();
                 handleExecute();
               }}
-              title="执行查询 (Ctrl+Enter)"
+              title={hasSelection ? '执行选中的 SQL (Ctrl+Enter)' : '执行全部 SQL (Ctrl+Enter)'}
             >
               <Play size={14} />
-              <span>执行</span>
+              <span>{hasSelection ? '执行选中' : '执行'}</span>
             </button>
           )}
         </div>
@@ -1060,8 +882,7 @@ const DataExploreEditor: React.FC<DataExploreEditorProps> = ({
         tabs={tabs}
         activeTabId={activeDir}
         onTabSelect={id => {
-          setLocalActiveDir(id);
-          onSwitchSessionDir?.(id);
+          onSelectNotebook(id);
           // 【临时定位】切换文件名后 300ms 内逐帧采样编辑器区域的白色元素并输出到 console，
           // 用于定位"点击文件名闪白"。定位完成后请删除本段代码。
           const diagStart = performance.now();
@@ -1107,6 +928,7 @@ const DataExploreEditor: React.FC<DataExploreEditorProps> = ({
         onTabClose={handleTabClose}
         onTabCloseOthers={handleTabCloseOthers}
         onTabCloseAll={handleTabCloseAll}
+        onNewTab={onCreateNotebook ? () => void onCreateNotebook() : undefined}
         rootPath=""
       />
 
@@ -1130,45 +952,13 @@ const DataExploreEditor: React.FC<DataExploreEditorProps> = ({
         />
       </div>
 
-      {/* 三层语义之一：本地角色/单语句闸口（红色条，不属于语义规约校验） */}
+      {/* 本地闸口（角色/单语句限制）错误提示 */}
       {localGateError && (
         <div className="de-editor__gate-error" role="alert">
           <AlertTriangle size={13} />
           <span>{localGateError}</span>
         </div>
       )}
-
-      {/* 写场景：不做语义规约校验（中性说明，非拦截提示） */}
-      {writeScenario && (
-        <div className="sql-guard__notice sql-guard__notice--syntax de-editor__write-notice">
-          写语句不做 SQL 语义规约校验，数据权限由 Ranger 在引擎侧控制。
-        </div>
-      )}
-
-      {/* 校验服务不可用（只读探索 fail-open）：黄色提示“未做语义规约校验” */}
-      {guardUnavailable && (
-        <div className="sql-guard__banner sql-guard__banner--stale">
-          <AlertTriangle size={13} />
-          <span>语义规约校验未执行：{guardUnavailable}（本次按未校验处理）</span>
-          <button className="sql-guard__banner-btn" onClick={handleRevalidate} disabled={guardValidating}>
-            重试校验
-          </button>
-        </div>
-      )}
-
-      {/* 三层语义之二/三：后端语法解析 + 语义规约规则 issues（同一面板内按层标注） */}
-      <SqlSemspecIssuesPanel
-        validation={semspecValidation}
-        meta={semspecMeta}
-        blocked={semspecBlocked}
-        validating={guardValidating}
-        onRevalidate={handleRevalidate}
-        onClose={() => {
-          setSemspecValidation(null);
-          setSemspecMeta(undefined);
-          setSemspecBlocked(null);
-        }}
-      />
 
       <ExecutionResultTabs
         isExecuting={isExecuting}
@@ -1182,11 +972,10 @@ const DataExploreEditor: React.FC<DataExploreEditorProps> = ({
           rowCount: r.rowCount,
           sqlSnippet: r.sqlSnippet,
           outputLog: r.outputLog,
-          success: true,
-          ...(r.guardSkip ? { guardSkip: r.guardSkip } : {})
+          success: true
         }))}
         onClearResults={handleClearResults}
-        historyItems={executionHistory.map((item): HistoryItem => ({
+        historyItems={historyStore.history.map((item): HistoryItem => ({
           id: item.id,
           executionId: item.executionId,
           timestamp: item.timestamp,
@@ -1195,8 +984,7 @@ const DataExploreEditor: React.FC<DataExploreEditorProps> = ({
           errorMessage: item.errorMessage,
           sqlSnippet: item.sqlSnippet,
           affectedRows: item.affectedRows,
-          rowCount: item.rowCount,
-          ...(item.guardSkip ? { guardSkip: item.guardSkip } : {})
+          rowCount: item.rowCount
         }))}
         onClearHistory={handleClearHistory}
         onCancelExecution={handleCancelExecution}
@@ -1300,10 +1088,69 @@ const DataExploreEditor: React.FC<DataExploreEditorProps> = ({
                     <span>选中执行</span>
                   </div>
                 )}
+                <div style={{ height: 1, backgroundColor: '#454545', margin: '4px 0' }} />
+                {activeNotebook?.filePath ? (
+                  <>
+                    <div
+                      className="de-editor__context-item"
+                      onMouseDown={e => {
+                        e.preventDefault();
+                        setContextMenu(null);
+                        void handleSaveCurrentNotebook();
+                      }}
+                      style={menuItemStyle}
+                      {...menuItemHover}
+                    >
+                      <Save size={14} />
+                      <span>保存 Notebook</span>
+                    </div>
+                    <div
+                      className="de-editor__context-item"
+                      onMouseDown={e => {
+                        e.preventDefault();
+                        setContextMenu(null);
+                        openSaveAsDialog();
+                      }}
+                      style={menuItemStyle}
+                      {...menuItemHover}
+                    >
+                      <SaveAll size={14} />
+                      <span>另存为 Notebook…</span>
+                    </div>
+                  </>
+                ) : (
+                  <div
+                    className="de-editor__context-item"
+                    onMouseDown={e => {
+                      e.preventDefault();
+                      setContextMenu(null);
+                      openSaveAsDialog();
+                    }}
+                    style={menuItemStyle}
+                    {...menuItemHover}
+                  >
+                    <Save size={14} />
+                    <span>保存 Notebook…</span>
+                  </div>
+                )}
               </>
             );
           })()}
         </div>
+      )}
+
+      {notebookDialog && (
+        <PromptDialog
+          title={notebookDialog.mode === 'saveAs' ? '另存为 Notebook' : '保存 Notebook'}
+          label="Notebook 名称"
+          initialValue={notebookDialog.initialName}
+          confirmText="保存"
+          placeholder="请输入 Notebook 名称"
+          validate={validateNotebookName}
+          renderHint={value => `保存为：individual/${normalizeNotebookName(value)}.sql`}
+          onConfirm={handleNotebookDialogConfirm}
+          onCancel={() => setNotebookDialog(null)}
+        />
       )}
     </main>
   );

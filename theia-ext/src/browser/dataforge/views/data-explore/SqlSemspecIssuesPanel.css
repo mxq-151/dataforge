@@ -349,15 +349,3 @@
   word-break: break-all;
 }
 
-/* ── 编辑器本地闸口红条（角色/单语句限制，非语义规约校验） ── */
-.de-editor__gate-error {
-  flex-shrink: 0;
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  padding: 5px 10px;
-  background-color: #3a1d1d;
-  border-top: 1px solid #7a2b2b;
-  color: #f0a0a0;
-  font-size: 11.5px;
-}

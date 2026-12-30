@@ -108,6 +108,26 @@
   color: #ffffff;
 }
 
+.tab-bar__new-btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  padding: 0 8px;
+  height: 100%;
+  border: none;
+  border-right: 1px solid #3c3c3c;
+  background: transparent;
+  color: #858585;
+  cursor: pointer;
+  transition: all 0.15s;
+}
+
+.tab-bar__new-btn:hover {
+  background-color: #2d2d30;
+  color: #ffffff;
+}
+
 /* 标签页右键菜单 */
 .tab-bar__context-menu {
   position: fixed;

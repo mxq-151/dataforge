@@ -44,6 +44,7 @@ describe('数据探索个人目录自动创建', () => {
   const BASE_DIR = `${HOME}/.dataforge/admin/individual`;
   const dirs = new Set<string>();
   const written: string[] = [];
+  const writtenData = new Map<string, string>();
   let calls: { op: string; path: string }[] = [];
   let entries: { name: string; isDirectory: boolean; isFile: boolean }[] = [];
   let readDirCalls = 0;
@@ -76,6 +77,7 @@ describe('数据探索个人目录自动创建', () => {
           }
           if (op === 'writeFile') {
             written.push(path);
+            writtenData.set(path, Buffer.from(String(args.data ?? ''), 'base64').toString('utf8'));
             dirs.add(path);
             return undefined;
           }
@@ -92,10 +94,21 @@ describe('数据探索个人目录自动创建', () => {
   beforeEach(() => {
     dirs.clear();
     written.length = 0;
+    writtenData.clear();
     calls = [];
     entries = [];
     readDirCalls = 0;
     failBaseMkdir = false;
+  });
+
+  test('新建会话目录可写入指定初始 SQL（从执行历史打开复用）', async () => {
+    const service = createDeSessionService(BASE_DIR, 'admin');
+    const sql = 'SELECT 1 FROM dual;\n';
+
+    const created = await service.createDir(sql);
+
+    assert.ok(created);
+    assert.equal(writtenData.get(created!.filePath), sql);
   });
 
   test('个人目录不存在时 listDirs 先补建再扫描', async () => {
@@ -145,6 +158,7 @@ describe('数据探索个人目录自动创建', () => {
     assert.ok(dirs.has(BASE_DIR));
     assert.ok(dirs.has(created!.dir));
     assert.deepEqual(written, [created!.filePath]);
+    assert.equal(writtenData.get(created!.filePath), DE_DEFAULT_SQL);
     assert.equal(
       calls.filter(call => call.path === BASE_DIR).length,
       1

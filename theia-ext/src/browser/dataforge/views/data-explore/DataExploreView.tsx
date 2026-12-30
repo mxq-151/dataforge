@@ -1,29 +1,45 @@
 import React, { useState, useEffect, useMemo } from 'react';
-import AIPanel from '../../components/ai/AIPanel';
 import DataExploreEditor from './DataExploreEditor';
 import DBTableBrowser from './DBTableBrowser';
 import TableDetail from './TableDetail';
+import NotebookPanel from './NotebookPanel';
+import type { NotebookTab, NotebookSaveResult } from './notebook-model';
 import { useDataSourceCache } from '../../contexts/DataSourceContext';
-
-import type { AgentChatBackend } from '../../components/ai/types';
-import type { LLMModelConfig } from '../../types/agent-backend';
+import { useSqlHistoryStore } from './sql-history';
 
 interface DataExploreViewProps {
-  chatBackend: AgentChatBackend;
-  llmModels?: LLMModelConfig[];
-  /** 基础工作目录（$HOME/.dataforge/{后端host}/{登录用户名}/） */
-  baseWorkspace?: string;
-  /** 数据源选择框当前选中项：状态提升到 DataExploreSlot，与 agent 会话上下文共用。 */
+  /** 数据源选择框当前选中项 */
   selectedDataSourceId: number | null;
   onDataSourceChange: (id: number | null) => void;
+  /** Notebook 列表：每个 Notebook 对应右侧 SQL 编辑器一个标签页 */
+  notebooks: NotebookTab[];
+  /** 当前激活 Notebook ID */
+  activeNotebookId: string | null;
+  /** 点击 Notebook 切换对应标签页 */
+  onSelectNotebook: (id: string) => void;
+  /** 关闭 Notebook 标签页 */
+  onCloseNotebook: (id: string) => void;
+  /** 新建空白 Notebook 草稿 */
+  onCreateNotebook: () => void | Promise<void>;
+  /** 保存已保存 Notebook（覆盖原文件） */
+  onSaveNotebook: (tabId: string, sql: string) => Promise<NotebookSaveResult>;
+  /** 命名保存 Notebook（草稿绑定保存 / 已保存 Notebook 另存为） */
+  onSaveNotebookAs: (tabId: string, name: string, sql: string) => Promise<NotebookSaveResult>;
 }
 
+/**
+ * 数据探索模块视图：左侧 Notebook 列表（每个 Notebook 对应右侧一个标签页），中间 SQL 编辑器，右侧库表浏览器。
+ */
 const DataExploreView: React.FC<DataExploreViewProps> = ({
-  chatBackend,
-  llmModels,
-  baseWorkspace,
   selectedDataSourceId,
-  onDataSourceChange
+  onDataSourceChange,
+  notebooks,
+  activeNotebookId,
+  onSelectNotebook,
+  onCloseNotebook,
+  onCreateNotebook,
+  onSaveNotebook,
+  onSaveNotebookAs
 }) => {
   const { refresh } = useDataSourceCache();
   const [selectedDetailDatasourceId, setSelectedDetailDatasourceId] = useState<number | null>(null);
@@ -31,20 +47,23 @@ const DataExploreView: React.FC<DataExploreViewProps> = ({
   const [selectedDatabaseName, setSelectedDatabaseName] = useState<string>('');
   const [selectedTableName, setSelectedTableName] = useState<string>('');
 
-  // 日志：监控 fileChange 状态传递
-  useEffect(() => {
-    console.log(
-      '[DF::DataExploreView] chatBackend.lastFileChangeSeq=',
-      chatBackend.lastFileChangeSeq,
-      'lastFileChangePaths=',
-      chatBackend.lastFileChangePaths
-    );
-  }, [chatBackend.lastFileChangeSeq, chatBackend.lastFileChangePaths]);
-
   // 打开数据探索模块时加载库表信息
   useEffect(() => {
     refresh();
   }, [refresh]);
+
+  const historyStore = useSqlHistoryStore();
+
+  // 当前激活 Notebook（与右侧激活标签页保持一致）
+  const activeId = useMemo(() => {
+    if (activeNotebookId && notebooks.some(n => n.id === activeNotebookId)) return activeNotebookId;
+    return notebooks[0]?.id ?? null;
+  }, [activeNotebookId, notebooks]);
+
+  const notebookItems = useMemo(
+    () => notebooks.map(n => ({ id: n.id, title: n.name, saved: n.filePath !== null })),
+    [notebooks]
+  );
 
   const handleTableDetail = (datasourceId: number, storageEngine: string, databaseName: string, tableName: string) => {
     setSelectedDetailDatasourceId(datasourceId);
@@ -60,38 +79,28 @@ const DataExploreView: React.FC<DataExploreViewProps> = ({
     setSelectedTableName('');
   };
 
-  // 会话目录 → 会话标题 映射（编辑器标签名与任务下拉的会话名称保持一致）
-  const sessionTitles = useMemo(() => {
-    const map: Record<string, string> = {};
-    (chatBackend.dataExploreTaskFiles || []).forEach(tf => {
-      if (tf.dir && tf.title) map[tf.dir] = tf.title;
-    });
-    return map;
-  }, [chatBackend.dataExploreTaskFiles]);
-
   return (
     <>
-      <AIPanel chatBackend={chatBackend} llmModels={llmModels} moduleId="data-explore" projectId="__data_explore__" />
+      <NotebookPanel
+        notebooks={notebookItems}
+        activeId={activeId}
+        onSelect={onSelectNotebook}
+        onCreate={() => {
+          void onCreateNotebook();
+        }}
+        onClose={onCloseNotebook}
+      />
       <DataExploreEditor
         selectedDataSourceId={selectedDataSourceId}
         onDataSourceChange={onDataSourceChange}
-        lastFileChangeSeq={chatBackend.lastFileChangeSeq}
-        lastFileChangePaths={chatBackend.lastFileChangePaths}
-        sessionDirs={chatBackend.dataExploreDirs}
-        sessionDirsVersion={chatBackend.dataExploreDirsVersion}
-        currentDirectory={chatBackend.currentDirectory}
-        onSwitchSessionDir={dir => {
-          // 点击文件名标签：仅切换对应会话的对话历史，不触发客户端重连/resetState。
-          // 与当前会话相同则跳过，避免清空正在进行的对话消息。
-          const tf = (chatBackend.dataExploreTaskFiles || []).find(t => t.dir === dir);
-          if (!tf) return;
-          if (chatBackend.currentSessionId === tf.sessionId) return;
-          chatBackend.loadSession(tf.sessionId);
-        }}
-        onCloseFile={dir => {
-          chatBackend.dataExploreCloseFile?.(dir);
-        }}
-        sessionTitles={sessionTitles}
+        notebooks={notebooks}
+        activeNotebookId={activeId}
+        onSelectNotebook={onSelectNotebook}
+        onCloseNotebook={onCloseNotebook}
+        onCreateNotebook={onCreateNotebook}
+        onSaveNotebook={onSaveNotebook}
+        onSaveNotebookAs={onSaveNotebookAs}
+        historyStore={historyStore}
       />
       <DBTableBrowser dataSourceId={selectedDataSourceId} onTableDetail={handleTableDetail} />
       <TableDetail

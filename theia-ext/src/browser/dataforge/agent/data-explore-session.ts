@@ -38,8 +38,8 @@ export interface DataExploreSessionService {
   baseDir: string | null;
   /** 扫描 individual/ 下所有时间戳会话目录（最新在前） */
   listDirs: () => Promise<DeSessionDir[]>;
-  /** 新建时间戳会话目录并写入默认 SQL（创建失败返回 null） */
-  createDir: () => Promise<DeSessionDir | null>;
+  /** 新建时间戳会话目录并写入初始 SQL（未提供时写入默认 SQL；创建失败返回 null） */
+  createDir: (initialSql?: string) => Promise<DeSessionDir | null>;
   /** 删除会话目录（目录不存在时忽略） */
   removeDir: (dir: string) => Promise<void>;
 }
@@ -90,7 +90,7 @@ export function createDeSessionService(baseDir: string | null, username: string)
         return [];
       }
     },
-    async createDir() {
+    async createDir(initialSql?: string) {
       // 父级个人目录尚未创建时也一并补齐，保证会话目录落在 individual/ 下
       const root = baseDir;
       if (!root || !(await ensureBaseDir())) {
@@ -102,7 +102,7 @@ export function createDeSessionService(baseDir: string | null, username: string)
         const api = await initFileSystemAPI();
         await api.createDir(dir);
         if (!(await api.exists(filePath))) {
-          await api.writeFile(filePath, new TextEncoder().encode(DE_DEFAULT_SQL));
+          await api.writeFile(filePath, new TextEncoder().encode(initialSql ?? DE_DEFAULT_SQL));
         }
       } catch (err) {
         console.error('[dataExploreSessionService] 创建会话目录失败:', err);
@@ -120,3 +120,109 @@ export function createDeSessionService(baseDir: string | null, username: string)
     }
   };
 }
+
+// ─── 数据探索命名 Notebook 持久化（individual/<名称>.sql，显式保存） ──────────
+
+/** Notebook 名称规范化：去首尾空白与末尾 .sql 后缀 */
+export function normalizeNotebookName(raw: string): string {
+  return raw.trim().replace(/\.sql$/i, '').trim();
+}
+
+/** Notebook 名称校验：返回错误文案；合法返回 undefined */
+export function validateNotebookName(raw: string): string | undefined {
+  const name = normalizeNotebookName(raw);
+  if (!name) return '请输入 Notebook 名称';
+  if (name.length > 80) return 'Notebook 名称不能超过 80 个字符';
+  if (/[\\/:*?"<>|]/.test(name)) return 'Notebook 名称不能包含 \\ / : * ? " < > | 等字符';
+  if (name === '.' || name === '..') return 'Notebook 名称无效';
+  return undefined;
+}
+
+export interface NotebookFile {
+  /** Notebook 名称（不含 .sql 扩展名） */
+  name: string;
+  /** 磁盘文件路径 individual/<name>.sql */
+  filePath: string;
+}
+
+export type NotebookSaveResult =
+  | { ok: true; notebook: NotebookFile }
+  | { ok: false; error: string };
+
+export interface NotebookService {
+  baseDir: string | null;
+  /** 列出已保存的 Notebook（individual/ 下 .sql 文件，按名称排序） */
+  list: () => Promise<NotebookFile[]>;
+  /** 新建 Notebook 文件（同名文件已存在时失败） */
+  create: (name: string, sql: string) => Promise<NotebookSaveResult>;
+  /** 覆盖保存已有 Notebook 文件 */
+  update: (filePath: string, sql: string) => Promise<{ ok: true } | { ok: false; error: string }>;
+}
+
+export function createNotebookService(baseDir: string | null): NotebookService {
+  const ensureBaseDir = async (): Promise<boolean> => {
+    if (!baseDir) return false;
+    try {
+      const api = await initFileSystemAPI();
+      if (!(await api.exists(baseDir))) {
+        await api.createDir(baseDir);
+      }
+      return true;
+    } catch (err) {
+      console.warn('[notebookService] 创建个人目录失败:', baseDir, err);
+      return false;
+    }
+  };
+
+  return {
+    baseDir,
+    async list() {
+      if (!baseDir || !(await ensureBaseDir())) {
+        return [];
+      }
+      try {
+        const api = await initFileSystemAPI();
+        const entries = await api.readDir(baseDir);
+        const files: NotebookFile[] = [];
+        for (const entry of entries) {
+          if (!entry.isFile || !entry.name) continue;
+          if (!/\.sql$/i.test(entry.name)) continue;
+          const name = entry.name.replace(/\.sql$/i, '');
+          files.push({ name, filePath: joinPath(baseDir, entry.name) });
+        }
+        return files.sort((a, b) => a.name.localeCompare(b.name));
+      } catch {
+        return [];
+      }
+    },
+    async create(name, sql) {
+      const invalid = validateNotebookName(name);
+      if (invalid) return { ok: false, error: invalid };
+      const normalized = normalizeNotebookName(name);
+      if (!baseDir || !(await ensureBaseDir())) {
+        return { ok: false, error: '无法访问个人工作目录' };
+      }
+      const filePath = joinPath(baseDir, `${normalized}.sql`);
+      try {
+        const api = await initFileSystemAPI();
+        if (await api.exists(filePath)) {
+          return { ok: false, error: `已存在同名 Notebook「${normalized}」` };
+        }
+        await api.writeFile(filePath, new TextEncoder().encode(sql));
+        return { ok: true, notebook: { name: normalized, filePath } };
+      } catch (err) {
+        return { ok: false, error: err instanceof Error ? err.message : String(err) };
+      }
+    },
+    async update(filePath, sql) {
+      try {
+        const api = await initFileSystemAPI();
+        await api.writeFile(filePath, new TextEncoder().encode(sql));
+        return { ok: true };
+      } catch (err) {
+        return { ok: false, error: err instanceof Error ? err.message : String(err) };
+      }
+    }
+  };
+}
+

@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { X, Circle, XCircle, Layers, XOctagon } from 'lucide-react';
+import { X, Circle, XCircle, Layers, XOctagon, Plus } from 'lucide-react';
 import { toRelativePath } from '../../utils/pathUtils';
 import './TabBar.css';
 
@@ -20,6 +20,8 @@ interface TabBarProps {
   onTabCloseOthers?: (id: string) => void;
   /** 关闭全部标签 */
   onTabCloseAll?: () => void;
+  /** 新建标签回调（传入时在标签栏末尾显示 + 按钮） */
+  onNewTab?: () => void;
   rootPath?: string;
 }
 
@@ -36,7 +38,7 @@ const getRelativePath = (fullPath: string, rootPath?: string): string => {
   return toRelativePath(fullPath, rootPath);
 };
 
-const TabBar: React.FC<TabBarProps> = ({ tabs, activeTabId, onTabSelect, onTabClose, onTabCloseOthers, onTabCloseAll, rootPath }) => {
+const TabBar: React.FC<TabBarProps> = ({ tabs, activeTabId, onTabSelect, onTabClose, onTabCloseOthers, onTabCloseAll, onNewTab, rootPath }) => {
   const [menu, setMenu] = useState<TabContextMenu | null>(null);
   const menuRef = useRef<HTMLDivElement>(null);
   // 记录为规避视口溢出已校正过的位置，避免重复校正触发 setState 循环
@@ -139,6 +141,11 @@ const TabBar: React.FC<TabBarProps> = ({ tabs, activeTabId, onTabSelect, onTabCl
             </button>
           </div>
         ))}
+        {onNewTab && (
+          <button type="button" className="tab-bar__new-btn" onClick={onNewTab} title="新建 SQL 标签" aria-label="新建 SQL 标签">
+            <Plus size={13} />
+          </button>
+        )}
       </div>
 
       {menu && (

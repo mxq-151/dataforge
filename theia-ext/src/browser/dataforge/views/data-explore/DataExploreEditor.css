@@ -658,10 +658,15 @@
   background-color: #2a2d2e !important;
 }
 
-/* 写场景中性说明：不做 SQL 语义规约校验，权限由 Ranger 控制（非拦截提示） */
-.de-editor__write-notice {
+/* 本地闸口红条（角色/单语句限制） */
+.de-editor__gate-error {
   flex-shrink: 0;
-  margin: 0;
-  border-radius: 0;
-  border-left-width: 2px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 10px;
+  background-color: #3a1d1d;
+  border-top: 1px solid #7a2b2b;
+  color: #f0a0a0;
+  font-size: 11.5px;
 }
