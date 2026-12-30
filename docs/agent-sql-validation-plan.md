@@ -324,6 +324,8 @@ public CorpusParseResult dryRun(StorageBindingCorpusService.UploadRequest reques
 
 ## 5. code-agent 接入与门禁（Phase 3 已落地）
 
+> 现状说明：code-agent 侧 `sandbox_corpusPrecheck` 工具与提交门禁语料回执已移除；语料预检仅保留在 docs-agent 的 validate/finalize 链路（后端 `/api/semspec/binding/corpus/dry-run`）。以下为原 Phase 3 实现记录。
+
 > 实现位置：`dsh-agent/src/core/code/corpus-precheck.ts`（语料收集/工作区哈希/摘要压缩/回执）、`dsh-agent/src/plugins/df-code-mode/index.ts` 的 `sandbox_corpusPrecheck`、`dsh-agent/src/core/code/verification.ts` + `dsh-agent/src/core/vds/store.ts` 的灰度回执门禁；灰度开关：配置 `corpusPrecheckRequired: true`（或 `corpusPrecheck: true` / 环境变量 `DATAFORGE_CORPUS_PRECHECK_REQUIRED=1`），仅对 `.sql` 代码提交生效。
 
 ### 5.1 新增工具 `sandbox_corpusPrecheck`（已实现）

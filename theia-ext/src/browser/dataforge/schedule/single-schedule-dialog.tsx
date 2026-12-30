@@ -43,6 +43,8 @@ export interface SingleScheduleDialogProps {
   /** 角色准入：生产 */
   canSubmitProd?: boolean;
   onLog: (level: 'INFO' | 'WARN' | 'ERROR' | 'OK', text: string) => void;
+  /** 提交成功后的回调（记录设计文档/代码 MD5 基线） */
+  onSubmitted?: () => void | Promise<void>;
   close: () => void;
 }
 
@@ -84,6 +86,7 @@ export const SingleScheduleDialog: React.FC<SingleScheduleDialogProps> = ({
   canSubmitSchedule = true,
   canSubmitProd = true,
   onLog,
+  onSubmitted,
   close
 }) => {
   const catalog = useDsCatalog(api, projectName, projectCode);
@@ -528,6 +531,7 @@ export const SingleScheduleDialog: React.FC<SingleScheduleDialogProps> = ({
           throw new Error(`更新工作流失败：code=${updateRes.code}，msg=${updateRes.msg || '(空)'}`);
         }
         onLog('OK', `[schedule] 单任务已更新工作流 ${workflowDefinition.name}（code=${existingWorkflow.code}），任务 ${taskName}`);
+        await onSubmitted?.();
         setSuccessInfo({ projectName: project.name, workflowName: workflowDefinition.name });
         setStep('success');
         return;
@@ -547,6 +551,7 @@ export const SingleScheduleDialog: React.FC<SingleScheduleDialogProps> = ({
         throw new Error(`创建工作流失败：code=${createRes.code}，msg=${createRes.msg || '(空)'}`);
       }
       onLog('OK', `[schedule] 单任务已提交工作流 ${workflowName}，任务 ${taskName}`);
+      await onSubmitted?.();
       setSuccessInfo({ projectName: project.name, workflowName });
       setStep('success');
     } catch (err) {
@@ -573,7 +578,8 @@ export const SingleScheduleDialog: React.FC<SingleScheduleDialogProps> = ({
     headerDeps,
     taskName,
     file.path,
-    onLog
+    onLog,
+    onSubmitted
   ]);
 
   const envHint = shouldInjectLineage(deployEnv)

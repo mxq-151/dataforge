@@ -545,6 +545,66 @@ describe("DataForge designDoc 输入门禁", () => {
     expect(noBase.data?.delta).toMatchObject({ hasChanges: false, metrics: [] })
   })
 
+  it("设计文档同一轮多次写入后 delta 以修改前基线对比，消费后推进基线", async () => {
+    const codeAgent = { id: acpId, session: { id: acpId, header: { id: acpId, cwd: root } } }
+    const docPath = "docs/DELTA2/DELTA2_数仓设计.md"
+    const absolute = path.join(root, docPath)
+    fs.mkdirSync(path.dirname(absolute), { recursive: true })
+    const baseModel = emptyDesignDocModel()
+    const baseDocument = createDocumentFromDesignDocModel(baseModel, "DELTA2")
+    fs.writeFileSync(absolute, baseDocument, "utf8")
+    const seedStore = new VdsStore({ layout: workspaceLayout(root) })
+    seedStore.ensureVersioned(docPath)
+
+    const metricItem = (code: string) => ({
+      code,
+      name: `指标 ${code}`,
+      fields: {
+        definition: `${code}：按订单计数（COUNT(order_id)）`,
+        unit: "件",
+        metricGrain: "订单",
+        sourceTable: "olist_ods.olist_orders",
+        additivity: "additive",
+        remark: `${code} 备注`,
+      },
+    })
+    const firstModel = emptyDesignDocModel()
+    firstModel.indicators = [metricItem("delta_metric_a")]
+    const afterFirst = createDocumentFromDesignDocModel(firstModel, "DELTA2")
+    seedStore.appendManagedDocVersion(docPath, baseDocument, afterFirst, { author: "agent" })
+    const secondModel = emptyDesignDocModel()
+    secondModel.indicators = [metricItem("delta_metric_a"), metricItem("delta_metric_b")]
+    const afterSecond = createDocumentFromDesignDocModel(secondModel, "DELTA2")
+    seedStore.appendManagedDocVersion(docPath, afterFirst, afterSecond, { author: "agent" })
+    seedStore.index.close()
+    fs.writeFileSync(absolute, afterSecond, "utf8")
+
+    const pack = async () => (await host.call("code_taskPackage", { task: "多写盘增量", designDoc: docPath }, codeAgent)) as {
+      ok: boolean
+      data?: { delta?: { hasChanges: boolean; metrics: Array<{ code: string; status: string }> } }
+    }
+    const first = await pack()
+    expect(first.ok).toBe(true)
+    expect(first.data?.delta?.metrics).toEqual(expect.arrayContaining([
+      expect.objectContaining({ code: "delta_metric_a", status: "added" }),
+      expect.objectContaining({ code: "delta_metric_b", status: "added" }),
+    ]))
+
+    const repeated = await pack()
+    expect(repeated.data?.delta?.hasChanges).toBe(false)
+
+    const nextStore = new VdsStore({ layout: workspaceLayout(root) })
+    const thirdModel = emptyDesignDocModel()
+    thirdModel.indicators = [metricItem("delta_metric_a"), metricItem("delta_metric_b"), metricItem("delta_metric_c")]
+    const afterThird = createDocumentFromDesignDocModel(thirdModel, "DELTA2")
+    nextStore.appendManagedDocVersion(docPath, afterSecond, afterThird, { author: "agent" })
+    nextStore.index.close()
+    fs.writeFileSync(absolute, afterThird, "utf8")
+
+    const third = await pack()
+    expect(third.data?.delta?.metrics).toEqual([expect.objectContaining({ code: "delta_metric_c", status: "added" })])
+  })
+
   it("code_scaffold：args.datasource 空白回退会话数据源；引擎缺失报 E_ENGINE_REQUIRED", async () => {
     const codeAgent = { id: acpId, session: { id: acpId, header: { id: acpId, cwd: root } } }
     const docPath = "docs/ORDER/ORDER_数仓设计.md"

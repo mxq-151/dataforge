@@ -82,6 +82,27 @@ export function loadPreviousDesignDocModel(vds: VdsStore, docPath: string, curre
   return null
 }
 
+/**
+ * 设计文档变更基线模型（供 code delta 使用）：
+ * 优先取首次写入时记录的修改前快照（同一轮多次写盘共享同一基线，code 侧消费后推进）；
+ * 未记录基线（历史工作区/直接手改）时回退到版本链上一个可解析快照。
+ */
+export function loadDesignDeltaBaselineModel(vds: VdsStore, docPath: string, currentDocument: string): DesignDocModel | null {
+  const baselineVersion = vds.designDocBaselineVersion(docPath)
+  if (baselineVersion !== undefined) {
+    try {
+      const text = vds.versionText(docPath, baselineVersion)
+      const parsed = parseDesignDocModel(text)
+      if (parsed.layout === "merged-v2" && !parsed.issues.some(issue => issue.severity === "error")) {
+        return parsed.model
+      }
+    } catch {
+      // 基线快照不可用时回退版本链。
+    }
+  }
+  return loadPreviousDesignDocModel(vds, docPath, currentDocument)
+}
+
 export function emptyDesignDocModel(): DesignDocModel {
   return {
     schemaVersion: DESIGN_DOC_SCHEMA_VERSION,

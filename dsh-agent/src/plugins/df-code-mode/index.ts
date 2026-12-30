@@ -13,7 +13,6 @@ import { buildTaskPackage, cleaningRuleMeta, type CleaningRuleMeta } from "../..
 import { COMMON_CODE_PROMPT, buildEngineGuidance, resolveEngineVariant } from "../../core/code/engine-specs"
 import { buildDesignDelta } from "../../core/code/delta"
 import { buildIncrementalPlan, type IncrementalExpectedCleaning, type IncrementalExpectedQuality } from "../../core/code/incremental"
-import { collectCorpusWorkspace, summarizeCorpusPrecheck } from "../../core/code/corpus-precheck"
 import { arrayOf, defineTool, lineRange, num, objSchema, registerTools, str } from "../../sdk/define-tool"
 import type { DshContext, DshPlugin } from "../../sdk/types"
 import { sessionConfig, sessionGateway, sessionStore, workspaceForCurrentCall } from "../../runtime/session-runtime"
@@ -25,7 +24,7 @@ import { hasDataForgeRuntime, sessionContextForAgent } from "../../sdk/session-c
 import { resolveInsideWorkspace } from "../../shared/workspace-paths"
 import {
   DesignDocModelError,
-  loadPreviousDesignDocModel,
+  loadDesignDeltaBaselineModel,
   readDesignDocDocument,
 } from "../../core/design-doc-model/store"
 import { normalizeCleaningAction, type DesignDocModel, type WarehouseDesign } from "@dataforge/contracts"
@@ -128,9 +127,12 @@ export function apply(ctx: DshContext, config?: Record<string, unknown>): void {
           throw new Error("E_DESIGN_MISSING: 设计文档模型有交付对象但缺少 design.tableMappings；请先在 docs 轮执行 docs_designDoc operation=design 定义分层与物理表映射")
         }
         const previousModel = designSource
-          ? loadPreviousDesignDocModel(store, args.designDoc!, designSource.document)
+          ? loadDesignDeltaBaselineModel(store, args.designDoc!, designSource.document)
           : null
         const delta = buildDesignDelta(designDocModel ?? null, previousModel)
+        if (designSource && args.designDoc) {
+          store.advanceDesignDocBaseline(args.designDoc, designSource.document)
+        }
         const tableIdBare = args.tableId ? bareTableOf(args.tableId) : ""
         const mappedEngine = tableIdBare
           ? modelDesign?.tableMappings?.find((mapping) =>
@@ -619,30 +621,6 @@ export function apply(ctx: DshContext, config?: Record<string, unknown>): void {
         })
         recordSandbox(args.dqFile, "dq", result, args.ruleId)
         return ok(result)
-      },
-    }),
-    defineTool<{ paths?: string[]; designDocPath?: string; filePath?: string; maxDetails?: number }>({
-      name: "sandbox_corpusPrecheck",
-      description: "工作区语料预检（后端权威 dry-run，只读不落库）：收集 docs/ddl/sql/functions 语料并返回按错误码/文件聚合的诊断摘要与修复提示；记录工作区级回执供 SQL/DDL 提交门禁核验；可按 filePath 查看该文件全部诊断（上限 500）",
-      parameters: objSchema({ paths: arrayOf(str), designDocPath: str, filePath: str, maxDetails: num }, []),
-      execute: async (args) => {
-        const input = (args ?? {}) as { paths?: string[]; designDocPath?: string; filePath?: string; maxDetails?: number }
-        const collection = collectCorpusWorkspace(cfg.workspaceRoot, {
-          ...(Array.isArray(input.paths) ? { paths: input.paths } : {}),
-          ...(input.designDocPath ? { designDocPath: input.designDocPath } : {}),
-        })
-        const response = await gateway.client.dryRunCorpus({
-          files: collection.files.map((file) => ({ path: file.path, content: file.content })),
-          ...(collection.designDocPath ? { designDocPath: collection.designDocPath } : {}),
-        })
-        const summary = summarizeCorpusPrecheck(response, collection, {
-          ...(input.filePath ? { filePath: input.filePath } : {}),
-          ...(typeof input.maxDetails === "number"
-            ? { maxDetails: input.maxDetails }
-            : input.filePath ? { maxDetails: 500 } : {}),
-        })
-        store.recordCorpusPrecheckReceipt(summary.receipt)
-        return ok(summary)
       },
     }),
     defineTool<{ file: string }>({

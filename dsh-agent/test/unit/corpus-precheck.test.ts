@@ -7,13 +7,8 @@ import {
   computeCorpusWorkspaceHash,
   isAllowedCorpusPath,
   summarizeCorpusPrecheck,
-  type CorpusPrecheckReceipt,
   type CorpusPrecheckResponse,
 } from "../../src/core/code/corpus-precheck"
-import { evaluateCodeCommitGate } from "../../src/core/code/verification"
-import { VdsStore } from "../../src/core/vds/store"
-import { fingerprint } from "../../src/core/vds/fingerprint"
-import { workspaceLayout } from "../../src/sdk/workspace"
 
 let root: string
 
@@ -40,36 +35,6 @@ function seedWorkspace(): void {
   write("functions/hive/custom_fn.sql", "-- function\n")
   write("sql/not_engine/ignored.sql", "-- should be filtered\n")
   write("ddl/notes.txt", "ignored\n")
-}
-
-function baseGateInput(overrides?: Partial<Parameters<typeof evaluateCodeCommitGate>[0]>) {
-  return {
-    file: "sql/hive/dwd/dwd_order.sql",
-    contentHash: "h1",
-    filePublish: 12,
-    pinnedPublishVersion: 12,
-    records: [
-      { file: "sql/hive/dwd/dwd_order.sql", kind: "dryrun" as const, ok: true, verified: true, contentHash: "h1", recordedAt: "t" },
-      { file: "sql/hive/dwd/dwd_order.sql", kind: "test" as const, ok: true, verified: true, contentHash: "h1", rows: 1, recordedAt: "t" },
-    ],
-    staleEntities: [],
-    isQuality: false,
-    ...overrides,
-  }
-}
-
-function validReceipt(overrides?: Partial<CorpusPrecheckReceipt>): CorpusPrecheckReceipt {
-  return {
-    schemaVersion: "corpus-precheck/v1",
-    workspaceHash: "sha256:workspace",
-    parserVersion: "sqlparse-v3.0.0",
-    snapshotHash: "snap",
-    status: "OK",
-    errorCount: 0,
-    warningCount: 0,
-    recordedAt: "2026-12-25T00:00:00.000Z",
-    ...overrides,
-  }
 }
 
 describe("语料收集与工作区哈希", () => {
@@ -159,111 +124,5 @@ describe("预检诊断摘要", () => {
     expect(onlyFile.details).toHaveLength(2)
     expect(onlyFile.details.every((detail) => detail.filePath === "sql/hive/order_quality/q_order.sql")).toBe(true)
     expect(onlyFile.truncated).toBe(false)
-  })
-})
-
-describe("提交门禁：语料预检回执", () => {
-  it("缺失 / 哈希不匹配 / 预检失败 / parserVersion 不匹配 / 通过", () => {
-    expect(evaluateCodeCommitGate(baseGateInput()).ok).toBe(true)
-
-    const missing = evaluateCodeCommitGate(baseGateInput({
-      corpusPrecheck: { required: true, workspaceHash: "sha256:workspace", receipt: null },
-    }))
-    expect(missing.ok).toBe(false)
-    expect(missing.issues.map((issue) => issue.code)).toContain("VDS_GATE_CORPUS_PRECHECK_MISSING")
-
-    const stale = evaluateCodeCommitGate(baseGateInput({
-      corpusPrecheck: { required: true, workspaceHash: "sha256:changed", receipt: validReceipt() },
-    }))
-    expect(stale.issues.map((issue) => issue.code)).toContain("VDS_GATE_CORPUS_PRECHECK_FAILED")
-
-    const rejected = evaluateCodeCommitGate(baseGateInput({
-      corpusPrecheck: {
-        required: true,
-        workspaceHash: "sha256:workspace",
-        receipt: validReceipt({ status: "REJECTED", errorCount: 1 }),
-      },
-    }))
-    expect(rejected.issues.map((issue) => issue.code)).toContain("VDS_GATE_CORPUS_PRECHECK_FAILED")
-
-    const versionMismatch = evaluateCodeCommitGate(baseGateInput({
-      corpusPrecheck: {
-        required: true,
-        workspaceHash: "sha256:workspace",
-        receipt: validReceipt(),
-        expectedParserVersion: "sqlparse-v4.0.0",
-      },
-    }))
-    expect(versionMismatch.issues.map((issue) => issue.code)).toContain("VDS_GATE_CORPUS_PRECHECK_FAILED")
-
-    const passed = evaluateCodeCommitGate(baseGateInput({
-      corpusPrecheck: { required: true, workspaceHash: "sha256:workspace", receipt: validReceipt() },
-    }))
-    expect(passed.ok).toBe(true)
-    expect(passed.issues).toEqual([])
-  })
-
-  it("VdsStore 灰度开启后：SQL 提交缺/错回执被拒，正确回执放行；JVM 代码不要求语料回执", () => {
-    const store = new VdsStore({
-      layout: workspaceLayout(root),
-      corpusPrecheckRequired: () => true,
-    })
-    const file = "sql/hive/dwd_db/dwd_gate.sql"
-    const content = [
-      "/*",
-      " * @备注: 目标表 dwd_db.dwd_gate：测试",
-      " * @引擎: hive",
-      " * @依赖: 无",
-      " * @程序参数: 无",
-      " * @数据源: olist_hive_prod",
-      " */",
-      "-- @segment header",
-      "-- @publish: 12",
-      "-- @entity: dwd_db.dwd_gate",
-      "-- @layer: dwd",
-      "",
-      "-- @segment main",
-      "SELECT 1;",
-    ].join("\n")
-    store.newCodeFile(file, content)
-    const outline = store.codeOutline(file)
-    const main = outline.segments.find((segment) => segment.blockId.endsWith("#main"))!
-    const block = store.readBlock(main.blockId)
-    const lineIndex = block.lines.findIndex((line) => line.trim() === "SELECT 1;")
-    const lineStart = block.lineStart + lineIndex
-    store.patchCode(file, [{
-      blockId: main.blockId,
-      op: "replace",
-      lineStart,
-      lineEnd: lineStart,
-      oldFingerprint: fingerprint(block.lines[lineIndex]!),
-      newContent: ["SELECT 2;"],
-    }])
-    const contentHash = fingerprint(store.readArtifact(file))
-    store.recordVerification({ file, kind: "dryrun", ok: true, verified: true, contentHash, recordedAt: "t" })
-    store.recordVerification({ file, kind: "test", ok: true, verified: true, contentHash, rows: 1, recordedAt: "t" })
-
-    const reject = (): string[] => {
-      try {
-        store.commitVersion(file, { author: "agent", publishVersion: 12 })
-        return []
-      } catch (error) {
-        const failure = error as { code?: string; details?: { issues?: Array<{ code: string }> } }
-        expect(failure.code).toBe("VDS_COMMIT_GATE_FAILED")
-        return (failure.details?.issues ?? []).map((issue) => issue.code)
-      }
-    }
-
-    expect(reject()).toContain("VDS_GATE_CORPUS_PRECHECK_MISSING")
-
-    store.recordCorpusPrecheckReceipt(validReceipt({ workspaceHash: "sha256:stale" }))
-    expect(reject()).toContain("VDS_GATE_CORPUS_PRECHECK_FAILED")
-
-    store.recordCorpusPrecheckReceipt(validReceipt({ workspaceHash: "sha256:workspace", status: "REJECTED", errorCount: 2 }))
-    expect(reject()).toContain("VDS_GATE_CORPUS_PRECHECK_FAILED")
-
-    store.recordCorpusPrecheckReceipt(validReceipt({ workspaceHash: computeCorpusWorkspaceHash(root) }))
-    const node = store.commitVersion(file, { author: "agent", publishVersion: 12 })
-    expect(node.version).toBe(2)
   })
 })

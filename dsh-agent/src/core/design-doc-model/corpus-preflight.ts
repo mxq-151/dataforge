@@ -1,6 +1,6 @@
 /** docs-agent 定稿语料预检：调用后端只读 corpus dry-run，把诊断映射回设计文档条目。
  *
- * - 与 code-agent `sandbox_corpusPrecheck` 复用同一语料收集与去重/定位规则；
+ * - 复用 code-agent 同一语料收集与去重/定位规则；
  * - 诊断 code 经 contracts `diagnostic-codes` 映射为本地规范码并保留 backendCode；
  * - relatedCode 命中模型指标/清洗/质检编码时回填 itemType（indicators/cleaningRules/qualityRules），
  *   否则按 backendCode 前缀归类，剩余通用 SQL/DDL 诊断归到 `artifacts`（itemRef=filePath）；

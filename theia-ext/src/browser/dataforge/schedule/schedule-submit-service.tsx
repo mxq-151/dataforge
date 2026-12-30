@@ -2,6 +2,7 @@ import * as React from '@theia/core/shared/react';
 import { injectable, inject } from '@theia/core/shared/inversify';
 import { FileService } from '@theia/filesystem/lib/browser/file-service';
 import { URI } from '@theia/core/lib/common/uri';
+import { MessageService } from '@theia/core/lib/common/message-service';
 import { DataforgeService } from '../../dataforge-service';
 import { readAgentConfig } from '../services/agent-config';
 import { createRealDolphinSchedulerApi } from '../api/dolphinscheduler';
@@ -14,6 +15,8 @@ import { readSessionUser } from '../contexts/AuthContext';
 import { canSubmitProdSchedule, canSubmitSchedule } from '../utils/roleAccess';
 import { classifyScheduleFile, SUBMITTABLE_EXT } from './gate';
 import { shouldSkipDirectory } from '../services/projectLayout';
+import { checkDesignCodeChange, recordDesignCodeSnapshot } from './design-code-sync';
+import { designCodeChangeMessage } from './design-code-md5';
 
 /** 递归扫描时跳过的目录 */
 const SKIP_DIRS = new Set(['node_modules', 'target', 'build', 'dist', '.git']);
@@ -29,6 +32,9 @@ export class ScheduleSubmitService {
 
   @inject(DataforgeService)
   protected readonly dataforge: DataforgeService;
+
+  @inject(MessageService)
+  protected readonly messages: MessageService;
 
   /** 文件/文件夹右键 → 提交调度弹窗（真实 DolphinScheduler） */
   async open(mode: 'file' | 'folder', targetPath: string): Promise<void> {
@@ -47,6 +53,21 @@ export class ScheduleSubmitService {
 
     const project = this.dataforge.selectedProject;
     const projectRoot = this.dataforge.projectWorkspaceRoot ?? this.dataforge.workspaceRoot ?? '';
+    // 提交前用 MD5 对比检测设计文档是否变更：不依赖语义校验，只要设计文档 MD5 变了就提醒用户校验代码。
+    if (projectRoot) {
+      try {
+        const change = await checkDesignCodeChange(this.fileService, projectRoot);
+        const notice = designCodeChangeMessage(change);
+        if (notice) {
+          const action = await this.messages.warn(notice, '我已校验，继续提交', '取消');
+          if (action !== '我已校验，继续提交') {
+            return;
+          }
+        }
+      } catch {
+        // MD5 检测失败不阻断提交调度
+      }
+    }
     // 角色准入与原项目一致：灰度/测试需数据开发工程师及以上，生产仅运维/超管
     const user = await readSessionUser();
     const allowSchedule = canSubmitSchedule(user);
@@ -79,6 +100,7 @@ export class ScheduleSubmitService {
             readJarBytes={path => this.readJarBytes(path)}
             openlineageTransportUrl={(config as { openlineageTransportUrl?: string }).openlineageTransportUrl}
             onLog={(level, text) => this.dataforge.appendLog({ time: now(), level, text })}
+            onSubmitted={() => this.recordSyncBaseline(projectRoot)}
             close={close}
           />
         );
@@ -99,10 +121,21 @@ export class ScheduleSubmitService {
           readJarBytes={path => this.readJarBytes(path)}
           openlineageTransportUrl={(config as { openlineageTransportUrl?: string }).openlineageTransportUrl}
           onLog={(level, text) => this.dataforge.appendLog({ time: now(), level, text })}
+          onSubmitted={() => this.recordSyncBaseline(projectRoot)}
           close={close}
         />
       );
     });
+  }
+
+  /** 提交调度成功后记录设计文档/代码 MD5 基线；记录失败不影响已完成的提交。 */
+  protected async recordSyncBaseline(projectRoot: string): Promise<void> {
+    if (!projectRoot) return;
+    try {
+      await recordDesignCodeSnapshot(this.fileService, projectRoot);
+    } catch {
+      // 记录失败不阻断提交流程
+    }
   }
 
   protected async describeFile(path: string, projectRoot: string): Promise<ScheduleFile> {

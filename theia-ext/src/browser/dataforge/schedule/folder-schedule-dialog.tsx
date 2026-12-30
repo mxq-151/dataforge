@@ -57,6 +57,8 @@ export interface FolderScheduleDialogProps {
   /** OpenLineage transport url（生产 SPARK 任务注入用；未配置则只注入 listener 参数） */
   openlineageTransportUrl?: string;
   onLog: (level: 'INFO' | 'WARN' | 'ERROR' | 'OK', text: string) => void;
+  /** 提交成功后的回调（记录设计文档/代码 MD5 基线） */
+  onSubmitted?: () => void | Promise<void>;
   close: () => void;
 }
 
@@ -109,6 +111,7 @@ export const FolderScheduleDialog: React.FC<FolderScheduleDialogProps> = ({
   readJarBytes,
   openlineageTransportUrl,
   onLog,
+  onSubmitted,
   close
 }) => {
   const catalog = useDsCatalog(api, projectName, projectCode);
@@ -584,6 +587,11 @@ export const FolderScheduleDialog: React.FC<FolderScheduleDialogProps> = ({
           }
           onLog('OK', `已创建调度工作流「${name}」`);
         }
+        try {
+          await onSubmitted?.();
+        } catch {
+          // 记录基线失败不阻断提交流程
+        }
         close();
       } catch (err) {
         onLog('ERROR', err instanceof Error ? err.message : String(err));
@@ -604,6 +612,7 @@ export const FolderScheduleDialog: React.FC<FolderScheduleDialogProps> = ({
       contents,
       openlineageTransportUrl,
       onLog,
+      onSubmitted,
       close
     ]
   );
