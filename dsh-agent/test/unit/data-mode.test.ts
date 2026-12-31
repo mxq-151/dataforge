@@ -331,12 +331,16 @@ describe("data-agent 输出约束与提示词", () => {
     expect(prompt).toContain("若发现总量与子集矛盾，先补执行一条核对 SQL")
   })
 
-  it("要求按 ADS → DWS → DIM → DWD → ODS 的顺序优先选用数据层，且不得为高层牺牲业务口径", () => {
+  it("要求按 ADS → DWS → DIM → ODS 的顺序优先选用数据层，且禁止访问 DWD 层", () => {
     const prompt = host.promptSections.map(section => section.text).join("\n")
     expect(prompt).toContain("# 数仓分层选用优先级（硬性）")
-    expect(prompt).toContain("ADS → DWS → DIM → DWD → ODS")
+    expect(prompt).toContain("ADS → DWS → DIM → ODS")
+    expect(prompt).not.toContain("ADS → DWS → DIM → DWD → ODS")
+    expect(prompt).toContain("禁止访问 DWD 层（硬性）")
+    expect(prompt).toContain("智能问数不允许访问 DWD 明细层数据")
+    expect(prompt).toContain("不得查询、关联或引用任何 DWD 表")
     expect(prompt).toContain("优先使用更高层、更贴近最终结果的数据")
-    expect(prompt).toContain("不得跳过高层直接查询 DWD/ODS")
+    expect(prompt).toContain("不得跳过高层直接查询 ODS")
     expect(prompt).toContain("不得为了使用更高层而省略业务限定词")
     expect(prompt).toContain("必须回退到能满足需求的下一层")
     expect(prompt).toContain("top_tables 的 layer")
@@ -1030,7 +1034,7 @@ describe("data_run_sql（内置校验门禁 + 执行）", () => {
       sql: PASS_SQL,
       dialect: "hive",
       context: { sessionId: `df-${ACP_ID}`, datasource: "dw_hive_prod" },
-      options: { strict: true, returnPatches: true },
+      options: { strict: true, returnPatches: true, askData: true },
     })
     for (const removed of ["metricAssetIds", "cleaningAssetIds", "processAssetId", "targets"]) {
       expect(validateBody).not.toHaveProperty(removed)
@@ -1155,7 +1159,7 @@ describe("data_run_sql（内置校验门禁 + 执行）", () => {
     expect(lastBodyFor("/semspec/sql/validate")).toMatchObject({
       dialect: "hive",
       expectations,
-      options: { strict: true, returnPatches: true },
+      options: { strict: true, returnPatches: true, askData: true },
     })
     expect(lastBodyFor("/semspec/sql/validate")).not.toHaveProperty("metricAssetIds")
     expect(ran.data?.validationParams).toEqual({

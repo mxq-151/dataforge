@@ -337,7 +337,7 @@ export function createSqlTools(config?: Record<string, unknown>) {
           ...(dialect ? { dialect } : {}),
           context: buildAgentContext(exec.agent, selection.name),
           ...(expectations ? { expectations } : {}),
-          options: { strict: true, returnPatches: true },
+          options: { strict: true, returnPatches: true, askData: true },
         }
 
         let response: SqlValidateResponseVO

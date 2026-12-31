@@ -260,20 +260,18 @@ export class SqliteIndexStore implements IndexStore {
 export function openIndexStore(vdsDir: string): IndexStore {
   const root = path.dirname(path.resolve(vdsDir))
   assertSafeWorkspaceDirectory(root, ".vds")
-  if (process.env.DF_INDEX_BACKEND !== "json") {
-    const sqlitePath = assertSafeWorkspaceFile(root, ".vds/index.db")
-    for (const suffix of ["-wal", "-shm"]) assertSafeWorkspaceFile(root, `.vds/index.db${suffix}`)
-    try {
-      const builtin = (process as unknown as { getBuiltinModule?: (id: string) => unknown }).getBuiltinModule?.("node:sqlite") as
-        | { DatabaseSync?: unknown }
-        | undefined
-      const DatabaseSync = builtin?.DatabaseSync
-      if (typeof DatabaseSync === "function") {
-        return new SqliteIndexStore(sqlitePath, (file) => new (DatabaseSync as new (file: string) => SqliteDatabase)(file))
-      }
-    } catch {
-      // fall through to JSON
+  const sqlitePath = assertSafeWorkspaceFile(root, ".vds/index.db")
+  for (const suffix of ["-wal", "-shm"]) assertSafeWorkspaceFile(root, `.vds/index.db${suffix}`)
+  try {
+    const builtin = (process as unknown as { getBuiltinModule?: (id: string) => unknown }).getBuiltinModule?.("node:sqlite") as
+      | { DatabaseSync?: unknown }
+      | undefined
+    const DatabaseSync = builtin?.DatabaseSync
+    if (typeof DatabaseSync === "function") {
+      return new SqliteIndexStore(sqlitePath, (file) => new (DatabaseSync as new (file: string) => SqliteDatabase)(file))
     }
+  } catch {
+    // fall through to JSON
   }
   return new JsonIndexStore(assertSafeWorkspaceFile(root, ".vds/index.json"))
 }

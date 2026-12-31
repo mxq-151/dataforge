@@ -15,7 +15,7 @@
 | 初始化数据 | 内置 admin / test 账号、角色、菜单、代理用户、示例项目 | 登录后即可进入工作台，无需手工建用户与授权 |
 | 语义种子 | `lexicon:common`（问数语义词典）、`lexicon:olist`（Olist 业务词典） | 问数按规范词汇检索、识别业务口径 |
 | 数据源种子 | `postgresql_datasource` 指向容器内置 PostgreSQL / olist 数仓 | 数据探索选中它即可问数；`kyuubi_datasource` 指向外部 Kyuubi，精简镜像中忽略 |
-| 问数开关 | `ASKDATA_ENABLED=true`、`ASKDATA_SCOPE_MODE=all` | 演示环境放开检索范围，避免未配置库白名单时查不到表 |
+| 问数检索范围 | `ASKDATA_SCOPE_MODE=all` | 演示环境放开检索范围，避免未配置库白名单时查不到表 |
 
 　　镜像只持久化 PostgreSQL 数据卷；每次启动会把镜像内的权威脚本、SQL 与配置同步到 `/opt/dataforge`，因此重建镜像后新版本脚本会生效。
 
@@ -94,7 +94,7 @@ docker logs -f dataforge-askdata-demo
 | --- | --- |
 | 桌面端提示未探测到 dataforge-server | `docker ps` 看容器是否在运行；`docker logs` 看后端是否报错；登录页后端地址是否为 `http://localhost:8082`（含映射端口） |
 | `8082` / `5432` 已被占用 | 改用 `-p 18082:8082 -p 15432:5432` 启动，桌面端后端地址相应改为 `http://localhost:18082` |
-| 问数没有任何表命中 | 是否选了 `postgresql_datasource`；镜像内 `ASKDATA_ENABLED` 是否为 `true`；若使用外部数据源，检查库表元数据与语义词典是否已同步 |
+| 问数没有任何表命中 | 是否选了 `postgresql_datasource`；若使用外部数据源，检查库表元数据与语义词典是否已同步 |
 | 「数据探索」里的数据源连不上 | 精简镜像只有 PostgreSQL；`kyuubi_datasource` 是外部引擎种子，此处不可用，换回 `postgresql_datasource` |
 | 文件浏览器为空或看不到示例项目 | 确认已选择项目；工作区位于 `~/.dataforge/<后端主机>/warehouse/<项目编码>/`，可先用开发助手生成示例设计与代码 |
 | 登录失败 | 确认使用镜像内置演示账号与口令；后端地址与端口是否匹配；SM2 登录密钥对异常时按镜像说明重新生成 |

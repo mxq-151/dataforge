@@ -638,7 +638,6 @@ test('session-context-writer：纯构造保留 v3、chat/独立 profile 与 data
     agent: 'data-agent',
     datasource,
     publishVersion: 23,
-    experimentArm: 'schema_only' as const,
     backend: { host: 'http://backend.test', authToken: 'must-not-persist' },
     identity: { userKey: 'user-secret', tenantId: 'tenant-secret' }
   };
@@ -646,7 +645,6 @@ test('session-context-writer：纯构造保留 v3、chat/独立 profile 与 data
   assert.equal(data.taskProfile, 'analysis');
   assert.deepEqual(data.datasource, datasource);
   assert.equal(data.publishVersion, 23);
-  assert.equal(data.experimentArm, 'schema_only');
   assert.equal(data.taskPrompt, undefined);
   assert.equal(data.outputContract, undefined);
   for (const field of ['backend', 'authToken', 'identity', 'text', 'agent', 'chat']) {
@@ -657,10 +655,9 @@ test('session-context-writer：纯构造保留 v3、chat/独立 profile 与 data
   const nonDataAnalysis = build(dataInput, 'code');
   assert.match(nonDataAnalysis.taskPrompt ?? '', /数据分析助手/);
   assert.match(nonDataAnalysis.outputContract ?? '', /结论、支撑证据/);
-  // code 模式透传 datasource 供代码头 @数据源 使用；publishVersion/experimentArm 仍只属于 data 模式
+  // code 模式透传 datasource 供代码头 @数据源 使用；publishVersion 仍只属于 data 模式
   assert.deepEqual(nonDataAnalysis.datasource, datasource);
   assert.equal(nonDataAnalysis.publishVersion, undefined);
-  assert.equal(nonDataAnalysis.experimentArm, undefined);
 
   const codeWithContext = build({
     taskProfile: 'dw-dev',

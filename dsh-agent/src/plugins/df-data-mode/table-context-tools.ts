@@ -174,7 +174,7 @@ export function createTableContextTools(config?: Record<string, unknown>) {
         {
           table_asset_ids: {
             ...arrayOf(str),
-            description: "表资产 ID 列表（来自 top_tables[].asset_id，如 table:hive/olist_dwd/dwd_olist_order_item_fact_d）；每项 ≤ 256 字符",
+            description: "表资产 ID 列表（来自 top_tables[].asset_id，如 table:hive/olist_dws/dws_olist_order_d）；每项 ≤ 256 字符",
           },
           tables: {
             ...arrayOf(str),

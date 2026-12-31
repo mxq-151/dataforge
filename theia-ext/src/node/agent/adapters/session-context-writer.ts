@@ -29,7 +29,7 @@ const AGENT_CHAT_IDENTITY: Record<string, string> = {
 
 interface SessionContextBinding {
   session: Pick<AgentSession, 'id' | 'directory' | 'metadata'>;
-  input: Pick<PromptInput, 'taskProfile' | 'agent' | 'chat' | 'datasource' | 'publishVersion' | 'experimentArm' | 'identity' | 'deployEnv'>;
+  input: Pick<PromptInput, 'taskProfile' | 'agent' | 'chat' | 'datasource' | 'publishVersion' | 'identity' | 'deployEnv'>;
   acpSessionId: string;
   turnId: string;
   mode: DshAgentMode;
@@ -85,7 +85,6 @@ export function buildDshSessionContext(options: BuildDshSessionContextOptions): 
     // code 模式同样透传（仅用于代码头 @数据源，缺省时由 scaffold 写「无」并告警）。
     ...((mode === 'data' || mode === 'code') && input.datasource ? { datasource: input.datasource } : {}),
     ...(mode === 'data' && input.publishVersion !== undefined ? { publishVersion: input.publishVersion } : {}),
-    ...(mode === 'data' && input.experimentArm === 'schema_only' ? { experimentArm: 'schema_only' as const } : {}),
     ...(mode === 'code' && input.identity?.projectCode?.trim() ? { projectCode: input.identity.projectCode.trim() } : {}),
     ...(mode === 'code' && input.deployEnv ? { deployEnv: input.deployEnv } : {}),
     ...(taskPrompt ? { taskPrompt } : {}),

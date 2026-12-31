@@ -284,7 +284,7 @@ describe.skipIf(!enabled || !token)("真实后端端到端：data-agent 问数 v
       publishVersion: PUBLISH_VERSION,
       dialect: "hive",
       context: { sessionId: "df-real-validate", datasource: "kyuubi_datasource" },
-      options: { strict: true, returnPatches: true },
+      options: { strict: true, returnPatches: true, askData: true },
     })
     expect(validateBody).not.toHaveProperty("metricAssetIds")
 

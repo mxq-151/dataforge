@@ -686,4 +686,3 @@ dw_batch_id
 | `contracts/src/design-doc-model/layers.ts` | 分层标准定义（ods/dwd/dws/ads/dim/dqc/tmp） |
 | `theia-ext/src/browser/dataforge/utils/tableConvention.ts` | 表名解析（与后端 `TableNameConventionParser` 对齐，周期 `d/h/w/m/y/r/f`） |
 | `theia-ext/src/browser/dataforge/utils/prodDatabaseGuard.ts` | 库名分层前缀校验（本规范不附加 `_prod` / `_test` / `_gray` 环境后缀） |
-| `dsh-agent/src/plugins/df-data-mode/schema-baseline-tools.ts` | 当前数据模式允许的真实库集合（`olist_ods/olist_dim/olist_dwd/olist_dws/olist_ads`） |

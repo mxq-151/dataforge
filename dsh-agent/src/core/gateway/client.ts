@@ -252,6 +252,8 @@ export interface SqlValidateOptionsVO {
   returnPatches?: boolean
   templateVariablesEnabled?: boolean
   variableSyntaxes?: string[]
+  /** 智能问数查询：启用问数分层访问策略（禁止访问 DWD 明细层）。 */
+  askData?: boolean
 }
 
 export interface SqlValidateRequestVO {

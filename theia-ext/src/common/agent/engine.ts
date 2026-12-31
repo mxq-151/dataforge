@@ -80,8 +80,6 @@ export interface PromptInput {
   agent?: string;
   /** 可选：固定本轮 data-agent 使用的已发布语义规约版本（A/B 实验/复现）。 */
   publishVersion?: number;
-  /** 仅用于受控 A/B 评测；缺省为普通完整语义规约能力。 */
-  experimentArm?: 'schema_only';
   /**
    * 数据源上下文：data 模式由数据探索数据源选择框透传给 data-agent；
    * code 模式用于代码头 @数据源（未提供时不写上下文，不编造）。
