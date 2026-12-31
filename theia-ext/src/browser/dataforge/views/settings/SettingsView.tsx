@@ -28,6 +28,7 @@ import { type AgentUiConfig, type LLMModelConfig, isResponsesApiSupported } from
 import { settingsService } from '../../services/settings-service';
 import { canExportConfig, exportDiagnosticConfig } from '../../utils/configExport';
 import { testGitConnection } from '../../git/git-client';
+import { GIT_SHARED_BRANCH } from '../../../../common/git-types';
 import './SettingsView.css';
 
 interface SettingsViewProps {
@@ -185,7 +186,7 @@ const SettingsView: React.FC<SettingsViewProps> = ({ config, onUpdateConfig, onR
       if (res.ok) {
         const branchCount = res.branches?.length ?? 0;
         setGitTestState('success');
-        setGitTestMessage(`连接成功，远端共有 ${branchCount} 个分支（包含项目分支前缀 project/）`);
+        setGitTestMessage(`连接成功，远端共有 ${branchCount} 个分支（所有项目共用分支 ${GIT_SHARED_BRANCH}）`);
       } else {
         setGitTestState('error');
         setGitTestMessage(res.error || res.message || '连接失败');
@@ -407,8 +408,7 @@ const SettingsView: React.FC<SettingsViewProps> = ({ config, onUpdateConfig, onR
                   placeholder="https://github.com/example/repo.git 或 git@github.com:example/repo.git"
                 />
                 <span className="settings-field__hint">
-                  Git 仓库的远程地址（支持 HTTPS 和 SSH 协议）。所有项目共享此仓库，每个项目使用分支 project/{'{'}项目编码{'}'}
-                  ；留空时仅在本地初始化（无远端），无法推送/拉取。修改地址会改变下方“本地仓库目录名”的自动派生结果，建议固定填写该目录名
+                  Git 仓库的远程地址（支持 HTTPS 和 SSH 协议）。所有项目共享此仓库与同一分支 {GIT_SHARED_BRANCH}，项目位于仓库中的项目编码目录（如 warehouse/test_project），提交时仅提交当前项目目录内的变更；留空时仅在本地初始化（无远端），无法推送/拉取。修改地址会改变下方“本地仓库目录名”的自动派生结果，建议固定填写该目录名
                 </span>
               </div>
               <div className="settings-field">
@@ -423,7 +423,7 @@ const SettingsView: React.FC<SettingsViewProps> = ({ config, onUpdateConfig, onR
                   placeholder="warehouse（留空时按仓库地址自动生成）"
                 />
                 <span className="settings-field__hint">
-                  项目本地目录为 ~/.dataforge/{'{'}后端主机{'}'}/{'{'}此目录名{'}'}/{'{'}项目编码{'}'}
+                  代码仓库根为 ~/.dataforge/{'{'}后端主机{'}'}/{'{'}此目录名{'}'}，项目本地目录为仓库根下的二级目录 ~/.dataforge/{'{'}后端主机{'}'}/{'{'}此目录名{'}'}/{'{'}项目编码{'}'}
                   。留空时按仓库地址自动生成目录名，修改仓库地址会使本地项目路径随之变化；建议固定填写 warehouse，避免切换地址后找不到本地项目
                 </span>
               </div>

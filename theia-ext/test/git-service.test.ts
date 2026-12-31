@@ -56,10 +56,20 @@ function gitTry(cwd: string, args: string[]): { status: number | null; stdout: s
   return { status: result.status, stdout: result.stdout ?? '', stderr: result.stderr ?? '' };
 }
 
-function gitCommitSync(cwd: string, message: string): string {
-  gitSync(cwd, ['add', '-A']);
-  gitSync(cwd, ['-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.com', 'commit', '-q', '-m', message]);
-  return gitSync(cwd, ['rev-parse', 'HEAD']);
+function repoRootOf(projectRoot: string): string {
+  return path.dirname(projectRoot);
+}
+
+function projectDirOf(projectRoot: string): string {
+  return path.basename(projectRoot);
+}
+
+/** 仅暂存并提交项目目录内的变更（模拟共享仓库下的项目提交） */
+function commitProjectSync(projectRoot: string, message: string): string {
+  const repoRoot = repoRootOf(projectRoot);
+  gitSync(repoRoot, ['add', '-A', '--', projectDirOf(projectRoot)]);
+  gitSync(repoRoot, ['-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.com', 'commit', '-q', '-m', message]);
+  return gitSync(repoRoot, ['rev-parse', 'HEAD']);
 }
 
 function initBare(base: string, name = 'remote.git'): string {
@@ -209,16 +219,17 @@ test('parsePorcelainStatusZ / parseNameStatusZ / parseNumstatZ：-z 格式解析
 
 // ============================== ensure ==============================
 
-test('ensure 新项目（远端无分支）：orphan 分支 + 仅含 .gitignore 的初始提交；push 后远端出现分支；第二项目独立', async () => {
+test('ensure 新项目（远端无分支）：共享仓库 main 分支 + 仅含项目 .gitignore 的初始提交；push 后远端出现 main；第二项目共用仓库与分支', async () => {
   const { base, service, projectRoot, cleanup } = setup();
   try {
     const remote = initBare(base);
     const root = projectRoot('olist');
+    const repoRoot = repoRootOf(root);
     const res = await service.ensureProjectRepo({ projectRoot: root, projectCode: 'olist', repoUrl: remote });
     assert.equal(res.ok, true, res.error);
     assert.equal(res.action, 'initialized');
     assert.equal(res.status.state, 'ready');
-    assert.equal(res.status.branch, 'project/olist');
+    assert.equal(res.status.branch, 'main');
     assert.equal(res.status.upstream, undefined);
     assert.equal(res.status.ahead, 0);
     assert.equal(res.status.behind, 0);
@@ -226,14 +237,15 @@ test('ensure 新项目（远端无分支）：orphan 分支 + 仅含 .gitignore 
     assert.deepEqual(res.status.conflicts, []);
     assert.equal(res.status.operation, null);
     assert.ok(res.status.lastCheckedAt);
-    assert.ok(fs.existsSync(path.join(root, '.git')));
-    assert.equal(localBranch(root), 'project/olist');
+    assert.ok(fs.existsSync(path.join(repoRoot, '.git')));
+    assert.equal(fs.existsSync(path.join(root, '.git')), false, '项目目录不再是独立 git 仓库根');
+    assert.equal(localBranch(repoRoot), 'main');
 
     const gitignore = fs.readFileSync(path.join(root, '.gitignore'), 'utf8');
     for (const entry of GITIGNORE_BASE_ENTRIES) {
       assert.ok(gitignore.split('\n').includes(entry), `缺少 ${entry}`);
     }
-    assert.deepEqual(gitSync(root, ['ls-files']).split(/\r?\n/), ['.gitignore']);
+    assert.deepEqual(gitSync(repoRoot, ['ls-files']).split(/\r?\n/), ['olist/.gitignore']);
     assert.deepEqual(lsRemoteHeads(remote), []);
 
     const log = await service.log({ projectRoot: root });
@@ -244,35 +256,46 @@ test('ensure 新项目（远端无分支）：orphan 分支 + 仅含 .gitignore 
     assert.equal(log.commits[0].email, 'dataforge@local');
     assert.deepEqual(log.commits[0].parents, []);
 
-    // 手动 push 后远端才出现 project/olist
+    // 手动 push 后远端才出现 main
     const push = await service.push({ projectRoot: root, projectCode: 'olist', repoUrl: remote });
     assert.equal(push.ok, true, push.error);
-    assert.equal(push.message, '已推送到 origin/project/olist');
-    assert.deepEqual(lsRemoteHeads(remote), ['project/olist']);
+    assert.equal(push.message, '已推送到 origin/main');
+    assert.deepEqual(lsRemoteHeads(remote), ['main']);
     const afterPush = (await service.getStatus({ projectRoot: root, projectCode: 'olist', repoUrl: remote })).status;
     assert.equal(afterPush.state, 'ready');
-    assert.equal(afterPush.upstream, 'origin/project/olist');
+    assert.equal(afterPush.upstream, 'origin/main');
     assert.equal(afterPush.ahead, 0);
     assert.equal(afterPush.behind, 0);
 
-    // 第二个项目：独立分支，互不影响
+    // 第二个项目：共用同一仓库与 main 分支（不独立建分支）
     const rootB = projectRoot('sales_dw');
     const resB = await service.ensureProjectRepo({ projectRoot: rootB, projectCode: 'sales_dw', repoUrl: remote });
     assert.equal(resB.ok, true, resB.error);
-    assert.equal(resB.action, 'initialized');
-    assert.equal(resB.status.branch, 'project/sales_dw');
-    const pushB = await service.push({ projectRoot: rootB, projectCode: 'sales_dw' });
-    assert.equal(pushB.ok, true, pushB.error);
-    assert.deepEqual(lsRemoteHeads(remote), ['project/olist', 'project/sales_dw']);
+    assert.equal(resB.action, 'existing');
+    assert.equal(resB.status.branch, 'main');
+    assert.equal(fs.realpathSync(path.join(repoRootOf(rootB), '.git')), fs.realpathSync(path.join(repoRoot, '.git')));
+    assert.ok(fs.existsSync(path.join(rootB, '.gitignore')), '既有共享仓库下为新项目补齐 .gitignore');
 
     writeFile(rootB, 'docs/readme.md', '# sales_dw\n');
-    const commitB = await service.commit({ projectRoot: rootB, projectCode: 'sales_dw', message: '[sales_dw] add readme', files: ['docs/readme.md'] });
+    const commitB = await service.commit({
+      projectRoot: rootB,
+      projectCode: 'sales_dw',
+      message: '[sales_dw] add readme',
+      files: ['.gitignore', 'docs/readme.md']
+    });
     assert.equal(commitB.ok, true, commitB.error);
+    const detailB = await service.commitDetail({ projectRoot: rootB, hash: commitB.hash as string });
+    assert.deepEqual(detailB.files.map(file => file.path).sort(), ['.gitignore', 'docs/readme.md']);
+    assert.equal(gitSync(repoRoot, ['rev-list', '--count', 'HEAD']), '2');
+
+    // 项目视角历史互不串扰：A 仍只有自己的初始化提交，B 只有自己的提交
     const statusA = (await service.getStatus({ projectRoot: root, projectCode: 'olist' })).status;
-    assert.equal(statusA.changes.length, 0);
+    assert.deepEqual(statusA.changes, []);
     assert.equal((await service.log({ projectRoot: root })).commits.length, 1);
-    assert.equal((await service.log({ projectRoot: rootB })).commits.length, 2);
-    assert.notEqual(fs.realpathSync(path.join(root, '.git')), fs.realpathSync(path.join(rootB, '.git')));
+    const logB = await service.log({ projectRoot: rootB });
+    assert.equal(logB.commits.length, 1);
+    assert.equal(logB.commits[0].subject, '[sales_dw] add readme');
+    assert.deepEqual(lsRemoteHeads(remote), ['main']);
 
     // 再次 ensure：existing（不重复初始化）
     const again = await service.ensureProjectRepo({ projectRoot: root, projectCode: 'olist', repoUrl: remote });
@@ -281,7 +304,7 @@ test('ensure 新项目（远端无分支）：orphan 分支 + 仅含 .gitignore 
     assert.equal(again.status.state, 'ready');
 
     // 未配置远端：初始化到 no-remote
-    const rootC = projectRoot('local_only');
+    const rootC = projectRoot('local_only', 'warehouse_local');
     const resC = await service.ensureProjectRepo({ projectRoot: rootC, projectCode: 'local_only' });
     assert.equal(resC.ok, true, resC.error);
     assert.equal(resC.action, 'initialized');
@@ -293,43 +316,58 @@ test('ensure 新项目（远端无分支）：orphan 分支 + 仅含 .gitignore 
   }
 });
 
-test('ensure 远端已有分支：clone --single-branch --branch 到项目根，.gitignore 不覆盖', async () => {
+test('ensure 远端已有共享分支：clone --single-branch --branch main 到仓库根；.gitignore 不覆盖；仅列举当前项目变更', async () => {
   const { base, service, projectRoot, cleanup } = setup();
   try {
     const remote = initBare(base);
-    const seed = createRemoteWork(remote, 'project/olist', base);
-    commitAndPush(seed, { 'docs/设计.md': '# design\n', 'sql/a.sql': 'select 1;\n', '.gitignore': '.vds/\n' }, 'seed');
-    const other = createRemoteWork(remote, 'project/other', base);
-    commitAndPush(other, { 'docs/other.md': 'x\n' }, 'other');
-
+    const seed = createRemoteWork(remote, 'main', base);
+    commitAndPush(
+      seed,
+      {
+        'olist/docs/设计.md': '# design\n',
+        'olist/sql/a.sql': 'select 1;\n',
+        'olist/.gitignore': '.vds/\n',
+        'other/docs/other.md': 'x\n'
+      },
+      'seed'
+    );
     const root = projectRoot('olist');
+    const repoRoot = repoRootOf(root);
     fs.mkdirSync(root, { recursive: true }); // 空目录（resolveProjectWorkspace 已创建的情形）
     const res = await service.ensureProjectRepo({ projectRoot: root, projectCode: 'olist', repoUrl: remote });
     assert.equal(res.ok, true, res.error);
     assert.equal(res.action, 'cloned');
     assert.equal(res.status.state, 'ready');
-    assert.equal(res.status.branch, 'project/olist');
-    assert.equal(res.status.upstream, 'origin/project/olist');
+    assert.equal(res.status.branch, 'main');
+    assert.equal(res.status.upstream, 'origin/main');
     assert.deepEqual(res.status.changes, []);
     assert.equal(fs.readFileSync(path.join(root, 'docs', '设计.md'), 'utf8'), '# design\n');
     assert.equal(fs.readFileSync(path.join(root, '.gitignore'), 'utf8'), '.vds/\n');
+    assert.equal(fs.readFileSync(path.join(repoRoot, 'other', 'docs', 'other.md'), 'utf8'), 'x\n');
 
-    // 单分支克隆：只跟踪 project/olist
-    assert.equal(gitSync(root, ['config', '--get', 'remote.origin.fetch']), '+refs/heads/project/olist:refs/remotes/origin/project/olist');
-    const localBranches = gitSync(root, ['branch', '--format=%(refname:short)']).split(/\r?\n/).filter(Boolean);
-    assert.deepEqual(localBranches, ['project/olist']);
-    const remoteBranches = gitSync(root, ['branch', '-r', '--format=%(refname:short)']).split(/\r?\n/).filter(Boolean);
-    assert.deepEqual(remoteBranches, ['origin/project/olist']);
+    // 其他项目的变更不列举
+    writeFile(repoRoot, 'other/docs/other.md', 'changed by other\n');
+    writeFile(repoRoot, 'other/new.txt', 'new\n');
+    const statusAfterOther = (await service.getStatus({ projectRoot: root, projectCode: 'olist' })).status;
+    assert.deepEqual(statusAfterOther.changes, []);
+
+    // 单分支克隆：只跟踪 main
+    assert.equal(gitSync(repoRoot, ['config', '--get', 'remote.origin.fetch']), '+refs/heads/main:refs/remotes/origin/main');
+    const localBranches = gitSync(repoRoot, ['branch', '--format=%(refname:short)']).split(/\r?\n/).filter(Boolean);
+    assert.deepEqual(localBranches, ['main']);
+    const remoteBranches = gitSync(repoRoot, ['branch', '-r', '--format=%(refname:short)']).split(/\r?\n/).filter(Boolean);
+    assert.deepEqual(remoteBranches, ['origin/main']);
   } finally {
     cleanup();
   }
 });
 
-test('ensure 存量非 git 目录：只提交 .gitignore，既有文件不动且保持未跟踪；远端已有同名分支时提示人工同步', async () => {
+test('ensure 存量非 git 目录：只提交项目 .gitignore，既有文件不动且保持未跟踪；远端已有共享分支时提示人工同步', async () => {
   const { base, service, projectRoot, cleanup } = setup();
   try {
     const remote = initBare(base);
     const root = projectRoot('legacy');
+    const repoRoot = repoRootOf(root);
     writeFile(root, 'docs/plan.md', '# my plan\n');
     writeFile(root, 'sql/q.sql', 'select 2;\n');
     writeFile(root, '.vds/index.db', 'internal');
@@ -338,12 +376,12 @@ test('ensure 存量非 git 目录：只提交 .gitignore，既有文件不动且
     assert.equal(res.ok, true, res.error);
     assert.equal(res.action, 'existing-non-git');
     assert.equal(res.status.state, 'ready');
-    assert.equal(res.status.branch, 'project/legacy');
+    assert.equal(res.status.branch, 'main');
     assert.equal(fs.readFileSync(path.join(root, 'docs/plan.md'), 'utf8'), '# my plan\n');
     assert.equal(fs.readFileSync(path.join(root, 'sql/q.sql'), 'utf8'), 'select 2;\n');
     assert.equal(fs.readFileSync(path.join(root, '.vds/index.db'), 'utf8'), 'internal');
-    assert.deepEqual(gitSync(root, ['ls-files']).split(/\r?\n/), ['.gitignore']);
-    assert.equal(gitSync(root, ['log', '--format=%s']), INIT_COMMIT_MESSAGE);
+    assert.deepEqual(gitSync(repoRoot, ['ls-files']).split(/\r?\n/), ['legacy/.gitignore']);
+    assert.equal(gitSync(repoRoot, ['log', '--format=%s']), INIT_COMMIT_MESSAGE);
     assert.deepEqual(lsRemoteHeads(remote), []);
     assert.deepEqual(
       res.status.changes.map(change => change.path).sort(),
@@ -356,22 +394,23 @@ test('ensure 存量非 git 目录：只提交 .gitignore，既有文件不动且
     }
     assert.equal(fs.existsSync(path.join(root, '.vds/index.db')), true);
 
-    // 远端已有同名分支：仍独立初始化，不拉取、不覆盖本地
+    // 远端已有共享分支：仍独立初始化，不拉取、不覆盖本地
     const remote2 = initBare(base, 'remote2.git');
-    const seed = createRemoteWork(remote2, 'project/legacy2', base);
-    commitAndPush(seed, { 'remote-only.txt': 'remote\n' }, 'remote seed');
-    const root2 = projectRoot('legacy2');
+    const seed = createRemoteWork(remote2, 'main', base);
+    commitAndPush(seed, { 'other/remote-only.txt': 'remote\n' }, 'remote seed');
+    const root2 = projectRoot('legacy2', 'warehouse2');
     writeFile(root2, 'local.txt', 'local\n');
     const res2 = await service.ensureProjectRepo({ projectRoot: root2, projectCode: 'legacy2', repoUrl: remote2 });
     assert.equal(res2.ok, true, res2.error);
     assert.equal(res2.action, 'existing-non-git');
-    assert.ok(res2.status.messages.some(m => m.includes('远端已有同名分支，本地为独立初始化，请人工同步')), res2.status.messages.join(' | '));
-    assert.equal(fs.existsSync(path.join(root2, 'remote-only.txt')), false);
+    assert.ok(res2.status.messages.some(m => m.includes('远端已有共享分支 main，本地为独立初始化，请人工同步')), res2.status.messages.join(' | '));
+    assert.equal(fs.existsSync(path.join(repoRootOf(root2), 'other/remote-only.txt')), false);
     assert.equal(fs.readFileSync(path.join(root2, 'local.txt'), 'utf8'), 'local\n');
-    assert.deepEqual(lsRemoteHeads(remote2), ['project/legacy2']);
+    assert.deepEqual(lsRemoteHeads(remote2), ['main']);
 
     // 已有自定义 .gitignore：保留原内容、只补缺失条目、仅提交 .gitignore
-    const root3 = projectRoot('legacy3');
+    const root3 = projectRoot('legacy3', 'warehouse3');
+    const repoRoot3 = repoRootOf(root3);
     writeFile(root3, '.gitignore', '# custom\n*.log\nfoo/\n');
     writeFile(root3, 'a.txt', 'a');
     const res3 = await service.ensureProjectRepo({ projectRoot: root3, projectCode: 'legacy3' });
@@ -382,7 +421,7 @@ test('ensure 存量非 git 目录：只提交 .gitignore，既有文件不动且
       mergeGitignoreContent('# custom\n*.log\nfoo/\n')
     );
     assert.equal(fs.readFileSync(path.join(root3, '.gitignore'), 'utf8').split('*.log').length - 1, 1);
-    assert.deepEqual(gitSync(root3, ['ls-files']).split(/\r?\n/), ['.gitignore']);
+    assert.deepEqual(gitSync(repoRoot3, ['ls-files']).split(/\r?\n/), ['legacy3/.gitignore']);
     assert.equal(fs.readFileSync(path.join(root3, 'a.txt'), 'utf8'), 'a');
   } finally {
     cleanup();
@@ -394,17 +433,18 @@ test('ensure 回退：ls-remote 失败（远端不存在）与 SSH 私钥缺失�
   try {
     const missingRemote = path.join(base, 'no-such-remote.git');
     const root = projectRoot('fallback');
+    const repoRoot = repoRootOf(root);
     const res = await service.ensureProjectRepo({ projectRoot: root, projectCode: 'fallback', repoUrl: missingRemote });
     assert.equal(res.ok, true, res.error);
     assert.equal(res.action, 'initialized');
     assert.equal(res.status.state, 'error');
     assert.ok(res.status.error && res.status.error.length > 0);
-    assert.equal(gitSync(root, ['remote', 'get-url', 'origin']), missingRemote);
-    assert.equal(gitSync(root, ['log', '--oneline']).split(/\r?\n/).length, 1);
+    assert.equal(gitSync(repoRoot, ['remote', 'get-url', 'origin']), missingRemote);
+    assert.equal(gitSync(repoRoot, ['log', '--oneline']).split(/\r?\n/).length, 1);
     assert.ok(fs.existsSync(path.join(root, '.gitignore')));
 
     // SSH 地址 + 不存在的私钥：不发起网络，回退本地初始化并标 error
-    const root2 = projectRoot('badkey');
+    const root2 = projectRoot('badkey', 'warehouse_badkey');
     const res2 = await service.ensureProjectRepo({
       projectRoot: root2,
       projectCode: 'badkey',
@@ -416,9 +456,9 @@ test('ensure 回退：ls-remote 失败（远端不存在）与 SSH 私钥缺失�
     assert.equal(res2.status.state, 'error');
     assert.ok(res2.status.error?.includes('SSH 私钥文件不存在'));
 
-    // 并发 ensure：互斥串行，仅一个 initialized
+    // 并发 ensure（同项目）：互斥串行，仅一个 initialized
     const remote = initBare(base, 'parallel.git');
-    const root3 = projectRoot('parallel');
+    const root3 = projectRoot('parallel', 'warehouse_parallel');
     const [a, b] = await Promise.all([
       service.ensureProjectRepo({ projectRoot: root3, projectCode: 'parallel', repoUrl: remote }),
       service.ensureProjectRepo({ projectRoot: root3, projectCode: 'parallel', repoUrl: remote })
@@ -426,7 +466,23 @@ test('ensure 回退：ls-remote 失败（远端不存在）与 SSH 私钥缺失�
     assert.equal(a.ok, true, a.error);
     assert.equal(b.ok, true, b.error);
     assert.deepEqual([a.action, b.action].sort(), ['existing', 'initialized']);
-    assert.equal(gitSync(root3, ['log', '--oneline']).split(/\r?\n/).length, 1);
+    assert.equal(gitSync(repoRootOf(root3), ['log', '--oneline']).split(/\r?\n/).length, 1);
+
+    // 并发 ensure（同仓库不同项目）：共享仓库互斥，仅一个初始化仓库
+    const remote2 = initBare(base, 'parallel2.git');
+    const rootA = projectRoot('parallel_a', 'warehouse_shared');
+    const rootB = projectRoot('parallel_b', 'warehouse_shared');
+    const [pa, pb] = await Promise.all([
+      service.ensureProjectRepo({ projectRoot: rootA, projectCode: 'parallel_a', repoUrl: remote2 }),
+      service.ensureProjectRepo({ projectRoot: rootB, projectCode: 'parallel_b', repoUrl: remote2 })
+    ]);
+    assert.equal(pa.ok, true, pa.error);
+    assert.equal(pb.ok, true, pb.error);
+    assert.deepEqual([pa.action, pb.action].sort(), ['existing', 'initialized']);
+    assert.equal(pa.status.branch, 'main');
+    assert.equal(pb.status.branch, 'main');
+    assert.equal(fs.realpathSync(path.join(repoRootOf(rootA), '.git')), fs.realpathSync(path.join(repoRootOf(rootB), '.git')));
+    assert.equal(gitSync(repoRootOf(rootA), ['rev-list', '--count', 'HEAD']), '1');
   } finally {
     cleanup();
   }
@@ -438,34 +494,37 @@ test('status：modified / untracked（中文）/ 重命名解析、ahead/behind�
   const { base, service, projectRoot, cleanup } = setup();
   try {
     const remote = initBare(base);
-    const seed = createRemoteWork(remote, 'project/olist', base);
+    const seed = createRemoteWork(remote, 'main', base);
     commitAndPush(
       seed,
       {
-        'docs/设计 文档.md': '# 设计\n',
-        'sql/a.sql': 'select 1;\n',
-        'b.txt': 'b\n',
-        'old/name.txt': 'rename me\n',
-        '.gitignore': `${GITIGNORE_BASE_ENTRIES.join('\n')}\n`
+        'olist/docs/设计 文档.md': '# 设计\n',
+        'olist/sql/a.sql': 'select 1;\n',
+        'olist/b.txt': 'b\n',
+        'olist/old/name.txt': 'rename me\n',
+        'olist/.gitignore': `${GITIGNORE_BASE_ENTRIES.join('\n')}\n`
       },
       'seed'
     );
     const root = projectRoot('olist');
+    const repoRoot = repoRootOf(root);
     const ensured = await service.ensureProjectRepo({ projectRoot: root, projectCode: 'olist', repoUrl: remote });
     assert.equal(ensured.action, 'cloned');
 
-    // 工作区修改
+    // 工作区修改（仅当前项目）
     writeFile(root, 'sql/a.sql', 'select 1;\nselect 2;\n');
     writeFile(root, '中文 文件.txt', '新文件内容\n');
     fs.mkdirSync(path.join(root, 'renamed'), { recursive: true });
     fs.renameSync(path.join(root, 'old', 'name.txt'), path.join(root, 'renamed', 'new 名.txt'));
-    gitSync(root, ['add', '-A', '--', 'old/name.txt', 'renamed/new 名.txt']);
+    gitSync(repoRoot, ['add', '-A', '--', 'olist/old/name.txt', 'olist/renamed/new 名.txt']);
+    // 其他项目目录内的变更不列举
+    writeFile(repoRoot, 'other_project/a.txt', 'other\n');
 
     const res = await service.getStatus({ projectRoot: root, projectCode: 'olist', repoUrl: remote });
     assert.equal(res.ok, true, res.error);
     assert.equal(res.status.state, 'ready');
-    assert.equal(res.status.branch, 'project/olist');
-    assert.equal(res.status.upstream, 'origin/project/olist');
+    assert.equal(res.status.branch, 'main');
+    assert.equal(res.status.upstream, 'origin/main');
     assert.equal(res.status.lastCheckedAt.length > 0, true);
     const byPath = new Map(res.status.changes.map(change => [change.path, change]));
     assert.equal(res.status.changes.length, 3);
@@ -491,20 +550,20 @@ test('status：modified / untracked（中文）/ 重命名解析、ahead/behind�
     assert.equal(renamed.staged, true);
 
     // ahead：本地提交 1 个
-    gitCommitSync(root, 'local work');
+    commitProjectSync(root, 'local work');
     let st = (await service.getStatus({ projectRoot: root, projectCode: 'olist' })).status;
     assert.equal(st.ahead, 1);
     assert.equal(st.behind, 0);
     // 远端前进 1 个（另一工作副本）+ 本地 fetch 后 behind = 1
-    commitAndPush(seed, { 'remote.txt': 'remote\n' }, 'remote work');
-    gitSync(root, ['fetch', '-q', 'origin']);
+    commitAndPush(seed, { 'olist/remote.txt': 'remote\n' }, 'remote work');
+    gitSync(repoRoot, ['fetch', '-q', 'origin']);
     st = (await service.getStatus({ projectRoot: root, projectCode: 'olist' })).status;
     assert.equal(st.ahead, 1);
     assert.equal(st.behind, 1);
     assert.equal(st.state, 'ready');
 
     // 未初始化
-    const notYet = projectRoot('notyet');
+    const notYet = projectRoot('notyet', 'warehouse_notyet');
     fs.mkdirSync(notYet, { recursive: true });
     const notInit = await service.getStatus({ projectRoot: notYet, projectCode: 'notyet' });
     assert.equal(notInit.ok, true);
@@ -525,17 +584,18 @@ test('status 状态机：unborn / no-remote / remote-mismatch / branch-mismatch 
   const { base, service, projectRoot, cleanup } = setup();
   try {
     // unborn
-    const rootU = projectRoot('fresh');
+    const rootU = projectRoot('fresh', 'warehouse_u');
     fs.mkdirSync(rootU, { recursive: true });
-    gitSync(rootU, ['init', '-q', '-b', 'project/fresh']);
+    gitSync(repoRootOf(rootU), ['init', '-q', '-b', 'main']);
     const stU = (await service.getStatus({ projectRoot: rootU, projectCode: 'fresh' })).status;
     assert.equal(stU.state, 'unborn');
-    assert.equal(stU.branch, 'project/fresh');
+    assert.equal(stU.branch, 'main');
     assert.equal(stU.upstream, undefined);
     assert.ok(stU.messages.some(m => m.includes('尚无提交')));
 
     // no-remote → 加 origin 后 ready / remote-mismatch（规范化比较）
-    const rootS = projectRoot('states');
+    const rootS = projectRoot('states', 'warehouse_s');
+    const repoRootS = repoRootOf(rootS);
     const ensured = await service.ensureProjectRepo({ projectRoot: rootS, projectCode: 'states' });
     assert.equal(ensured.status.state, 'no-remote');
     let st = (await service.getStatus({ projectRoot: rootS, projectCode: 'states' })).status;
@@ -546,39 +606,40 @@ test('status 状态机：unborn / no-remote / remote-mismatch / branch-mismatch 
     assert.equal(st.state, 'no-remote');
     assert.ok(st.messages.some(m => m.includes('尚未设置远端 origin')));
 
-    gitSync(rootS, ['remote', 'add', 'origin', 'https://git.example.com/team/repo.git']);
+    gitSync(repoRootS, ['remote', 'add', 'origin', 'https://git.example.com/team/repo.git']);
     st = (await service.getStatus({ projectRoot: rootS, projectCode: 'states', repoUrl: 'https://git.example.com/team/repo/' })).status;
     assert.equal(st.state, 'ready');
     st = (await service.getStatus({ projectRoot: rootS, projectCode: 'states', repoUrl: 'https://git.example.com/team/other.git' })).status;
     assert.equal(st.state, 'remote-mismatch');
     assert.ok(st.messages.some(m => m.includes('不一致')));
 
-    // branch-mismatch
-    gitSync(rootS, ['checkout', '-q', '-b', 'feature/x']);
+    // branch-mismatch（共享分支 main）
+    gitSync(repoRootS, ['checkout', '-q', '-b', 'feature/x']);
     st = (await service.getStatus({ projectRoot: rootS, projectCode: 'states' })).status;
     assert.equal(st.state, 'branch-mismatch');
     assert.equal(st.branch, 'feature/x');
-    assert.ok(st.messages.some(m => m.includes('与项目分支 project/states 不一致')));
+    assert.ok(st.messages.some(m => m.includes('与共享分支 main 不一致')));
 
     // detached（优先级高于 branch-mismatch）
-    gitSync(rootS, ['checkout', '-q', '--detach', 'HEAD']);
+    gitSync(repoRootS, ['checkout', '-q', '--detach', 'HEAD']);
     st = (await service.getStatus({ projectRoot: rootS, projectCode: 'states' })).status;
     assert.equal(st.state, 'detached');
     assert.equal(st.branch, 'HEAD');
     assert.ok(st.messages.some(m => m.includes('游离 HEAD')));
 
-    // conflicts + operation=merge
-    const rootC = projectRoot('conflict');
+    // conflicts + operation=merge（冲突路径裁剪为相对项目根）
+    const rootC = projectRoot('conflict', 'warehouse_c');
+    const repoRootC = repoRootOf(rootC);
     await service.ensureProjectRepo({ projectRoot: rootC, projectCode: 'conflict' });
     writeFile(rootC, 'c.txt', 'base\n');
-    gitCommitSync(rootC, 'base');
-    gitSync(rootC, ['checkout', '-q', '-b', 'other']);
+    commitProjectSync(rootC, 'base');
+    gitSync(repoRootC, ['checkout', '-q', '-b', 'other']);
     writeFile(rootC, 'c.txt', 'other\n');
-    gitCommitSync(rootC, 'other');
-    gitSync(rootC, ['checkout', '-q', 'project/conflict']);
+    commitProjectSync(rootC, 'other');
+    gitSync(repoRootC, ['checkout', '-q', 'main']);
     writeFile(rootC, 'c.txt', 'mine\n');
-    gitCommitSync(rootC, 'mine');
-    const merge = gitTry(rootC, ['-c', 'user.name=Fixture', '-c', 'user.email=f@e', 'merge', 'other']);
+    commitProjectSync(rootC, 'mine');
+    const merge = gitTry(repoRootC, ['-c', 'user.name=Fixture', '-c', 'user.email=f@e', 'merge', 'other']);
     assert.notEqual(merge.status, 0, 'merge 应该产生冲突');
     const stC = (await service.getStatus({ projectRoot: rootC, projectCode: 'conflict' })).status;
     assert.deepEqual(stC.conflicts, ['c.txt']);
@@ -587,9 +648,6 @@ test('status 状态机：unborn / no-remote / remote-mismatch / branch-mismatch 
     assert.ok(conflictChange);
     assert.equal(conflictChange.status, 'U');
     assert.ok(stC.messages.some(m => m.includes('merge')));
-  } catch (error) {
-    // 测试辅助目录在 base 下，由 finally 统一清理
-    throw error;
   } finally {
     cleanup();
   }
@@ -601,20 +659,21 @@ test('commit 部分提交：临时 index 仅含所选文件、不夹带原有暂
   const { base, service, projectRoot, cleanup } = setup();
   try {
     const remote = initBare(base);
-    const seed = createRemoteWork(remote, 'project/olist', base);
+    const seed = createRemoteWork(remote, 'main', base);
     commitAndPush(
       seed,
-      { 'a.txt': 'a1\n', 'b.txt': 'b1\n', 'docs/c.txt': 'c1\n', '.gitignore': '.vds/\n' },
+      { 'olist/a.txt': 'a1\n', 'olist/b.txt': 'b1\n', 'olist/docs/c.txt': 'c1\n', 'olist/.gitignore': '.vds/\n' },
       'seed'
     );
     const root = projectRoot('olist');
+    const repoRoot = repoRootOf(root);
     const ensured = await service.ensureProjectRepo({ projectRoot: root, projectCode: 'olist', repoUrl: remote });
     assert.equal(ensured.action, 'cloned');
 
     writeFile(root, 'a.txt', 'a2\n');
     writeFile(root, 'b.txt', 'b2\n'); // 预先暂存的无关文件
     writeFile(root, 'd.txt', 'd new\n');
-    gitSync(root, ['add', '--', 'b.txt']);
+    gitSync(repoRoot, ['add', '--', 'olist/b.txt']);
 
     const partial = await service.commit({ projectRoot: root, projectCode: 'olist', message: 'only a', files: ['a.txt'] });
     assert.equal(partial.ok, true, partial.error);
@@ -664,7 +723,7 @@ test('commit 部分提交：临时 index 仅含所选文件、不夹带原有暂
     assert.equal(rest.ok, true, rest.error);
     assert.equal(rest.pushed, true);
     assert.ok(rest.hash);
-    assert.equal(gitSync(os.tmpdir(), ['ls-remote', '--heads', remote, 'refs/heads/project/olist']).split(/\s+/)[0], rest.hash);
+    assert.equal(gitSync(os.tmpdir(), ['ls-remote', '--heads', remote, 'refs/heads/main']).split(/\s+/)[0], rest.hash);
     const afterRest = (await service.getStatus({ projectRoot: root, projectCode: 'olist' })).status;
     assert.deepEqual(afterRest.changes, []);
     assert.equal(afterRest.ahead, 0);
@@ -692,6 +751,60 @@ test('commit 部分提交：临时 index 仅含所选文件、不夹带原有暂
   }
 });
 
+test('多项目共用 main 分支：提交仅包含当前项目目录变更，其他项目变更不列举、不提交', async () => {
+  const { base, service, projectRoot, cleanup } = setup();
+  try {
+    const remote = initBare(base);
+    const rootA = projectRoot('project_a');
+    const rootB = projectRoot('project_b');
+    const repoRoot = repoRootOf(rootA);
+    const ensuredA = await service.ensureProjectRepo({ projectRoot: rootA, projectCode: 'project_a', repoUrl: remote });
+    assert.equal(ensuredA.action, 'initialized');
+    const ensuredB = await service.ensureProjectRepo({ projectRoot: rootB, projectCode: 'project_b', repoUrl: remote });
+    assert.equal(ensuredB.action, 'existing');
+
+    writeFile(rootA, 'a.sql', 'select 1;\n');
+    writeFile(rootB, 'b.sql', 'select 2;\n');
+    writeFile(repoRoot, 'unrelated.txt', 'root-level\n');
+
+    // A 的状态只列出 A 目录内的变更
+    const statusA = (await service.getStatus({ projectRoot: rootA, projectCode: 'project_a' })).status;
+    assert.deepEqual(statusA.changes.map(change => change.path).sort(), ['a.sql']);
+    assert.equal(statusA.changes.some(change => change.path.includes('project_b')), false);
+
+    const commitA = await service.commit({ projectRoot: rootA, projectCode: 'project_a', message: 'A only' });
+    assert.equal(commitA.ok, true, commitA.error);
+    const detailA = await service.commitDetail({ projectRoot: rootA, hash: commitA.hash as string });
+    assert.deepEqual(detailA.files.map(file => file.path).sort(), ['a.sql']);
+    assert.equal(gitSync(repoRoot, ['ls-tree', '-r', '--name-only', 'HEAD']).split(/\r?\n/).some(p => p.startsWith('project_b/') && p !== 'project_b/.gitignore'), false);
+
+    // B 的变更仍保留在工作区未提交（A 提交未夹带 B）
+    const statusB = (await service.getStatus({ projectRoot: rootB, projectCode: 'project_b' })).status;
+    assert.deepEqual(statusB.changes.map(change => change.path).sort(), ['.gitignore', 'b.sql']);
+    const commitB = await service.commit({ projectRoot: rootB, projectCode: 'project_b', message: 'B only' });
+    assert.equal(commitB.ok, true, commitB.error);
+    const detailB = await service.commitDetail({ projectRoot: rootB, hash: commitB.hash as string });
+    assert.deepEqual(detailB.files.map(file => file.path).sort(), ['.gitignore', 'b.sql']);
+    // 根目录无关文件未被任何提交夹带
+    const tracked = gitSync(repoRoot, ['ls-tree', '-r', '--name-only', 'HEAD']).split(/\r?\n/);
+    assert.equal(tracked.includes('unrelated.txt'), false);
+
+    // 远端同一共享分支 main
+    const push = await service.push({ projectRoot: rootA, projectCode: 'project_a' });
+    assert.equal(push.ok, true, push.error);
+    assert.equal(push.message, '已推送到 origin/main');
+    assert.deepEqual(lsRemoteHeads(remote), ['main']);
+
+    // 项目视角历史互不串扰
+    const logA = await service.log({ projectRoot: rootA });
+    assert.deepEqual(logA.commits.map(commit => commit.subject).sort(), ['A only', INIT_COMMIT_MESSAGE].sort());
+    const logB = await service.log({ projectRoot: rootB });
+    assert.deepEqual(logB.commits.map(commit => commit.subject), ['B only']);
+  } finally {
+    cleanup();
+  }
+});
+
 test('commit push 失败：保留本地提交 hash，返回「提交成功但推送失败」，pull 拒绝分叉且不破坏工作区', async () => {
   const { base, service, projectRoot, cleanup } = setup();
   try {
@@ -702,8 +815,8 @@ test('commit push 失败：保留本地提交 hash，返回「提交成功但推
     assert.equal((await service.push({ projectRoot: root, projectCode: 'reject' })).ok, true);
 
     // 远端被另一副本推进
-    const seed = cloneRemoteBranch(remote, 'project/reject', base);
-    commitAndPush(seed, { 'remote.txt': 'r\n' }, 'remote change');
+    const seed = cloneRemoteBranch(remote, 'main', base);
+    commitAndPush(seed, { 'reject/remote.txt': 'r\n' }, 'remote change');
 
     writeFile(root, 'local.txt', 'l\n');
     const res = await service.commit({ projectRoot: root, projectCode: 'reject', message: 'local change', files: ['local.txt'], push: true });
@@ -805,12 +918,13 @@ test('commitDetail：普通提交、根提交、重命名、二进制、中文/�
   const { service, projectRoot, cleanup } = setup();
   try {
     const root = projectRoot('detail');
+    const repoRoot = repoRootOf(root);
     const ensured = await service.ensureProjectRepo({ projectRoot: root, projectCode: 'detail' });
     assert.equal(ensured.ok, true);
     const initialLog = await service.log({ projectRoot: root });
     const rootHash = initialLog.commits[0].hash;
 
-    // 根提交：仅 .gitignore（A，行数 = 基础条目数）
+    // 根提交：仅项目 .gitignore（A，行数 = 基础条目数）
     const rootDetail = await service.commitDetail({ projectRoot: root, hash: rootHash });
     assert.equal(rootDetail.ok, true, rootDetail.error);
     assert.deepEqual(rootDetail.commit?.parents, []);
@@ -847,8 +961,7 @@ test('commitDetail：普通提交、根提交、重命名、二进制、中文/�
     assert.deepEqual(modDetail.stats, { additions: 2, deletions: 1, files: 1 });
 
     // 重命名（保持内容）通过 service.commit 提交，再由 commitDetail 识别 R + origPath
-    fs.mkdirSync(path.join(root, 'docs'), { recursive: true });
-    gitSync(root, ['mv', 'docs/说明 文档.md', 'docs/重命名 文档.md']);
+    gitSync(repoRoot, ['mv', 'detail/docs/说明 文档.md', 'detail/docs/重命名 文档.md']);
     const renameCommit = await service.commit({ projectRoot: root, projectCode: 'detail', message: 'rename doc' });
     assert.equal(renameCommit.ok, true, renameCommit.error);
     const renameDetail = await service.commitDetail({ projectRoot: root, hash: renameCommit.hash as string });
@@ -912,6 +1025,7 @@ test('diff：工作区 vs HEAD、单文件、两提交、未跟踪文件、二�
   const { service, projectRoot, cleanup } = setup();
   try {
     const root = projectRoot('diffs');
+    const repoRoot = repoRootOf(root);
     await service.ensureProjectRepo({ projectRoot: root, projectCode: 'diffs' });
 
     writeFile(root, 'docs/中文 文件.md', 'line1\nline2\n');
@@ -919,6 +1033,8 @@ test('diff：工作区 vs HEAD、单文件、两提交、未跟踪文件、二�
     assert.equal(addCommit.ok, true, addCommit.error);
 
     writeFile(root, 'docs/中文 文件.md', 'line1\nline2 changed\nline3\n');
+    // 其他项目目录的变更不进入当前项目 diff
+    writeFile(repoRoot, 'other_proj/x.txt', 'other\n');
     const worktree = await service.diff({ projectRoot: root });
     assert.equal(worktree.ok, true, worktree.error);
     assert.equal(worktree.binary, false);
@@ -927,6 +1043,7 @@ test('diff：工作区 vs HEAD、单文件、两提交、未跟踪文件、二�
     assert.ok(worktree.diff.includes('-line2'));
     assert.ok(worktree.diff.includes('+line2 changed'));
     assert.ok(worktree.diff.includes('+line3'));
+    assert.equal(worktree.diff.includes('other_proj'), false);
 
     // 单文件（含反斜杠路径规范化）与不存在的路径
     const single = await service.diff({ projectRoot: root, path: 'docs\\中文 文件.md' });
@@ -1010,7 +1127,7 @@ test('diff：工作区 vs HEAD、单文件、两提交、未跟踪文件、二�
     // unborn HEAD + 未跟踪文件：仍可生成手工 diff
     const rootU = projectRoot('diffunborn');
     fs.mkdirSync(rootU, { recursive: true });
-    gitSync(rootU, ['init', '-q', '-b', 'project/diffunborn']);
+    gitSync(repoRootOf(rootU), ['init', '-q', '-b', 'main']);
     writeFile(rootU, 'u.txt', 'u\n');
     const unbornDiff = await service.diff({ projectRoot: rootU, path: 'u.txt' });
     assert.equal(unbornDiff.ok, true, unbornDiff.error);
@@ -1026,20 +1143,20 @@ test('pull：ff-only 成功更新 / 再次拉取无更新 / 脏工作区拒绝 /
   const { base, service, projectRoot, cleanup } = setup();
   try {
     const remote = initBare(base);
-    const seed = createRemoteWork(remote, 'project/olist', base);
-    commitAndPush(seed, { 'docs/readme.md': 'v1\n', '.gitignore': `${GITIGNORE_BASE_ENTRIES.join('\n')}\n` }, 'v1');
+    const seed = createRemoteWork(remote, 'main', base);
+    commitAndPush(seed, { 'olist/docs/readme.md': 'v1\n', 'olist/.gitignore': `${GITIGNORE_BASE_ENTRIES.join('\n')}\n` }, 'v1');
     const root = projectRoot('olist');
     const ensured = await service.ensureProjectRepo({ projectRoot: root, projectCode: 'olist', repoUrl: remote });
     assert.equal(ensured.action, 'cloned');
 
     // 远端前进
-    commitAndPush(seed, { 'docs/readme.md': 'v2\n', 'docs/new.md': 'new\n' }, 'v2');
+    commitAndPush(seed, { 'olist/docs/readme.md': 'v2\n', 'olist/docs/new.md': 'new\n' }, 'v2');
     const pull1 = await service.pull({ projectRoot: root, projectCode: 'olist', repoUrl: remote });
     assert.equal(pull1.ok, true, pull1.error);
     assert.equal(pull1.updated, true);
     assert.equal(fs.readFileSync(path.join(root, 'docs', 'readme.md'), 'utf8'), 'v2\n');
     assert.equal(fs.existsSync(path.join(root, 'docs', 'new.md')), true);
-    assert.equal(pull1.message, '已从 origin/project/olist 拉取更新');
+    assert.equal(pull1.message, '已从 origin/main 拉取更新');
 
     const pull2 = await service.pull({ projectRoot: root, projectCode: 'olist' });
     assert.equal(pull2.ok, true, pull2.error);
@@ -1062,7 +1179,7 @@ test('pull：ff-only 成功更新 / 再次拉取无更新 / 脏工作区拒绝 /
     writeFile(root, 'docs/readme.md', 'v2\n');
 
     // 无远端
-    const rootN = projectRoot('nolocal');
+    const rootN = projectRoot('nolocal', 'warehouse_n');
     await service.ensureProjectRepo({ projectRoot: rootN, projectCode: 'nolocal' });
     const pullN = await service.pull({ projectRoot: rootN, projectCode: 'nolocal' });
     assert.equal(pullN.ok, false);
@@ -1082,22 +1199,23 @@ test('pull：本地仅独立初始化提交时自动对齐远端无关历史并�
   try {
     const remote = initBare(base);
     const root = projectRoot('olist');
-    // 远端尚无同名分支时先本地独立初始化
+    const repoRoot = repoRootOf(root);
+    // 远端尚无共享分支时先本地独立初始化
     const ensured = await service.ensureProjectRepo({ projectRoot: root, projectCode: 'olist', repoUrl: remote });
     assert.equal(ensured.action, 'initialized');
-    assert.equal(gitSync(root, ['rev-list', '--count', 'HEAD']), '1');
+    assert.equal(gitSync(repoRoot, ['rev-list', '--count', 'HEAD']), '1');
 
-    // 另一工作区后向远端推送同名分支（无关历史）
-    const seed = createRemoteWork(remote, 'project/olist', base);
-    commitAndPush(seed, { 'docs/readme.md': 'remote\n', '.gitignore': `${GITIGNORE_BASE_ENTRIES.join('\n')}\n` }, 'remote seed');
+    // 另一工作区后向远端推送共享分支（无关历史）
+    const seed = createRemoteWork(remote, 'main', base);
+    commitAndPush(seed, { 'olist/docs/readme.md': 'remote\n', 'olist/.gitignore': `${GITIGNORE_BASE_ENTRIES.join('\n')}\n` }, 'remote seed');
 
     const pulled = await service.pull({ projectRoot: root, projectCode: 'olist', repoUrl: remote });
     assert.equal(pulled.ok, true, pulled.error);
     assert.equal(pulled.updated, true);
-    assert.equal(pulled.message, '本地为独立初始化，已对齐远端 origin/project/olist');
+    assert.equal(pulled.message, '本地为独立初始化，已对齐远端 origin/main');
     assert.equal(fs.readFileSync(path.join(root, 'docs', 'readme.md'), 'utf8'), 'remote\n');
-    assert.equal(gitSync(root, ['rev-parse', '--abbrev-ref', '@{upstream}']), 'origin/project/olist');
-    assert.equal(gitSync(root, ['status', '--porcelain']), '');
+    assert.equal(gitSync(repoRoot, ['rev-parse', '--abbrev-ref', '@{upstream}']), 'origin/main');
+    assert.equal(gitSync(repoRoot, ['status', '--porcelain']), '');
 
     const again = await service.pull({ projectRoot: root, projectCode: 'olist' });
     assert.equal(again.ok, true, again.error);
@@ -1106,21 +1224,22 @@ test('pull：本地仅独立初始化提交时自动对齐远端无关历史并�
 
     // 本地有初始化之外的提交：不自动对齐，保留本地提交并报分叉
     const remote2 = initBare(base, 'remote2.git');
-    const root2 = projectRoot('keep');
+    const root2 = projectRoot('keep', 'warehouse2');
+    const repoRoot2 = repoRootOf(root2);
     const ensured2 = await service.ensureProjectRepo({ projectRoot: root2, projectCode: 'keep', repoUrl: remote2 });
     assert.equal(ensured2.action, 'initialized');
     writeFile(root2, 'local.txt', 'local\n');
-    gitSync(root2, ['add', '-A']);
-    gitSync(root2, ['-c', 'user.name=Local', '-c', 'user.email=local@example.com', 'commit', '-q', '-m', 'local work']);
-    const localHead = gitSync(root2, ['rev-parse', 'HEAD']);
-    const seed2 = createRemoteWork(remote2, 'project/keep', base);
-    commitAndPush(seed2, { 'remote.txt': 'remote\n' }, 'remote seed');
+    gitSync(repoRoot2, ['add', '-A', '--', 'keep']);
+    gitSync(repoRoot2, ['-c', 'user.name=Local', '-c', 'user.email=local@example.com', 'commit', '-q', '-m', 'local work']);
+    const localHead = gitSync(repoRoot2, ['rev-parse', 'HEAD']);
+    const seed2 = createRemoteWork(remote2, 'main', base);
+    commitAndPush(seed2, { 'keep/remote.txt': 'remote\n' }, 'remote seed');
 
     const forked = await service.pull({ projectRoot: root2, projectCode: 'keep', repoUrl: remote2 });
     assert.equal(forked.ok, false);
     assert.equal(forked.updated, false);
     assert.equal(forked.message, '本地与远端已分叉，无法快进合并，请人工处理');
-    assert.equal(gitSync(root2, ['rev-parse', 'HEAD']), localHead);
+    assert.equal(gitSync(repoRoot2, ['rev-parse', 'HEAD']), localHead);
     assert.equal(fs.readFileSync(path.join(root2, 'local.txt'), 'utf8'), 'local\n');
     assert.equal(fs.existsSync(path.join(root2, 'remote.txt')), false);
   } finally {
@@ -1134,20 +1253,20 @@ test('testConnection：返回远端分支列表与 branchExists；空远端 / �
   const { base, allowedRoot, service, cleanup } = setup();
   try {
     const remote = initBare(base);
-    const w1 = createRemoteWork(remote, 'project/olist', base);
+    const w1 = createRemoteWork(remote, 'main', base);
     commitAndPush(w1, { 'a.txt': 'a\n' }, 'a');
-    const w2 = createRemoteWork(remote, 'project/other', base);
+    const w2 = createRemoteWork(remote, 'feature/other', base);
     commitAndPush(w2, { 'b.txt': 'b\n' }, 'b');
-    const w3 = createRemoteWork(remote, 'main', base);
+    const w3 = createRemoteWork(remote, 'release/1.0', base);
     commitAndPush(w3, { 'README.md': 'r\n' }, 'm');
 
     const all = await service.testConnection({ repoUrl: remote });
     assert.equal(all.ok, true, all.error);
-    assert.deepEqual([...(all.branches ?? [])].sort(), ['main', 'project/olist', 'project/other']);
+    assert.deepEqual([...(all.branches ?? [])].sort(), ['feature/other', 'main', 'release/1.0']);
     assert.equal(all.branchExists, undefined);
     assert.equal(all.message, '连接成功，远端共有 3 个分支');
 
-    const exists = await service.testConnection({ repoUrl: remote, branch: 'project/olist' });
+    const exists = await service.testConnection({ repoUrl: remote, branch: 'main' });
     assert.equal(exists.ok, true, exists.error);
     assert.equal(exists.branchExists, true);
 
@@ -1199,6 +1318,11 @@ test('路径与参数校验：projectRoot 越界 / 目录名不匹配 / 非法 p
     // 与 allowedRoot 相等（不产生相对路径）
     res = await service.ensureProjectRepo({ projectRoot: allowedRoot, projectCode: 'dataforge' });
     assert.equal(res.ok, false);
+
+    // 层级不足：仓库根与 allowedRoot 相等
+    res = await service.ensureProjectRepo({ projectRoot: path.join(allowedRoot, 'direct'), projectCode: 'direct' });
+    assert.equal(res.ok, false);
+    assert.ok(res.error?.includes('项目目录必须位于仓库子目录中'));
 
     // 目录名 ≠ projectCode
     res = await service.ensureProjectRepo({ projectRoot: projectRoot('alpha'), projectCode: 'beta' });

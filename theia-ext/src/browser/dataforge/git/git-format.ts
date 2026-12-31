@@ -8,7 +8,7 @@
  * - formatGitTime / formatGitFileSize：展示格式化
  */
 import type { GitChange, GitRepoState, GitStatus } from '../../../common/git-types';
-import { projectBranchName } from '../../../common/git-types';
+import { GIT_SHARED_BRANCH } from '../../../common/git-types';
 
 export type GitBadgeTone = 'ok' | 'warn' | 'error' | 'busy';
 
@@ -77,7 +77,7 @@ export function formatGitBadge(snapshot: GitBadgeSnapshot): GitBadgeInfo | undef
     return undefined;
   }
 
-  const branch = (status.branch ?? '').trim() || projectBranchName(snapshot.projectCode);
+  const branch = (status.branch ?? '').trim() || GIT_SHARED_BRANCH;
   const parts: string[] = [branch];
   if (status.ahead > 0) {
     parts.push(`↑${status.ahead}`);

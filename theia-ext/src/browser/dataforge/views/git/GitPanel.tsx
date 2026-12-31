@@ -21,7 +21,7 @@ import {
   XCircle
 } from 'lucide-react';
 import type { GitChange, GitCommitDetailResponse, GitRepoState } from '../../../../common/git-types';
-import { projectBranchName } from '../../../../common/git-types';
+import { GIT_SHARED_BRANCH } from '../../../../common/git-types';
 import { useAuth } from '../../contexts/AuthContext';
 import { getGitCommitDetail, getGitDiff } from '../../git/git-client';
 import { resolveGitAuthor } from '../../git/git-context';
@@ -319,7 +319,7 @@ export const GitPanel: React.FC = () => {
     return null;
   }
 
-  const branchLabel = status?.branch?.trim() || projectBranchName(projectCode);
+  const branchLabel = status?.branch?.trim() || GIT_SHARED_BRANCH;
   const canRemote = !!status && !ensuring && repoState !== 'not-initialized' && repoState !== 'no-remote' && repoState !== 'error';
   const canCommit =
     !busy &&

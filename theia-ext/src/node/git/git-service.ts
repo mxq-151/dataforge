@@ -1,14 +1,15 @@
 /**
  * 项目级 Git 领域服务（本地控制端口后端使用；对应规划 docs/git-code-management-plan.md）。
  *
- * 模型：单共享远端仓库 + 每项目一个分支 `project/{projectCode}`；每个项目根是独立 git 仓库根
- * （分支树根 = 项目根），自己检出自己的项目分支。
+ * 模型：单共享远端仓库 + 所有项目共用同一分支 `main`；代码仓库根 = 项目目录的父目录
+ * （例如 `~/.dataforge/<host>/warehouse`），项目编码 = 仓库根下的项目目录（例如 `warehouse/test_project`）。
+ * 所有 Git 命令在仓库根执行，并通过 pathspec 限定在当前项目目录内：只列举 / 提交当前项目的变更。
  *
  * 约定：
  * - 所有公开方法都不抛未捕获异常：校验/业务失败返回 `{ ok: false, error }`（含响应契约其余字段的默认值）；
- * - 按 projectRoot 的异步互斥队列串行化同一项目的操作，不同项目并行；
+ * - 按仓库根（repoRoot）的异步互斥队列串行化同一共享仓库的操作，避免多项目并发写同一 .git；
  * - 不执行 clean / reset --hard / 强制 checkout / force push 等破坏性操作；
- * - 提交使用临时 index（GIT_INDEX_FILE）按所选路径构建，不夹带未选中的变更与原有暂存内容。
+ * - 提交使用临时 index（GIT_INDEX_FILE）按所选路径构建，不夹带未选中的变更、其他项目变更与原有暂存内容。
  */
 import { existsSync } from 'node:fs';
 import * as fsp from 'node:fs/promises';
@@ -19,8 +20,8 @@ import {
   DEFAULT_GIT_MAX_FILE_BYTES,
   GIT_BASELINE_REF,
   GIT_REMOTE_URL_PATTERN,
-  normalizeGitBranchPrefix,
-  projectBranchName,
+  GIT_SHARED_BRANCH,
+  projectBaselineRef,
   type GitAuthor,
   type GitBaselineAdvanceRequest,
   type GitBaselineAdvanceResponse,
@@ -110,7 +111,7 @@ export const GITIGNORE_BASE_ENTRIES: readonly string[] = [
 ];
 
 /** 初始化提交信息 */
-export const INIT_COMMIT_MESSAGE = 'chore(dataforge): init project branch';
+export const INIT_COMMIT_MESSAGE = 'chore(dataforge): init project';
 
 /** 分支不合法 / 业务校验错误 */
 export class GitServiceError extends Error {
@@ -495,8 +496,52 @@ function assertValidBranchName(name: string): string {
   return name;
 }
 
-function resolveBranchName(projectCode: string, branchPrefix?: string): string {
-  return assertValidBranchName(projectBranchName(projectCode, normalizeGitBranchPrefix(branchPrefix)));
+/** 把仓库根相对路径裁剪为项目内相对路径（不在项目目录内返回 undefined） */
+function stripProjectPrefix(projectDir: string, repoRelPath: string): string | undefined {
+  const prefix = `${projectDir}/`;
+  return repoRelPath.startsWith(prefix) ? repoRelPath.slice(prefix.length) : undefined;
+}
+
+/** 把 name-status 条目裁剪到项目目录内（跨项目重命名按新增处理） */
+function scopeNameStatusEntries(entries: NameStatusEntry[], projectDir: string): NameStatusEntry[] {
+  const scoped: NameStatusEntry[] = [];
+  for (const entry of entries) {
+    const rel = stripProjectPrefix(projectDir, entry.path);
+    if (rel === undefined) {
+      continue;
+    }
+    const origRel = entry.origPath !== undefined ? stripProjectPrefix(projectDir, entry.origPath) : undefined;
+    if (entry.status === 'R' || entry.status === 'C') {
+      if (origRel !== undefined) {
+        scoped.push({ status: entry.status, path: rel, origPath: origRel });
+      } else {
+        scoped.push({ status: 'A', path: rel });
+      }
+    } else {
+      scoped.push({ status: entry.status, path: rel });
+    }
+  }
+  return scoped;
+}
+
+/** 把 numstat 条目裁剪到项目目录内 */
+function scopeNumstatEntries(entries: NumstatEntry[], projectDir: string): NumstatEntry[] {
+  const scoped: NumstatEntry[] = [];
+  for (const entry of entries) {
+    const rel = stripProjectPrefix(projectDir, entry.path);
+    if (rel === undefined) {
+      continue;
+    }
+    const origRel = entry.origPath !== undefined ? stripProjectPrefix(projectDir, entry.origPath) : undefined;
+    scoped.push({
+      path: rel,
+      ...(origRel !== undefined ? { origPath: origRel } : {}),
+      additions: entry.additions,
+      deletions: entry.deletions,
+      binary: entry.binary
+    });
+  }
+  return scoped;
 }
 
 function uniqueStrings(values: string[]): string[] {
@@ -645,6 +690,26 @@ export class GitService {
     return resolved;
   }
 
+  /**
+   * 解析项目与共享仓库上下文：仓库根 = 项目目录的父目录（需位于 allowedRoot 之下），
+   * 项目目录名（projectDir）作为仓库内 pathspec 前缀。
+   */
+  private resolveRepoContext(
+    projectRoot: unknown,
+    projectCode?: unknown
+  ): { projectRoot: string; repoRoot: string; projectDir: string } {
+    const resolved =
+      projectCode === undefined
+        ? this.resolveRootOnly(projectRoot)
+        : this.resolveProjectRoot(projectRoot, projectCode);
+    const repoRoot = path.dirname(resolved);
+    const relative = path.relative(this.allowedRoot, repoRoot);
+    if (!relative || relative === '..' || relative.startsWith(`..${path.sep}`) || path.isAbsolute(relative)) {
+      throw new GitServiceError(`项目目录必须位于仓库子目录中（仓库根需在 ${this.allowedRoot} 之下）：${resolved}`);
+    }
+    return { projectRoot: resolved, repoRoot, projectDir: path.basename(resolved) };
+  }
+
   private validateRepoUrl(repoUrl: unknown, required: boolean): string | undefined {
     const raw = typeof repoUrl === 'string' ? repoUrl.trim() : '';
     if (!raw) {
@@ -676,9 +741,9 @@ export class GitService {
     return uniqueStrings(paths);
   }
 
-  /** 同一 projectRoot 的异步互斥队列 */
-  private async withLock<T>(projectRoot: string, task: () => Promise<T>): Promise<T> {
-    const key = path.resolve(projectRoot);
+  /** 同一共享仓库根（repoRoot）的异步互斥队列（多项目共用仓库时串行化写操作） */
+  private async withLock<T>(repoRoot: string, task: () => Promise<T>): Promise<T> {
+    const key = path.resolve(repoRoot);
     const previous = this.locks.get(key) ?? Promise.resolve();
     let release!: () => void;
     const gate = new Promise<void>(resolve => {
@@ -697,10 +762,10 @@ export class GitService {
     }
   }
 
-  /** 读取基线引用指向的提交（不存在返回 undefined） */
-  private async readBaselineCommit(root: string): Promise<string | undefined> {
+  /** 读取项目基线引用指向的提交（不存在返回 undefined） */
+  private async readBaselineCommit(root: string, ref: string): Promise<string | undefined> {
     try {
-      const { stdout } = await execGit(['rev-parse', '--verify', '--quiet', `${GIT_BASELINE_REF}^{commit}`], this.execOptions({ cwd: root }));
+      const { stdout } = await execGit(['rev-parse', '--verify', '--quiet', `${ref}^{commit}`], this.execOptions({ cwd: root }));
       const hash = stdout.trim();
       return hash || undefined;
     } catch {
@@ -716,10 +781,10 @@ export class GitService {
   }
 
   /**
-   * 用临时 index 生成当前工作区快照树（含未跟踪文件）；不触碰用户真实 index / worktree。
+   * 用临时 index 生成当前工作区在项目目录内的快照树（含未跟踪文件）；不触碰用户真实 index / worktree。
    * baseTreeish 提供时以其为起点（保证删除能被正确记录），否则从空树开始。
    */
-  private async snapshotWorktreeTree(root: string, baseTreeish?: string): Promise<string> {
+  private async snapshotWorktreeTree(root: string, projectDir: string, baseTreeish?: string): Promise<string> {
     const indexFile = this.newTempIndexFile();
     try {
       const envBase = { cwd: root, indexFile, gitBin: this.gitBin };
@@ -728,7 +793,7 @@ export class GitService {
       } else {
         await execGit(['read-tree', '--empty'], this.execOptions(envBase));
       }
-      await execGit(['add', '-A'], this.execOptions(envBase));
+      await execGit(['add', '-A', '--', projectDir], this.execOptions({ ...envBase, literalPathspecs: true }));
       const { stdout } = await execGit(['write-tree'], this.execOptions(envBase));
       const tree = stdout.trim();
       if (!tree) {
@@ -755,22 +820,24 @@ export class GitService {
     }
   }
 
-  /** 采集相对基线的变更：基线快照树 vs 当前工作区快照树（含未跟踪文件）。调用方需持有项目锁。 */
+  /** 采集项目相对基线的变更：基线快照树 vs 当前工作区快照树（含未跟踪文件，限定项目目录）。调用方需持有仓库锁。 */
   private async collectBaselineChangesUnlocked(
     root: string,
+    projectDir: string,
     options: { includeDiffs?: boolean; maxDiffChars?: number; contextLines?: number } = {}
   ): Promise<GitBaselineChangesResponse> {
-    const baselineCommit = await this.readBaselineCommit(root);
+    const ref = projectBaselineRef(projectDir);
+    const baselineCommit = await this.readBaselineCommit(root, ref);
     const head = baselineCommit ? undefined : await this.readHead(root);
     const baseCommit = baselineCommit ?? head;
     const baselineSource: GitBaselineSource = baselineCommit ? 'baseline' : head ? 'head' : 'none';
-    const tree = await this.snapshotWorktreeTree(root, baseCommit);
+    const tree = await this.snapshotWorktreeTree(root, projectDir, baseCommit);
     const baseTreeish = baseCommit ?? (await this.emptyTree(root));
     const { stdout: nameStatus } = await execGit(
-      ['-c', 'core.quotepath=false', 'diff', '--name-status', '-M', '-z', baseTreeish, tree, '--'],
+      ['-c', 'core.quotepath=false', 'diff', '--name-status', '-M', '-z', baseTreeish, tree, '--', projectDir],
       this.execOptions({ cwd: root, maxBuffer: GIT_DIFF_MAX_BUFFER })
     );
-    const entries = parseNameStatusZ(nameStatus);
+    const entries = scopeNameStatusEntries(parseNameStatusZ(nameStatus), projectDir);
     const contextLines = Math.max(0, Math.min(20, Math.trunc(options.contextLines ?? 3)));
     const maxDiffChars =
       typeof options.maxDiffChars === 'number' && Number.isFinite(options.maxDiffChars) && options.maxDiffChars > 0
@@ -780,7 +847,9 @@ export class GitService {
     const files: GitBaselineChangeFile[] = [];
     const fingerprintParts: string[] = [];
     for (const entry of entries) {
-      const paths = entry.origPath ? [entry.origPath, entry.path] : [entry.path];
+      const paths = entry.origPath
+        ? [`${projectDir}/${entry.origPath}`, `${projectDir}/${entry.path}`]
+        : [`${projectDir}/${entry.path}`];
       let diff = '';
       let binary = false;
       let truncated = false;
@@ -788,7 +857,7 @@ export class GitService {
         const { stdout } = await execGit(
           [
             '-c', 'core.quotepath=false', 'diff', '--no-color', '--no-ext-diff', '--find-renames',
-            `--unified=${contextLines}`, baseTreeish, tree, '--', ...paths
+            `--relative=${projectDir}`, `--unified=${contextLines}`, baseTreeish, tree, '--', ...paths
           ],
           this.execOptions({ cwd: root, maxBuffer: GIT_DIFF_MAX_BUFFER, literalPathspecs: true })
         );
@@ -821,7 +890,7 @@ export class GitService {
       .digest('hex');
     const response: GitBaselineChangesResponse = {
       ok: true,
-      ref: GIT_BASELINE_REF,
+      ref,
       baselineSource,
       tree,
       files,
@@ -902,16 +971,39 @@ export class GitService {
 
   // ---------- 状态读取 ----------
 
-  private async readPorcelainStatus(root: string): Promise<{ changes: GitChange[]; conflicts: string[] }> {
+  /** 读取项目目录内的变更（路径裁剪为相对项目根；其他项目的变更不列举） */
+  private async readPorcelainStatus(root: string, projectDir: string): Promise<{ changes: GitChange[]; conflicts: string[] }> {
     const { stdout } = await execGit(
-      ['status', '--porcelain=v1', '-z', '--untracked-files=all'],
+      ['status', '--porcelain=v1', '-z', '--untracked-files=all', '--', projectDir],
       this.execOptions({ cwd: root, maxBuffer: GIT_DEFAULT_MAX_BUFFER })
     );
     const parsed = parsePorcelainStatusZ(stdout);
+    const projectRoot = path.join(root, projectDir);
+    const changes: GitChange[] = [];
+    for (const change of parsed.changes) {
+      const rel = stripProjectPrefix(projectDir, change.path);
+      if (rel === undefined) {
+        continue;
+      }
+      const origRel = change.origPath !== undefined ? stripProjectPrefix(projectDir, change.origPath) : undefined;
+      const scoped: GitChange = { ...change, path: rel };
+      if (origRel !== undefined) {
+        scoped.origPath = origRel;
+      } else if (change.origPath !== undefined) {
+        delete scoped.origPath;
+        if (scoped.status === 'R' || scoped.status === 'C') {
+          scoped.status = 'A';
+        }
+      }
+      changes.push(scoped);
+    }
+    const conflicts = parsed.conflicts
+      .map(item => stripProjectPrefix(projectDir, item))
+      .filter((item): item is string => item !== undefined);
     await Promise.all(
-      parsed.changes.map(async change => {
+      changes.map(async change => {
         try {
-          const st = await fsp.stat(path.join(root, ...change.path.split('/')));
+          const st = await fsp.stat(path.join(projectRoot, ...change.path.split('/')));
           if (st.isFile()) {
             change.size = st.size;
           }
@@ -920,13 +1012,13 @@ export class GitService {
         }
       })
     );
-    return parsed;
+    return { changes, conflicts };
   }
 
   private async computeStatus(
     root: string,
-    projectCode: string,
-    opts: { repoUrl?: string; branchPrefix?: string; extraMessages?: string[]; error?: string } = {}
+    projectDir: string,
+    opts: { repoUrl?: string; extraMessages?: string[]; error?: string } = {}
   ): Promise<GitStatus> {
     const lastCheckedAt = new Date().toISOString();
     const gitDir = path.join(root, '.git');
@@ -943,7 +1035,7 @@ export class GitService {
       };
     }
     const execBase = this.execOptions({ cwd: root });
-    const expectedBranch = resolveBranchName(projectCode, opts.branchPrefix);
+    const expectedBranch = GIT_SHARED_BRANCH;
     const messages: string[] = [];
 
     // 分支（symbolic-ref 失败 = detached；同时用 rev-parse --abbrev-ref 兜底）
@@ -980,7 +1072,7 @@ export class GitService {
     }
 
     const operation = detectOperation(gitDir);
-    const { changes, conflicts } = await this.readPorcelainStatus(root);
+    const { changes, conflicts } = await this.readPorcelainStatus(root, projectDir);
     const originUrl = await this.readOriginUrl(root);
 
     const stateError = opts.error;
@@ -995,7 +1087,7 @@ export class GitService {
     }
     const branchMismatch = !detached && branch !== expectedBranch;
     if (branchMismatch) {
-      messages.push(`当前分支 ${branch} 与项目分支 ${expectedBranch} 不一致，请人工确认后切换`);
+      messages.push(`当前分支 ${branch} 与共享分支 ${expectedBranch} 不一致，请人工确认后切换`);
     }
     let remoteMismatch = false;
     if (opts.repoUrl && originUrl && normalizeRepoUrlForCompare(originUrl) !== normalizeRepoUrlForCompare(opts.repoUrl)) {
@@ -1125,30 +1217,33 @@ export class GitService {
   }
 
   /**
-   * init 流程：git init -b main（无 .git 时）→ 有远端则 remote add origin（已存在跳过）
-   * → git switch --orphan <branch>（已在目标分支跳过）→ 补齐 .gitignore → 仅 add .gitignore
-   * → 初始提交（仅 .gitignore；已有暂存差异才提交）。
+   * init 流程：git init -b <共享分支>（无 .git 时）→ 有远端则 remote add origin（已存在跳过）
+   * → 补齐项目目录内 .gitignore → 仅 add <projectDir>/.gitignore → 初始提交（仅该文件）。
    */
-  private async initProjectRepo(root: string, branch: string, repoUrl: string | undefined, authorInput?: GitAuthor): Promise<void> {
-    await fsp.mkdir(root, { recursive: true });
-    const gitDir = path.join(root, '.git');
-    const execBase = this.execOptions({ cwd: root });
+  private async initProjectRepo(
+    repoRoot: string,
+    projectRoot: string,
+    projectDir: string,
+    branch: string,
+    repoUrl: string | undefined,
+    authorInput?: GitAuthor
+  ): Promise<void> {
+    await fsp.mkdir(projectRoot, { recursive: true });
+    const gitDir = path.join(repoRoot, '.git');
+    const execBase = this.execOptions({ cwd: repoRoot });
     if (!existsSync(gitDir)) {
-      await execGit(['init', '-b', 'main'], execBase);
+      await execGit(['init', '-b', branch], execBase);
     }
     if (repoUrl) {
-      const origin = await this.readOriginUrl(root);
+      const origin = await this.readOriginUrl(repoRoot);
       if (!origin) {
         await execGit(['remote', 'add', 'origin', repoUrl], execBase);
       }
     }
-    const currentBranch = await this.readCurrentBranch(root);
-    if (currentBranch !== branch) {
-      await execGit(['switch', '--orphan', branch], execBase);
-    }
-    await this.ensureGitignoreFile(root);
-    await execGit(['add', '--', '.gitignore'], this.execOptions({ cwd: root, literalPathspecs: true }));
-    if (await this.hasStagedChanges(root)) {
+    await this.ensureGitignoreFile(projectRoot);
+    const gitignorePath = `${projectDir}/.gitignore`;
+    await execGit(['add', '--', gitignorePath], this.execOptions({ cwd: repoRoot, literalPathspecs: true }));
+    if (await this.hasStagedChanges(repoRoot)) {
       const author = normalizeAuthor(authorInput);
       await execGit(
         ['-c', `user.name=${author.name}`, '-c', `user.email=${author.email}`, 'commit', '-m', INIT_COMMIT_MESSAGE],
@@ -1158,34 +1253,51 @@ export class GitService {
   }
 
   private async ensureUnlocked(
-    root: string,
-    projectCode: string,
+    repoRoot: string,
+    projectRoot: string,
+    projectDir: string,
     branch: string,
     repoUrl: string | undefined,
     req: GitEnsureRequest
   ): Promise<GitEnsureResponse> {
-    const statusOpts = { repoUrl, branchPrefix: req.branchPrefix };
-    if (existsSync(path.join(root, '.git'))) {
-      const status = await this.computeStatus(root, projectCode, statusOpts);
+    const statusOpts = { repoUrl };
+    const gitDir = path.join(repoRoot, '.git');
+    if (existsSync(gitDir)) {
+      await fsp.mkdir(projectRoot, { recursive: true });
+      await this.ensureGitignoreFile(projectRoot, true);
+      const status = await this.computeStatus(repoRoot, projectDir, statusOpts);
       return { ok: true, action: 'existing', status };
     }
 
-    // 目录是否存在 / 是否非空（不含 .git 的存量目录）
-    let dirExists = false;
+    // 仓库根目录状态：不存在 / 仅有空的项目目录（可安全克隆）/ 存在存量内容
+    let repoEntries: string[] = [];
     try {
-      const stat = await fsp.stat(root);
+      const stat = await fsp.stat(repoRoot);
       if (!stat.isDirectory()) {
-        throw new GitServiceError(`项目路径不是目录：${root}`);
+        throw new GitServiceError(`项目仓库路径不是目录：${repoRoot}`);
       }
-      dirExists = true;
+      repoEntries = await fsp.readdir(repoRoot);
     } catch (error) {
       if (error instanceof GitServiceError) {
         throw error;
       }
-      dirExists = false;
     }
-    const existingEntries = dirExists ? await fsp.readdir(root) : [];
-    const nonEmpty = existingEntries.length > 0;
+    let projectDirEmpty = false;
+    try {
+      const stat = await fsp.stat(projectRoot);
+      if (!stat.isDirectory()) {
+        throw new GitServiceError(`项目路径不是目录：${projectRoot}`);
+      }
+      projectDirEmpty = (await fsp.readdir(projectRoot)).length === 0;
+    } catch (error) {
+      if (error instanceof GitServiceError) {
+        throw error;
+      }
+      projectDirEmpty = false;
+    }
+    const onlyEmptyProjectDir = repoEntries.length === 1 && repoEntries[0] === projectDir && projectDirEmpty;
+    const effectivelyEmpty = repoEntries.length === 0 || onlyEmptyProjectDir;
+    const nonEmpty = !effectivelyEmpty;
 
     const sshKey = req.sshKeyPath?.trim() || undefined;
     let statusError: string | undefined;
@@ -1202,44 +1314,49 @@ export class GitService {
       }
     }
 
-    // 空目录/不存在 + 远端已有同名分支 → 独立克隆（--single-branch）
-    if (!nonEmpty && repoUrl && remoteChecked && remoteHasBranch) {
+    // 空仓库目录/不存在 + 远端已有共享分支 → 克隆整个共享仓库（--single-branch）
+    if (effectivelyEmpty && repoUrl && remoteChecked && remoteHasBranch) {
       try {
-        await fsp.mkdir(root, { recursive: true });
-        await execGit(['clone', '--single-branch', '--branch', branch, '--', repoUrl, root], this.execOptions({
+        // 克隆目标必须是空目录；项目目录若已存在且为空则先移除（克隆后按远端内容恢复/重建）
+        if (onlyEmptyProjectDir) {
+          await fsp.rmdir(projectRoot);
+        }
+        await fsp.mkdir(path.dirname(repoRoot), { recursive: true });
+        await execGit(['clone', '--single-branch', '--branch', branch, '--', repoUrl, repoRoot], this.execOptions({
           timeoutMs: this.timeouts.clone,
           sshKeyPath: sshKey,
           maxBuffer: GIT_DEFAULT_MAX_BUFFER
         }));
       } catch (error) {
         const cloneError = this.errorMessage(error);
-        if (existsSync(path.join(root, '.git'))) {
+        if (existsSync(path.join(repoRoot, '.git'))) {
           // 克隆已落地但收尾失败（罕见）：按已有仓库返回错误状态
-          const status = await this.computeStatus(root, projectCode, { ...statusOpts, error: cloneError });
+          const status = await this.computeStatus(repoRoot, projectDir, { ...statusOpts, error: cloneError });
           return { ok: false, action: 'failed', status, error: cloneError };
         }
         // 克隆失败（网络/鉴权/超时）→ 回退本地 init 流程，保留本地可用
         statusError = cloneError;
       }
       if (!statusError) {
-        // 克隆后确保 .gitignore 存在（缺失才补，不覆盖已有内容、不提交）
-        await this.ensureGitignoreFile(root, true);
-        const status = await this.computeStatus(root, projectCode, statusOpts);
+        await fsp.mkdir(projectRoot, { recursive: true });
+        // 克隆后确保项目目录内 .gitignore 存在（缺失才补，不覆盖已有内容、不提交）
+        await this.ensureGitignoreFile(projectRoot, true);
+        const status = await this.computeStatus(repoRoot, projectDir, statusOpts);
         return { ok: true, action: 'cloned', status, message: `已克隆远端分支 ${branch}` };
       }
     }
 
     // init 流程（空目录新项目 / 无远端 / 远端无分支 / ls-remote 失败回退 / 存量非 git 目录）
     const extraMessages: string[] = [];
-    await this.initProjectRepo(root, branch, repoUrl, req.author);
+    await this.initProjectRepo(repoRoot, projectRoot, projectDir, branch, repoUrl, req.author);
     if (nonEmpty) {
       if (repoUrl && remoteChecked && remoteHasBranch) {
-        extraMessages.push('远端已有同名分支，本地为独立初始化，请人工同步');
+        extraMessages.push(`远端已有共享分支 ${branch}，本地为独立初始化，请人工同步`);
       } else if (repoUrl && statusError) {
-        extraMessages.push('无法确认远端是否已有同名分支，本地为独立初始化，请人工同步');
+        extraMessages.push('无法确认远端是否已有共享分支，本地为独立初始化，请人工同步');
       }
     }
-    const status = await this.computeStatus(root, projectCode, {
+    const status = await this.computeStatus(repoRoot, projectDir, {
       ...statusOpts,
       extraMessages,
       ...(statusError ? { error: statusError } : {})
@@ -1250,10 +1367,10 @@ export class GitService {
       message = `远端检查失败，已回退本地初始化：${statusError}`;
     } else if (repoUrl) {
       message = remoteHasBranch
-        ? `远端已有同名分支 ${branch}，本地为独立初始化，请人工同步`
-        : `已初始化项目分支 ${branch}`;
+        ? `远端已有共享分支 ${branch}，本地为独立初始化，请人工同步`
+        : `已初始化共享分支 ${branch}`;
     } else {
-      message = `已初始化项目分支 ${branch}（未配置远端）`;
+      message = `已初始化共享分支 ${branch}（未配置远端）`;
     }
     return { ok: true, action, status, message };
   }
@@ -1263,27 +1380,27 @@ export class GitService {
   /** 进入项目时调用：初始化 / 克隆 / 返回既有仓库状态 */
   async ensureProjectRepo(req: GitEnsureRequest): Promise<GitEnsureResponse> {
     try {
-      const root = this.resolveProjectRoot(req?.projectRoot, req?.projectCode);
-      const code = String(req.projectCode).trim();
-      const branch = resolveBranchName(code, req.branchPrefix);
+      const { repoRoot, projectRoot, projectDir } = this.resolveRepoContext(req?.projectRoot, req?.projectCode);
+      const branch = assertValidBranchName(GIT_SHARED_BRANCH);
       const repoUrl = this.validateRepoUrl(req.repoUrl, false);
       await this.requireGit();
-      return await this.withLock(root, () => this.ensureUnlocked(root, code, branch, repoUrl, req));
+      return await this.withLock(repoRoot, () =>
+        this.ensureUnlocked(repoRoot, projectRoot, projectDir, branch, repoUrl, req)
+      );
     } catch (error) {
       const message = this.errorMessage(error);
       return { ok: false, action: 'failed', status: this.errorStatus(message), error: message };
     }
   }
 
-  /** 读取仓库状态（只读本地，不联网） */
+  /** 读取仓库状态（只读本地，不联网；仅列举当前项目目录内的变更） */
   async getStatus(req: GitStatusRequest): Promise<GitStatusResponse> {
     try {
-      const root = this.resolveProjectRoot(req?.projectRoot, req?.projectCode);
-      const code = String(req.projectCode).trim();
+      const { repoRoot, projectDir } = this.resolveRepoContext(req?.projectRoot, req?.projectCode);
       const repoUrl = this.validateRepoUrl(req.repoUrl, false);
       await this.requireGit();
-      return await this.withLock(root, async () => {
-        const status = await this.computeStatus(root, code, { repoUrl, branchPrefix: req.branchPrefix });
+      return await this.withLock(repoRoot, async () => {
+        const status = await this.computeStatus(repoRoot, projectDir, { repoUrl });
         return { ok: true, status };
       });
     } catch (error) {
@@ -1292,20 +1409,17 @@ export class GitService {
     }
   }
 
-  /** 提交前检查：疑似密钥文件 + 大文件拦截 */
+  /** 提交前检查：疑似密钥文件 + 大文件拦截（仅针对当前项目目录内的变更） */
   async checkFiles(req: GitCheckRequest): Promise<GitCheckResponse> {
     try {
-      const root = this.resolveProjectRoot(req?.projectRoot, req?.projectCode);
-      const code = String(req.projectCode).trim();
-      // 校验分支前缀合法性（即使 check 不直接用分支名）
-      resolveBranchName(code, req.branchPrefix);
+      const { projectRoot, repoRoot, projectDir } = this.resolveRepoContext(req?.projectRoot, req?.projectCode);
       const explicitFiles = this.normalizeFileSelection(req.files);
       await this.requireGit();
-      return await this.withLock(root, async () => {
-        if (!existsSync(path.join(root, '.git'))) {
+      return await this.withLock(repoRoot, async () => {
+        if (!existsSync(path.join(repoRoot, '.git'))) {
           throw new GitServiceError('项目尚未初始化 git 仓库');
         }
-        const status = await this.computeStatus(root, code, { branchPrefix: req.branchPrefix });
+        const status = await this.computeStatus(repoRoot, projectDir, {});
         let selected: GitChange[];
         if (explicitFiles === undefined) {
           selected = status.changes;
@@ -1316,7 +1430,7 @@ export class GitService {
           }
           selected = matched.changes;
         }
-        const blocked = await this.inspectBlocked(root, selected);
+        const blocked = await this.inspectBlocked(projectRoot, selected);
         return { ok: true, blocked, warnings: [] };
       });
     } catch (error) {
@@ -1324,12 +1438,11 @@ export class GitService {
     }
   }
 
-  /** 按所选文件提交（临时 index 构建；可选继续推送） */
+  /** 按所选文件提交（临时 index 构建；仅提交当前项目目录内变更；可选继续推送） */
   async commit(req: GitCommitRequest): Promise<GitCommitResponse> {
     try {
-      const root = this.resolveProjectRoot(req?.projectRoot, req?.projectCode);
-      const code = String(req.projectCode).trim();
-      const branch = resolveBranchName(code, req.branchPrefix);
+      const { projectRoot, repoRoot, projectDir } = this.resolveRepoContext(req?.projectRoot, req?.projectCode);
+      const branch = assertValidBranchName(GIT_SHARED_BRANCH);
       const message = typeof req.message === 'string' ? req.message.trim() : '';
       if (!message) {
         return { ok: false, error: '提交信息不能为空' };
@@ -1342,11 +1455,11 @@ export class GitService {
       }
       const author = normalizeAuthor(req.author);
       await this.requireGit();
-      return await this.withLock(root, async () => {
-        if (!existsSync(path.join(root, '.git'))) {
+      return await this.withLock(repoRoot, async () => {
+        if (!existsSync(path.join(repoRoot, '.git'))) {
           throw new GitServiceError('项目尚未初始化 git 仓库');
         }
-        const status = await this.computeStatus(root, code, { repoUrl, branchPrefix: req.branchPrefix });
+        const status = await this.computeStatus(repoRoot, projectDir, { repoUrl });
         if (status.operation) {
           throw new GitServiceError(`检测到进行中的 ${status.operation} 操作，请先处理后再提交`);
         }
@@ -1363,11 +1476,12 @@ export class GitService {
         if (selected.length === 0) {
           return { ok: false, error: '所选文件没有可提交的变更' };
         }
-        const blocked = await this.inspectBlocked(root, selected);
+        const blocked = await this.inspectBlocked(projectRoot, selected);
         if (blocked.length > 0) {
           return { ok: false, blocked, error: '存在不允许提交的文件' };
         }
-        const pathspecs = expandPathspecs(selected);
+        // 仓库根相对 pathspec：严格限定在当前项目目录内，其他项目变更不进入本次提交
+        const pathspecs = expandPathspecs(selected).map(item => `${projectDir}/${item}`);
         const warnings: string[] = [];
         const indexFile = path.join(
           os.tmpdir(),
@@ -1375,14 +1489,14 @@ export class GitService {
         );
         let hash: string;
         try {
-          const envBase = { cwd: root, indexFile, gitBin: this.gitBin };
+          const envBase = { cwd: repoRoot, indexFile, gitBin: this.gitBin };
           if (status.state === 'unborn') {
             await execGit(['read-tree', '--empty'], this.execOptions(envBase));
           } else {
             await execGit(['read-tree', 'HEAD'], this.execOptions(envBase));
           }
           await execGit(['add', '-A', '--', ...pathspecs], this.execOptions({ ...envBase, literalPathspecs: true }));
-          if (!(await this.hasStagedChanges(root, indexFile))) {
+          if (!(await this.hasStagedChanges(repoRoot, indexFile))) {
             return { ok: false, error: '所选文件没有可提交的变更' };
           }
           await execGit(
@@ -1396,18 +1510,18 @@ export class GitService {
         // 提交已写入 HEAD；把真实 index 中已提交路径同步到新 HEAD，避免这些文件再次显示为"已暂存改动"。
         // 只 touch 本次提交的 pathspec，其他路径（含用户原有暂存内容）保持不变。
         try {
-          await execGit(['reset', '-q', 'HEAD', '--', ...pathspecs], this.execOptions({ cwd: root, literalPathspecs: true }));
+          await execGit(['reset', '-q', 'HEAD', '--', ...pathspecs], this.execOptions({ cwd: repoRoot, literalPathspecs: true }));
         } catch (error) {
           warnings.push(`提交后同步暂存区失败：${this.errorMessage(error)}`);
         }
         try {
-          const { stdout } = await execGit(['rev-parse', 'HEAD'], this.execOptions({ cwd: root }));
+          const { stdout } = await execGit(['rev-parse', 'HEAD'], this.execOptions({ cwd: repoRoot }));
           hash = stdout.trim();
         } catch (error) {
           return { ok: false, error: `提交后读取 HEAD 失败：${this.errorMessage(error)}` };
         }
         if (req.push === true) {
-          const pushed = await this.pushUnlocked(root, branch, { sshKeyPath: sshKey });
+          const pushed = await this.pushUnlocked(repoRoot, branch, { sshKeyPath: sshKey });
           if (!pushed.ok) {
             return {
               ok: false,
@@ -1426,7 +1540,7 @@ export class GitService {
     }
   }
 
-  /** 推送当前项目分支到 origin（push -u origin HEAD:refs/heads/<branch>） */
+  /** 推送共享分支到 origin（push -u origin HEAD:refs/heads/<branch>） */
   private async pushUnlocked(root: string, branch: string, opts: { sshKeyPath?: string }): Promise<GitPushResponse> {
     try {
       if (!existsSync(path.join(root, '.git'))) {
@@ -1445,7 +1559,7 @@ export class GitService {
         return { ok: false, error: '当前处于游离 HEAD 状态，无法推送' };
       }
       if (current !== branch) {
-        return { ok: false, error: `当前分支 ${current} 与项目分支 ${branch} 不一致，请先切换到项目分支后再推送` };
+        return { ok: false, error: `当前分支 ${current} 与共享分支 ${branch} 不一致，请先切换到共享分支后再推送` };
       }
       if (!(await this.readHead(root))) {
         return { ok: false, error: '当前分支尚无提交，无法推送' };
@@ -1473,12 +1587,11 @@ export class GitService {
 
   async push(req: GitPushRequest): Promise<GitPushResponse> {
     try {
-      const root = this.resolveProjectRoot(req?.projectRoot, req?.projectCode);
-      const code = String(req.projectCode).trim();
-      const branch = resolveBranchName(code, req.branchPrefix);
+      const { repoRoot } = this.resolveRepoContext(req?.projectRoot, req?.projectCode);
+      const branch = assertValidBranchName(GIT_SHARED_BRANCH);
       this.validateRepoUrl(req.repoUrl, false);
       await this.requireGit();
-      return await this.withLock(root, () => this.pushUnlocked(root, branch, { sshKeyPath: req.sshKeyPath?.trim() || undefined }));
+      return await this.withLock(repoRoot, () => this.pushUnlocked(repoRoot, branch, { sshKeyPath: req.sshKeyPath?.trim() || undefined }));
     } catch (error) {
       return { ok: false, error: this.errorMessage(error) };
     }
@@ -1493,33 +1606,32 @@ export class GitService {
       }
       const { stdout: filesOut } = await execGit(['ls-tree', '-r', '--name-only', 'HEAD'], this.execOptions({ cwd: root }));
       const files = filesOut.split(/\r?\n/).map(line => line.trim()).filter(Boolean);
-      return files.length === 1 && files[0] === '.gitignore';
+      return files.length > 0 && files.every(file => path.posix.basename(file) === '.gitignore');
     } catch {
       return false;
     }
   }
 
-  /** 快进拉取（工作区须干净；分叉/冲突只报告不破坏工作区；本地仅含独立初始化提交时对齐远端） */
+  /** 快进拉取共享分支（工作区须干净；分叉/冲突只报告不破坏工作区；本地仅含独立初始化提交时对齐远端） */
   async pull(req: GitPullRequest): Promise<GitPullResponse> {
     try {
-      const root = this.resolveProjectRoot(req?.projectRoot, req?.projectCode);
-      const code = String(req.projectCode).trim();
-      const branch = resolveBranchName(code, req.branchPrefix);
+      const { repoRoot, projectDir } = this.resolveRepoContext(req?.projectRoot, req?.projectCode);
+      const branch = assertValidBranchName(GIT_SHARED_BRANCH);
       this.validateRepoUrl(req.repoUrl, false);
       const sshKey = req.sshKeyPath?.trim() || undefined;
       await this.requireGit();
-      return await this.withLock(root, async () => {
-        if (!existsSync(path.join(root, '.git'))) {
+      return await this.withLock(repoRoot, async () => {
+        if (!existsSync(path.join(repoRoot, '.git'))) {
           throw new GitServiceError('项目尚未初始化 git 仓库');
         }
-        const status = await this.computeStatus(root, code, { branchPrefix: req.branchPrefix });
+        const status = await this.computeStatus(repoRoot, projectDir, {});
         if (status.changes.length > 0 || status.conflicts.length > 0) {
           return { ok: false, updated: false, error: '工作区有未提交的改动，请先提交后再拉取' };
         }
         if (status.operation) {
           return { ok: false, updated: false, error: `检测到进行中的 ${status.operation} 操作，请先处理后再拉取` };
         }
-        const origin = await this.readOriginUrl(root);
+        const origin = await this.readOriginUrl(repoRoot);
         if (!origin) {
           return { ok: false, updated: false, error: '未配置远端 origin' };
         }
@@ -1527,15 +1639,15 @@ export class GitService {
           return { ok: false, updated: false, error: '当前处于游离 HEAD 状态，无法拉取' };
         }
         if (status.branch !== branch) {
-          return { ok: false, updated: false, error: `当前分支 ${status.branch} 与项目分支 ${branch} 不一致，请先切换到项目分支后再拉取` };
+          return { ok: false, updated: false, error: `当前分支 ${status.branch} 与共享分支 ${branch} 不一致，请先切换到共享分支后再拉取` };
         }
         if (sshKey && isSshRepoUrl(origin) && !existsSync(sshKey)) {
           return { ok: false, updated: false, error: `SSH 私钥文件不存在：${sshKey}` };
         }
-        const before = await this.readHead(root);
+        const before = await this.readHead(repoRoot);
         try {
           await execGit(['pull', '--ff-only', 'origin', branch], this.execOptions({
-            cwd: root,
+            cwd: repoRoot,
             timeoutMs: this.timeouts.network,
             sshKeyPath: sshKey,
             maxBuffer: GIT_DEFAULT_MAX_BUFFER
@@ -1545,19 +1657,19 @@ export class GitService {
           const diverged = /not possible to fast-forward|diverg|refusing to merge|unrelated histories|fatal: Not possible/i.test(
             `${detail}\n${error instanceof GitCommandError ? error.stderr : ''}`
           );
-          // 独立初始化与远端分支历史无关（如另一工作区后推送了同名分支）：本地无额外内容时直接对齐远端
-          if (diverged && (await this.isInitOnlyBranch(root))) {
+          // 独立初始化与远端共享分支历史无关（如另一工作区后推送了共享分支）：本地无额外内容时直接对齐远端
+          if (diverged && (await this.isInitOnlyBranch(repoRoot))) {
             try {
               const remoteRef = `refs/remotes/origin/${branch}`;
               await execGit(['fetch', 'origin', `+refs/heads/${branch}:${remoteRef}`], this.execOptions({
-                cwd: root,
+                cwd: repoRoot,
                 timeoutMs: this.timeouts.network,
                 sshKeyPath: sshKey,
                 maxBuffer: GIT_DEFAULT_MAX_BUFFER
               }));
-              await execGit(['branch', `--set-upstream-to=origin/${branch}`, branch], this.execOptions({ cwd: root }));
-              await execGit(['reset', '--hard', remoteRef], this.execOptions({ cwd: root }));
-              const after = await this.readHead(root);
+              await execGit(['branch', `--set-upstream-to=origin/${branch}`, branch], this.execOptions({ cwd: repoRoot }));
+              await execGit(['reset', '--hard', remoteRef], this.execOptions({ cwd: repoRoot }));
+              const after = await this.readHead(repoRoot);
               const updated = !!after && before !== after;
               return {
                 ok: true,
@@ -1570,7 +1682,7 @@ export class GitService {
           }
           let conflicts: string[] = [];
           try {
-            const after = await this.computeStatus(root, code, { branchPrefix: req.branchPrefix });
+            const after = await this.computeStatus(repoRoot, projectDir, {});
             conflicts = after.conflicts;
           } catch {
             conflicts = [];
@@ -1583,7 +1695,7 @@ export class GitService {
             ...(diverged ? { message: '本地与远端已分叉，无法快进合并，请人工处理' } : {})
           };
         }
-        const after = await this.readHead(root);
+        const after = await this.readHead(repoRoot);
         const updated = !!after && before !== after;
         return { ok: true, updated, message: updated ? `已从 origin/${branch} 拉取更新` : '已是最新，无需更新' };
       });
@@ -1592,22 +1704,22 @@ export class GitService {
     }
   }
 
-  /** 提交历史（最近 limit 条，默认 30，上限 200） */
+  /** 提交历史（最近 limit 条，默认 30，上限 200；仅列出涉及当前项目目录的提交） */
   async log(req: GitLogRequest): Promise<GitLogResponse> {
     try {
-      const root = this.resolveRootOnly(req?.projectRoot);
+      const { repoRoot, projectDir } = this.resolveRepoContext(req?.projectRoot);
       await this.requireGit();
-      if (!existsSync(path.join(root, '.git'))) {
+      if (!existsSync(path.join(repoRoot, '.git'))) {
         return { ok: false, commits: [], error: '项目尚未初始化 git 仓库' };
       }
       const rawLimit = typeof req.limit === 'number' && Number.isFinite(req.limit) ? Math.floor(req.limit) : 30;
       const limit = Math.min(200, Math.max(1, rawLimit));
-      if (!(await this.readHead(root))) {
+      if (!(await this.readHead(repoRoot))) {
         return { ok: true, commits: [] };
       }
       const { stdout } = await execGit(
-        ['log', `--max-count=${limit}`, '--format=%H%x1f%h%x1f%an%x1f%ae%x1f%aI%x1f%P%x1f%s%x1f%b%x1e'],
-        this.execOptions({ cwd: root, maxBuffer: GIT_DEFAULT_MAX_BUFFER })
+        ['log', `--max-count=${limit}`, '--format=%H%x1f%h%x1f%an%x1f%ae%x1f%aI%x1f%P%x1f%s%x1f%b%x1e', '--', projectDir],
+        this.execOptions({ cwd: repoRoot, maxBuffer: GIT_DEFAULT_MAX_BUFFER })
       );
       return { ok: true, commits: parseLogOutput(stdout) };
     } catch (error) {
@@ -1631,10 +1743,10 @@ export class GitService {
     }
   }
 
-  /** 提交详情：元信息 + 文件列表（状态/增删行数/二进制/重命名）+ 统计；base 缺省对比父提交（根提交对比空树） */
+  /** 提交详情：元信息 + 当前项目目录内的文件列表（状态/增删行数/二进制/重命名）+ 统计；base 缺省对比父提交（根提交对比空树） */
   async commitDetail(req: GitCommitDetailRequest): Promise<GitCommitDetailResponse> {
     try {
-      const root = this.resolveRootOnly(req?.projectRoot);
+      const { repoRoot, projectDir } = this.resolveRepoContext(req?.projectRoot);
       const hashInput = typeof req?.hash === 'string' ? req.hash.trim() : '';
       if (!hashInput) {
         throw new GitServiceError('缺少 hash 字段');
@@ -1647,14 +1759,14 @@ export class GitService {
         throw new GitServiceError(`非法的基准提交 hash: ${baseInput}`);
       }
       await this.requireGit();
-      if (!existsSync(path.join(root, '.git'))) {
+      if (!existsSync(path.join(repoRoot, '.git'))) {
         throw new GitServiceError('项目尚未初始化 git 仓库');
       }
-      const fullHash = await this.resolveCommit(root, hashInput);
-      const baseFull = baseInput ? await this.resolveCommit(root, baseInput) : undefined;
+      const fullHash = await this.resolveCommit(repoRoot, hashInput);
+      const baseFull = baseInput ? await this.resolveCommit(repoRoot, baseInput) : undefined;
 
       const metaFormat = '%H%x1f%h%x1f%an%x1f%ae%x1f%aI%x1f%P%x1f%s%x1f%b';
-      const { stdout: metaOut } = await execGit(['show', '-s', `--format=${metaFormat}`, fullHash], this.execOptions({ cwd: root }));
+      const { stdout: metaOut } = await execGit(['show', '-s', `--format=${metaFormat}`, fullHash], this.execOptions({ cwd: repoRoot }));
       const record = metaOut.replace(/^\r?\n+/, '');
       const fields = record.split('\x1f');
       const parents = (fields[5] ?? '').trim() ? (fields[5] ?? '').trim().split(/\s+/) : [];
@@ -1674,19 +1786,22 @@ export class GitService {
       const diffBase = baseFull ?? (parents.length > 1 ? parents[0] : undefined);
       let nameStatusOut: string;
       let numstatOut: string;
-      const execDiff = this.execOptions({ cwd: root, maxBuffer: GIT_DIFF_MAX_BUFFER, config: ['-c', 'core.quotepath=false'] });
+      const execDiff = this.execOptions({ cwd: repoRoot, maxBuffer: GIT_DIFF_MAX_BUFFER, config: ['-c', 'core.quotepath=false'] });
       if (diffBase) {
-        nameStatusOut = (await execGit(['diff', '--name-status', '-M', '-z', diffBase, fullHash], execDiff)).stdout;
-        numstatOut = (await execGit(['diff', '--numstat', '-z', '-M', diffBase, fullHash], execDiff)).stdout;
+        nameStatusOut = (await execGit(['diff', '--name-status', '-M', '-z', diffBase, fullHash, '--', projectDir], execDiff)).stdout;
+        numstatOut = (await execGit(['diff', '--numstat', '-z', '-M', diffBase, fullHash, '--', projectDir], execDiff)).stdout;
       } else {
         nameStatusOut = (
-          await execGit(['diff-tree', '--no-commit-id', '--name-status', '-r', '-M', '--root', '-z', fullHash], execDiff)
+          await execGit(['diff-tree', '--no-commit-id', '--name-status', '-r', '-M', '--root', '-z', fullHash, '--', projectDir], execDiff)
         ).stdout;
         numstatOut = (
-          await execGit(['diff-tree', '--no-commit-id', '--numstat', '-r', '-M', '--root', '-z', fullHash], execDiff)
+          await execGit(['diff-tree', '--no-commit-id', '--numstat', '-r', '-M', '--root', '-z', fullHash, '--', projectDir], execDiff)
         ).stdout;
       }
-      const files = mergeCommitFiles(parseNameStatusZ(nameStatusOut), parseNumstatZ(numstatOut));
+      const files = mergeCommitFiles(
+        scopeNameStatusEntries(parseNameStatusZ(nameStatusOut), projectDir),
+        scopeNumstatEntries(parseNumstatZ(numstatOut), projectDir)
+      );
       const additions = files.reduce((sum, file) => sum + (file.binary ? 0 : file.additions), 0);
       const deletions = files.reduce((sum, file) => sum + (file.binary ? 0 : file.deletions), 0);
       const stats: GitDiffStats = { additions, deletions, files: files.length };
@@ -1784,44 +1899,45 @@ export class GitService {
     }
   }
 
-  /** 工作区 diff（默认 HEAD vs 工作区；可限定单文件；未跟踪文件手工生成） */
+  /** 工作区 diff（默认 HEAD vs 工作区；仅限当前项目目录；可限定单文件；未跟踪文件手工生成） */
   async diff(req: GitDiffRequest): Promise<GitDiffResponse> {
     try {
-      const root = this.resolveRootOnly(req?.projectRoot);
+      const { projectRoot, repoRoot, projectDir } = this.resolveRepoContext(req?.projectRoot);
       const from = this.normalizeDiffRef(req.from, 'from', false) ?? 'HEAD';
       const to = this.normalizeDiffRef(req.to, 'to', true) ?? 'WORKTREE';
       const relPath = typeof req.path === 'string' && req.path.trim() !== '' ? sanitizeRelPath(req.path, 'path') : undefined;
+      const repoRelPath = relPath ? `${projectDir}/${relPath}` : undefined;
       await this.requireGit();
-      if (!existsSync(path.join(root, '.git'))) {
+      if (!existsSync(path.join(repoRoot, '.git'))) {
         throw new GitServiceError('项目尚未初始化 git 仓库');
       }
       const diffExec = this.execOptions({
-        cwd: root,
+        cwd: repoRoot,
         maxBuffer: GIT_DIFF_MAX_BUFFER,
         config: ['-c', 'core.quotepath=false'],
         literalPathspecs: true
       });
 
       if (to === 'WORKTREE') {
-        const args = ['diff', '--no-color', '--no-ext-diff', from, '--'];
-        if (relPath) {
-          args.push(relPath);
+        const args = ['diff', '--no-color', '--no-ext-diff', `--relative=${projectDir}`, from, '--'];
+        if (repoRelPath) {
+          args.push(repoRelPath);
         }
         let diffText: string;
         try {
           diffText = (await execGit(args, diffExec)).stdout;
         } catch (error) {
           // unborn HEAD（diff HEAD 失败）时，单文件未跟踪仍可手工生成 diff
-          if (relPath && isUnknownHeadError(error) && !(await this.isTrackedFile(root, relPath))) {
-            const untracked = await this.buildUntrackedDiff(root, relPath);
+          if (relPath && repoRelPath && isUnknownHeadError(error) && !(await this.isTrackedFile(repoRoot, repoRelPath))) {
+            const untracked = await this.buildUntrackedDiff(projectRoot, relPath);
             if (untracked) {
               return untracked;
             }
           }
           throw error;
         }
-        if (relPath && !(await this.isTrackedFile(root, relPath))) {
-          const untracked = await this.buildUntrackedDiff(root, relPath);
+        if (relPath && repoRelPath && !(await this.isTrackedFile(repoRoot, repoRelPath))) {
+          const untracked = await this.buildUntrackedDiff(projectRoot, relPath);
           if (untracked) {
             return untracked;
           }
@@ -1829,9 +1945,9 @@ export class GitService {
         return finalizeDiff(diffText, isBinaryDiffText(diffText));
       }
 
-      const args = ['diff', '--no-color', '--no-ext-diff', from, to, '--'];
-      if (relPath) {
-        args.push(relPath);
+      const args = ['diff', '--no-color', '--no-ext-diff', `--relative=${projectDir}`, from, to, '--'];
+      if (repoRelPath) {
+        args.push(repoRelPath);
       }
       const { stdout } = await execGit(args, diffExec);
       return finalizeDiff(stdout, isBinaryDiffText(stdout));
@@ -1840,23 +1956,24 @@ export class GitService {
     }
   }
 
-  /** 读取一致性审查基线（refs/dataforge/baseline）状态 */
+  /** 读取项目一致性审查基线（refs/dataforge/baseline/<projectCode>）状态 */
   async getBaseline(req: GitBaselineRequest): Promise<GitBaselineResponse> {
     try {
-      const root = this.resolveRootOnly(req?.projectRoot);
+      const { repoRoot, projectDir } = this.resolveRepoContext(req?.projectRoot);
+      const ref = projectBaselineRef(projectDir);
       await this.requireGit();
-      return await this.withLock(root, async () => {
-        if (!existsSync(path.join(root, '.git'))) {
+      return await this.withLock(repoRoot, async () => {
+        if (!existsSync(path.join(repoRoot, '.git'))) {
           throw new GitServiceError('项目尚未初始化 git 仓库');
         }
-        const commit = await this.readBaselineCommit(root);
+        const commit = await this.readBaselineCommit(repoRoot, ref);
         const response: GitBaselineResponse = {
           ok: true,
-          ref: GIT_BASELINE_REF,
+          ref,
           exists: !!commit
         };
         if (commit) {
-          const { stdout } = await execGit(['rev-parse', `${commit}^{tree}`], this.execOptions({ cwd: root }));
+          const { stdout } = await execGit(['rev-parse', `${commit}^{tree}`], this.execOptions({ cwd: repoRoot }));
           response.commit = commit;
           response.tree = stdout.trim();
         }
@@ -1868,12 +1985,13 @@ export class GitService {
   }
 
   /**
-   * 推进一致性审查基线：把当前工作区（含未跟踪文件）快照为 refs/dataforge/baseline。
-   * 生成快照提交（commit-tree）但不切换/修改用户分支与真实 index。
+   * 推进项目一致性审查基线：把当前项目目录工作区（含未跟踪文件）快照为 refs/dataforge/baseline/<projectCode>。
+   * 生成快照提交（commit-tree）但不切换/修改用户分支与真实 index；其他项目基线不受影响。
    */
   async advanceBaseline(req: GitBaselineAdvanceRequest): Promise<GitBaselineAdvanceResponse> {
     try {
-      const root = this.resolveRootOnly(req?.projectRoot);
+      const { repoRoot, projectDir } = this.resolveRepoContext(req?.projectRoot);
+      const ref = projectBaselineRef(projectDir);
       await this.requireGit();
       const author = normalizeAuthor(req?.author);
       const message =
@@ -1882,30 +2000,30 @@ export class GitService {
         typeof req?.expectedFingerprint === 'string' && req.expectedFingerprint.trim()
           ? req.expectedFingerprint.trim()
           : undefined;
-      return await this.withLock(root, async () => {
-        if (!existsSync(path.join(root, '.git'))) {
+      return await this.withLock(repoRoot, async () => {
+        if (!existsSync(path.join(repoRoot, '.git'))) {
           throw new GitServiceError('项目尚未初始化 git 仓库');
         }
-        const operation = detectOperation(path.join(root, '.git'));
+        const operation = detectOperation(path.join(repoRoot, '.git'));
         if (operation) {
           throw new GitServiceError(`检测到进行中的 ${operation} 操作，请先处理后再推进基线`);
         }
         if (expected) {
-          const current = await this.collectBaselineChangesUnlocked(root, { includeDiffs: true });
+          const current = await this.collectBaselineChangesUnlocked(repoRoot, projectDir, { includeDiffs: true });
           if (current.diffFingerprint !== expected) {
             return {
               ok: false,
-              ref: GIT_BASELINE_REF,
+              ref,
               error: '当前工作区变更已变化（指纹不一致），请重新审查后再推进基线'
             };
           }
         }
-        const baselineCommit = await this.readBaselineCommit(root);
-        const tree = await this.snapshotWorktreeTree(root, baselineCommit);
+        const baselineCommit = await this.readBaselineCommit(repoRoot, ref);
+        const tree = await this.snapshotWorktreeTree(repoRoot, projectDir, baselineCommit);
         const { stdout } = await execGit(
           ['-c', `user.name=${author.name}`, '-c', `user.email=${author.email}`, 'commit-tree', tree, '-m', message],
           this.execOptions({
-            cwd: root,
+            cwd: repoRoot,
             env: {
               GIT_AUTHOR_NAME: author.name,
               GIT_AUTHOR_EMAIL: author.email,
@@ -1918,8 +2036,8 @@ export class GitService {
         if (!commit) {
           throw new GitServiceError('生成基线快照提交失败');
         }
-        await execGit(['update-ref', GIT_BASELINE_REF, commit], this.execOptions({ cwd: root }));
-        return { ok: true, ref: GIT_BASELINE_REF, commit, tree };
+        await execGit(['update-ref', ref, commit], this.execOptions({ cwd: repoRoot }));
+        return { ok: true, ref, commit, tree };
       });
     } catch (error) {
       return { ok: false, ref: GIT_BASELINE_REF, error: this.errorMessage(error) };
@@ -1927,22 +2045,22 @@ export class GitService {
   }
 
   /**
-   * 采集相对一致性基线的变更（基线快照树 vs 当前工作区快照树，含未跟踪文件）。
+   * 采集当前项目相对一致性基线的变更（基线快照树 vs 当前工作区快照树，含未跟踪文件，限定项目目录）。
    * 无基线时回退 HEAD；无 HEAD 时相对空树全量列出（baselineSource=none）。
    */
   async baselineChanges(req: GitBaselineChangesRequest): Promise<GitBaselineChangesResponse> {
     try {
-      const root = this.resolveRootOnly(req?.projectRoot);
+      const { repoRoot, projectDir } = this.resolveRepoContext(req?.projectRoot);
       await this.requireGit();
-      return await this.withLock(root, async () => {
-        if (!existsSync(path.join(root, '.git'))) {
+      return await this.withLock(repoRoot, async () => {
+        if (!existsSync(path.join(repoRoot, '.git'))) {
           throw new GitServiceError('项目尚未初始化 git 仓库');
         }
-        const operation = detectOperation(path.join(root, '.git'));
+        const operation = detectOperation(path.join(repoRoot, '.git'));
         if (operation) {
           throw new GitServiceError(`检测到进行中的 ${operation} 操作，请先处理后再审查变更`);
         }
-        return await this.collectBaselineChangesUnlocked(root, req);
+        return await this.collectBaselineChangesUnlocked(repoRoot, projectDir, req);
       });
     } catch (error) {
       return { ok: false, ref: GIT_BASELINE_REF, baselineSource: 'none', files: [], error: this.errorMessage(error) };

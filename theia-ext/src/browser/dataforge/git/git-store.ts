@@ -232,8 +232,7 @@ export class GitStore {
       const res = await gitClient.getGitStatus({
         projectRoot,
         projectCode,
-        repoUrl: context.repoUrl,
-        branchPrefix: context.branchPrefix
+        repoUrl: context.repoUrl
       });
       if (isStale()) {
         return undefined;
@@ -339,7 +338,6 @@ export class GitStore {
         projectCode,
         repoUrl: context.repoUrl,
         sshKeyPath: context.sshKeyPath,
-        branchPrefix: context.branchPrefix,
         message: input.message,
         files: input.files,
         push: !!input.push,

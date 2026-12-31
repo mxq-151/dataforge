@@ -60,13 +60,13 @@
 
 ### 3.1 基线定义
 
-每个项目根是独立 git 仓库（分支 `project/{projectCode}`，已有 `/git/status`、`/git/diff`、`/git/log`、`/git/commit` 等接口，见 `theia-ext/src/common/git-types.ts`、`theia-ext/src/node/git/git-service.ts`）。
+多个项目共享同一个 git 仓库与共享分支 `main`：代码仓库根 = 项目目录的父目录（如 `warehouse/`），项目位于仓库根下的项目编码目录（如 `warehouse/test_project`）；已有 `/git/status`、`/git/diff`、`/git/log`、`/git/commit` 等接口（仅列举 / 提交当前项目目录内的变更），见 `theia-ext/src/common/git-types.ts`、`theia-ext/src/node/git/git-service.ts`。
 
-审查基线为 git 引用 **`refs/dataforge/baseline`**，指向「最近一次已验收的工作区快照」。
+审查基线为按项目隔离的 git 引用 **`refs/dataforge/baseline/<projectCode>`**，指向「最近一次已验收的项目工作区快照」。
 
 - 不直接用 `HEAD` 的原因：智能体改工作区文件通常不自动 commit，用户也可能自行 commit；基线引用同时覆盖「已提交但未验收」和「未提交」的变更，且不污染用户分支历史。
-- 回归顺序：`refs/dataforge/baseline` → `HEAD` → 无 git 仓库 / unborn HEAD 时进入「全量审查」模式（§12）。
-- 注意：现有 `GitService.diff` 的 `from` 只接受提交 hash / `HEAD`，不支持 `refs/dataforge/baseline` 与「临时 index 快照树」语义，需要新增专用接口（§11）。
+- 回归顺序：`refs/dataforge/baseline/<projectCode>` → `HEAD` → 无 git 仓库 / unborn HEAD 时进入「全量审查」模式（§12）。
+- 注意：现有 `GitService.diff` 的 `from` 只接受提交 hash / `HEAD`，不支持 `refs/dataforge/baseline/<projectCode>` 与「临时 index 快照树」语义，需要新增专用接口（§11）。
 
 ### 3.2 生成 / 推进基线
 

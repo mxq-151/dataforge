@@ -20,7 +20,7 @@ import {
 function makeStatus(overrides: Partial<GitStatus> = {}): GitStatus {
   return {
     state: 'ready',
-    branch: 'project/olist',
+    branch: 'main',
     ahead: 0,
     behind: 0,
     changes: [],
@@ -60,7 +60,7 @@ describe('formatGitBadge', () => {
 
   test('分支 + 领先/落后 + 变更数', () => {
     const status = makeStatus({
-      branch: 'project/olist',
+      branch: 'main',
       ahead: 1,
       behind: 2,
       changes: [
@@ -71,23 +71,23 @@ describe('formatGitBadge', () => {
     });
     const badge = formatGitBadge({ projectCode: 'olist', phase: 'ready', status });
     assert.ok(badge);
-    assert.equal(badge.text, 'project/olist ↑1 ↓2 ●3');
+    assert.equal(badge.text, 'main ↑1 ↓2 ●3');
     assert.equal(badge.tone, 'ok');
-    assert.match(badge.title ?? '', /project\/olist/);
+    assert.match(badge.title ?? '', /main/);
     assert.match(badge.title ?? '', /变更 3 个/);
   });
 
   test('领先/落后为 0、变更数为 0 时不显示对应片段', () => {
-    const badge = formatGitBadge({ projectCode: 'olist', phase: 'ready', status: makeStatus({ branch: 'project/olist' }) });
+    const badge = formatGitBadge({ projectCode: 'olist', phase: 'ready', status: makeStatus({ branch: 'main' }) });
     assert.ok(badge);
-    assert.equal(badge.text, 'project/olist');
+    assert.equal(badge.text, 'main');
     assert.equal(badge.tone, 'ok');
   });
 
-  test('无 branch 时回退 project/{projectCode}', () => {
+  test('无 branch 时回退共享分支 main', () => {
     const badge = formatGitBadge({ projectCode: 'sales_dw', status: makeStatus({ branch: undefined, ahead: 0, behind: 0 }) });
     assert.ok(badge);
-    assert.equal(badge.text, 'project/sales_dw');
+    assert.equal(badge.text, 'main');
   });
 
   test('状态异常给 error / warn 色调', () => {
@@ -110,7 +110,7 @@ describe('formatGitBadge', () => {
   });
 
   test('过长分支文本截断到 ~40 字符以内', () => {
-    const longBranch = `project/${'a'.repeat(80)}`;
+    const longBranch = `b/${'a'.repeat(80)}`;
     const badge = formatGitBadge({ projectCode: 'olist', status: makeStatus({ branch: longBranch, ahead: 12, behind: 34 }) });
     assert.ok(badge);
     assert.ok(badge.text.length <= GIT_BADGE_MAX_LENGTH, `徽标长度 ${badge.text.length} 应 <= ${GIT_BADGE_MAX_LENGTH}`);

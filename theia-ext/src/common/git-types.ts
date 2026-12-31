@@ -1,14 +1,15 @@
 /**
  * Git 代码管理共享契约（前端 ↔ 本地控制端口后端；纯类型 + 纯函数，不依赖 Theia / Node / React）。
  *
- * 对应规划：docs/git-code-management-plan.md
- * - 单仓库 + 每个项目一个分支：`project/{projectCode}`
- * - 每个项目根 = 一个独立 git 仓库根（检出自己分支；分支树根即项目根）
+ * 模型：单共享仓库 + 所有项目共用同一分支 `main`：
+ * - 代码仓库根 = 项目目录的父目录（例如 `~/.dataforge/<host>/warehouse`）；
+ * - 项目编码 = 代码仓库中的二级目录（例如 `warehouse/test_project`）；
+ * - 项目操作仅列举 / 提交项目目录内的变更，不列举、不提交其他项目目录的变更；
  * - 本地控制端口路由前缀：/git/*
  */
 
-/** 项目分支前缀（默认 project/） */
-export const DEFAULT_GIT_BRANCH_PREFIX = 'project/';
+/** 所有项目共享的仓库分支名 */
+export const GIT_SHARED_BRANCH = 'main';
 
 /** 提交前检查：大文件阈值（字节） */
 export const DEFAULT_GIT_MAX_FILE_BYTES = 5 * 1024 * 1024;
@@ -21,20 +22,6 @@ export const GIT_ROUTE_PREFIX = '/git/';
  * 本地路径 / file:// 等仅由服务端内部选项（测试）放行，设置页输入不接受。
  */
 export const GIT_REMOTE_URL_PATTERN = /^(?:https?:\/\/\S+|ssh:\/\/\S+|[A-Za-z0-9._-]+@[^:\s]+\S*:\S+)$/;
-
-/** 规范化分支前缀：空 → 默认 project/；不以 / 结尾时补 / */
-export function normalizeGitBranchPrefix(prefix?: string): string {
-  const raw = (prefix ?? '').trim();
-  if (!raw) {
-    return DEFAULT_GIT_BRANCH_PREFIX;
-  }
-  return raw.endsWith('/') ? raw : `${raw}/`;
-}
-
-/** 项目分支名：project/{projectCode} */
-export function projectBranchName(projectCode: string, prefix?: string): string {
-  return `${normalizeGitBranchPrefix(prefix)}${(projectCode ?? '').trim()}`;
-}
 
 /** 仓库主状态（多个条件同时成立时，按此优先级取主状态，并在 messages 里列全） */
 export type GitRepoState =
@@ -90,15 +77,13 @@ export interface GitAuthor {
 
 /** 所有 /git/* 请求共用的上下文 */
 export interface GitContextRequest {
-  /** 项目根绝对路径（= 项目 git 仓库根）；服务端必须校验在 ~/.dataforge 之下 */
+  /** 项目根绝对路径（共享仓库根下的项目目录，如 ~/.dataforge/<host>/warehouse/test_project）；服务端校验在 ~/.dataforge 之下 */
   projectRoot: string;
   projectCode: string;
   /** 共享远端仓库地址（可为空） */
   repoUrl?: string;
   /** SSH 私钥文件路径（可为空） */
   sshKeyPath?: string;
-  /** 分支前缀，默认 project/ */
-  branchPrefix?: string;
   /** 提交/初始提交作者（未传时由服务端回退数据默认值） */
   author?: GitAuthor;
 }
@@ -124,7 +109,6 @@ export interface GitStatusRequest {
   projectCode: string;
   /** 用于判断 remote-mismatch；不传则跳过远端一致性判断 */
   repoUrl?: string;
-  branchPrefix?: string;
 }
 
 export interface GitStatusResponse {
@@ -146,7 +130,6 @@ export interface GitCheckRequest {
   projectCode: string;
   /** 待检查文件（相对项目根）；缺省 = 全部变更 */
   files?: string[];
-  branchPrefix?: string;
 }
 
 export interface GitCheckResponse {
@@ -163,7 +146,6 @@ export interface GitCommitRequest {
   projectCode: string;
   repoUrl?: string;
   sshKeyPath?: string;
-  branchPrefix?: string;
   message: string;
   /** 要提交的相对路径列表；缺省 = 全部变更；空数组 = 无选择（报错） */
   files?: string[];
@@ -303,8 +285,13 @@ export interface GitTestConnectionResponse {
 
 // ============================== /git/baseline* ==============================
 
-/** 一致性审查基线引用名（快照提交，不进入项目分支历史） */
+/** 一致性审查基线引用前缀（快照提交，不进入共享分支历史） */
 export const GIT_BASELINE_REF = 'refs/dataforge/baseline';
+
+/** 项目级基线引用名：refs/dataforge/baseline/<projectCode>（多项目共享仓库时互不影响） */
+export function projectBaselineRef(projectCode: string): string {
+  return `${GIT_BASELINE_REF}/${(projectCode ?? '').trim()}`;
+}
 
 /** 读取基线状态请求 */
 export interface GitBaselineRequest {
@@ -320,7 +307,7 @@ export interface GitBaselineResponse {
   error?: string;
 }
 
-/** 推进基线请求：把当前工作区（含未跟踪文件）快照为 refs/dataforge/baseline */
+/** 推进基线请求：把当前项目工作区（含未跟踪文件）快照为 refs/dataforge/baseline/<projectCode> */
 export interface GitBaselineAdvanceRequest {
   projectRoot: string;
   author?: GitAuthor;

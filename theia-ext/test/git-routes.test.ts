@@ -127,7 +127,7 @@ test('路由全流程：ensure → status → log → check → commit → diff 
     assert.equal(ensured.ok, true);
     assert.equal(ensured.action, 'initialized');
     assert.equal(ensured.status.state, 'ready');
-    assert.equal(ensured.status.branch, 'project/olist');
+    assert.equal(ensured.status.branch, 'main');
 
     // status：契约字段齐全
     const statusResult = await post(router, '/git/status', { projectRoot: root, projectCode: 'olist', repoUrl: remote });
@@ -135,7 +135,7 @@ test('路由全流程：ensure → status → log → check → commit → diff 
     assert.equal(statusBody.ok, true);
     const status = statusBody.status;
     assert.equal(status.state, 'ready');
-    assert.equal(status.branch, 'project/olist');
+    assert.equal(status.branch, 'main');
     assert.equal(typeof status.ahead, 'number');
     assert.equal(typeof status.behind, 'number');
     assert.ok(Array.isArray(status.changes));
@@ -183,7 +183,7 @@ test('路由全流程：ensure → status → log → check → commit → diff 
     assert.deepEqual(detailBody.stats, { additions: 1, deletions: 0, files: 1 });
 
     // test-connection
-    const connBody = expectStatus(await post(router, '/git/test-connection', { repoUrl: remote, branch: 'project/olist' }), 200);
+    const connBody = expectStatus(await post(router, '/git/test-connection', { repoUrl: remote, branch: 'main' }), 200);
     assert.equal(connBody.ok, true, connBody.error);
     assert.deepEqual(connBody.branches, []);
     assert.equal(connBody.branchExists, false);
@@ -192,9 +192,9 @@ test('路由全流程：ensure → status → log → check → commit → diff 
     // push
     const pushBody = expectStatus(await post(router, '/git/push', { projectRoot: root, projectCode: 'olist' }), 200);
     assert.equal(pushBody.ok, true, pushBody.error);
-    assert.equal(pushBody.message, '已推送到 origin/project/olist');
-    const connAfterPush = expectStatus(await post(router, '/git/test-connection', { repoUrl: remote, branch: 'project/olist' }), 200);
-    assert.deepEqual(connAfterPush.branches, ['project/olist']);
+    assert.equal(pushBody.message, '已推送到 origin/main');
+    const connAfterPush = expectStatus(await post(router, '/git/test-connection', { repoUrl: remote, branch: 'main' }), 200);
+    assert.deepEqual(connAfterPush.branches, ['main']);
     assert.equal(connAfterPush.branchExists, true);
 
     // pull（无新提交）
