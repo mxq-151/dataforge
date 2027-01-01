@@ -6,7 +6,7 @@
  *   展示方式（表格 / 柱线面积饼散点 / KPI）与布局（12 列网格的位置与大小）；
  * - 尚无展示方案但已成功执行查询时，回退展示最新查询结果的表格。
  */
-import React, { useEffect, useMemo } from 'react';
+import React, { useEffect, useMemo, useSyncExternalStore } from 'react';
 import {
   AreaChart,
   BarChart3,
@@ -27,9 +27,17 @@ import {
   ASK_DATA_VIEW_TYPE_LABELS,
   askDataDashboardSignature,
   buildAskDataDashboard,
+  collectAskDataPendingExecutions,
+  type AskDataQueryResult,
   type AskDataResolvedView,
   type AskDataViewType
 } from './ask-data-model';
+import {
+  getAskDataExecutionCacheVersion,
+  getAskDataExecutionResults,
+  loadAskDataExecutionResult,
+  subscribeAskDataExecutionCache
+} from './ask-data-executions';
 import AskDataCardBody from './AskDataCardBody';
 import './ask-data.css';
 
@@ -57,6 +65,12 @@ function viewTitle(view: AskDataResolvedView): string {
   return ASK_DATA_VIEW_TYPE_LABELS[view.type];
 }
 
+function rowCountLabel(data: AskDataQueryResult): string {
+  const total = data.rowCount ?? data.rows.length;
+  if (data.truncated && total > data.rows.length) return `前 ${data.rows.length} / 共 ${total} 行`;
+  return `${total} 行`;
+}
+
 const AskDataView: React.FC<AskDataViewProps> = ({
   chatBackend,
   llmModels,
@@ -78,11 +92,32 @@ const AskDataView: React.FC<AskDataViewProps> = ({
 
   // 仅在相关工具 part 的状态/输出变化时重建看板，避免流式文本增量触发重复解析查询结果 JSON
   const dashboardSignature = useMemo(() => askDataDashboardSignature(chatBackend.messages), [chatBackend.messages]);
+  // 完整查询结果补拉缓存版本：加载完成后触发看板重算
+  const executionCacheVersion = useSyncExternalStore(
+    subscribeAskDataExecutionCache,
+    getAskDataExecutionCacheVersion,
+    getAskDataExecutionCacheVersion
+  );
   const dashboard = useMemo(
-    () => buildAskDataDashboard(chatBackend.messages),
+    () => buildAskDataDashboard(chatBackend.messages, getAskDataExecutionResults()),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [dashboardSignature, executionCacheVersion]
+  );
+  // data_run_sql 摘要只带 preview：按 executionId 补拉完整结果（缓存负责去重/失败不重试）
+  const pendingExecutionKey = useMemo(
+    () =>
+      collectAskDataPendingExecutions(buildAskDataDashboard(chatBackend.messages))
+        .map(item => item.executionId)
+        .join(','),
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [dashboardSignature]
   );
+  useEffect(() => {
+    if (!pendingExecutionKey) return;
+    for (const executionId of pendingExecutionKey.split(',')) {
+      void loadAskDataExecutionResult(executionId);
+    }
+  }, [pendingExecutionKey]);
 
   const subtitle = dashboard?.title
     ? dashboard.title
@@ -187,7 +222,7 @@ const AskDataView: React.FC<AskDataViewProps> = ({
                     <span className="ask-data-card__icon">{VIEW_TYPE_ICONS[view.type]}</span>
                     <span className="ask-data-card__title">{viewTitle(view)}</span>
                     <span className="ask-data-card__meta">
-                      {view.data && <span className="ask-data-card__rows">{view.data.rows.length} 行</span>}
+                      {view.data && <span className="ask-data-card__rows">{rowCountLabel(view.data)}</span>}
                       <span className="ask-data-card__type">{ASK_DATA_VIEW_TYPE_LABELS[view.type]}</span>
                     </span>
                   </header>

@@ -30,6 +30,15 @@ import { requireSessionDatasource } from "./datasource"
 import { ok } from "./presenters"
 import { dataToolContext } from "./tool-deps"
 import {
+  compactArtifact,
+  jsonLength,
+  renderJson,
+  SUMMARY_BUDGETS,
+  TRUNCATED_MARKER,
+  truncateText,
+  type RenderPart,
+} from "./summary"
+import {
   MAX_RESOLVE_ATTEMPTS,
   MAX_TABLE_CONTEXT_CALLS,
   MAX_TABLES_PER_ROUND,
@@ -395,6 +404,293 @@ function buildInstruction(input: {
   return parts.join("")
 }
 
+// ── 模型可见摘要（P1）：canonical 返回值保持完整，render 仅输出预算内摘要 ──
+
+const MAX_CANDIDATE_RESOURCES_PER_TYPE = 25
+const MAX_CANDIDATE_RESOURCES_TOTAL = 100
+const MAX_RELATED_TABLES_PER_TABLE = 3
+const MAX_INSTRUCTION_SUMMARY_CHARS = SUMMARY_BUDGETS.resolveInstruction
+
+function countCandidateTypes(candidates: unknown[]): { field: number; metric: number; rule: number; table: number } {
+  const byType = { field: 0, metric: 0, rule: 0, table: 0 }
+  for (const raw of candidates) {
+    const record = asRecord(raw)
+    const type = typeof record?.asset_type === "string" ? record.asset_type : ""
+    if (type === "field" || type === "metric" || type === "rule" || type === "table") byType[type] += 1
+  }
+  return byType
+}
+
+function limitCandidates(candidates: unknown[], perTypeLimit: number, totalLimit: number): unknown[] {
+  const counts = { field: 0, metric: 0, rule: 0, table: 0 }
+  const shown: unknown[] = []
+  for (const raw of candidates) {
+    if (shown.length >= totalLimit) break
+    const record = asRecord(raw)
+    const type = typeof record?.asset_type === "string" ? record.asset_type : ""
+    if (type === "field" || type === "metric" || type === "rule" || type === "table") {
+      if (counts[type] >= perTypeLimit) continue
+      counts[type] += 1
+    }
+    shown.push(raw)
+  }
+  return shown
+}
+
+function limitRelatedTables(related: unknown[], maxCount: number): { items: unknown[]; total: number; truncated: boolean } {
+  const total = related.length
+  if (total <= maxCount) return { items: [...related], total, truncated: false }
+  const foreignKeyIndexes: number[] = []
+  const otherIndexes: number[] = []
+  related.forEach((raw, index) => {
+    const record = asRecord(raw)
+    const types = Array.isArray(record?.relation_types)
+      ? record!.relation_types.filter((item): item is string => typeof item === "string")
+      : []
+    if (types.includes("foreign_key")) foreignKeyIndexes.push(index)
+    else otherIndexes.push(index)
+  })
+  const selected = [...foreignKeyIndexes, ...otherIndexes].slice(0, Math.max(0, maxCount)).sort((a, b) => a - b)
+  return { items: selected.map(index => related[index]), total, truncated: true }
+}
+
+function summarizeTopTablesForModel(
+  topTables: unknown[],
+  maxRelated: number,
+): { tables: Array<Record<string, unknown>>; truncatedRelated: boolean } {
+  let truncatedRelated = false
+  const tables = topTables.map(raw => {
+    const record = asRecord(raw) ?? {}
+    const relatedRaw = Array.isArray(record.related_tables) ? record.related_tables : []
+    const related = limitRelatedTables(relatedRaw, maxRelated)
+    if (related.truncated) truncatedRelated = true
+    const out: Record<string, unknown> = {
+      asset_id: record.asset_id,
+      table: record.table,
+      comment: record.comment ?? null,
+      layer: record.layer ?? null,
+      score: record.score ?? 0,
+      matched_keywords: Array.isArray(record.matched_keywords) ? record.matched_keywords : [],
+      related_tables: related.items,
+    }
+    if (related.truncated) out.related_tables_total = related.total
+    return out
+  })
+  return { tables, truncatedRelated }
+}
+
+function buildTruncatedResolve(sections: string[]): Record<string, unknown> {
+  const unique = sections.filter((section, index) => Boolean(section) && sections.indexOf(section) === index)
+  const hints: string[] = []
+  if (unique.some(section => section === "candidate_resources" || section.startsWith("candidate_resources."))) {
+    hints.push('完整候选列表可用 data_get_detail({kind:"candidates", type?, offset?, limit?}) 分页获取')
+  }
+  if (unique.some(section => section.startsWith("top_table_artifact"))) {
+    hints.push('完整表上下文可用 data_get_detail({kind:"table_artifact", asset_id, section?}) 获取')
+  }
+  const hint = hints.length > 0
+    ? `${hints.join("；")}（默认不调用）`
+    : "完整内容可用 data_get_detail 按需获取（默认不调用）"
+  return { sections: unique, hint }
+}
+
+/** 精简 instruction：只保留动态信息（选中表/可关联表、warnings、剩余检索次数、下一步动作），≤2000 字符。 */
+function buildInstructionSummary(input: {
+  topTables: AskDataTableSummaryVO[]
+  topTableArtifact: TableArtifact | null
+  warnings: AskDataWarningVO[]
+  time?: AskDataTimeVO
+  remainingResolveAttempts: number
+  round: number
+  candidateTotal: number
+  candidateShown: number
+}): string {
+  const parts: string[] = []
+  if (input.topTables.length === 0) {
+    parts.push("本次检索未命中任何 Top 表：不得生成 SQL；请用业务语言向用户说明未检索到相关表/字段/指标/规则，并请其调整问题。")
+    if (input.remainingResolveAttempts > 0) {
+      parts.push(`本轮还可调整 keywords/question/time 重试 data_resolve_metrics ${input.remainingResolveAttempts} 次。`)
+    }
+  } else {
+    const top = input.topTables[0]
+    parts.push(`已返回 ${input.topTables.length} 张 Top 表（按得分降序）；top-1=${tableLabel(top)}，score=${top.score}。`)
+    if (input.topTableArtifact) {
+      parts.push("top-1 表上下文已内嵌 top_table_artifact：直接使用，禁止再调用 data_get_table_context。")
+    } else {
+      parts.push("本次未内嵌 top_table_artifact：需要表上下文时调用 data_get_table_context。")
+    }
+    const relatedBits: string[] = []
+    for (const table of input.topTables.slice(0, 5)) {
+      const relatedList = Array.isArray(table.related_tables) ? table.related_tables : []
+      for (const related of relatedList.slice(0, MAX_RELATED_TABLES_PER_TABLE)) {
+        if (relatedBits.length >= 6) break
+        const types = related.relation_types?.length ? related.relation_types.join("+") : "unknown"
+        const joins = Array.isArray(related.join_keys)
+          ? related.join_keys
+            .map(key => `${key.local_fields?.join(",") ?? ""}→${key.related_fields?.join(",") ?? ""}`)
+            .join("|")
+          : ""
+        relatedBits.push(`${related.asset_id}${related.table ? `(${related.table})` : ""}[${types}${joins ? `;${joins}` : ""}]`)
+      }
+      if (relatedBits.length >= 6) break
+    }
+    if (relatedBits.length > 0) {
+      parts.push(`可关联表（related_tables）：${relatedBits.join("、")}；使用前按需 data_get_table_context 拉取并核对 join。`)
+    }
+    parts.push(
+      `candidate_resources 共 ${input.candidateTotal} 条`
+      + (input.candidateShown < input.candidateTotal
+        ? `（模型摘要展示 ${input.candidateShown} 条，完整列表用 data_get_detail({kind:"candidates"})）`
+        : "")
+      + "。",
+    )
+    if (input.time) {
+      const range = input.time.range_text ?? [input.time.start, input.time.end].filter(Boolean).join("~")
+      const basis = input.time.basis ? `（${input.time.basis}）` : ""
+      parts.push(`time=${range || "未指定"}${input.time.grain ? `/${input.time.grain}` : ""}${basis}，生成 SQL 时须落实时间过滤与时间字段选择。`)
+    }
+    const warningCodes = input.warnings
+      .map(item => item.code)
+      .filter((code, index, list) => Boolean(code) && list.indexOf(code) === index)
+    if (warningCodes.length > 0) {
+      parts.push(`告警：${warningCodes.join("、")}；受限/缺失时不得编造 etl_sql、字段、维度或公式，并在「假设与限制」用业务语言说明。`)
+    }
+    parts.push(
+      "下一步：核对 fields / constraints（含 query_requirements / data_profile 等透传字段）/ metrics，优先使用其中的分区过滤模板与数据覆盖信息，生成只读 SQL 调用 data_run_sql；仅当 truncated 标记或确实缺少证据时按需调用 data_get_detail（默认不调用）。",
+    )
+  }
+  parts.push(
+    input.remainingResolveAttempts > 0
+      ? `当前第 ${input.round}/${MAX_WORKFLOW_ROUNDS} 轮，本轮还可调用 data_resolve_metrics ${input.remainingResolveAttempts} 次。`
+      : "本轮 data_resolve_metrics 调用次数已用完，不得重试；请基于已有 Top 表继续校验或向用户澄清。",
+  )
+  return truncateText(parts.join(""), MAX_INSTRUCTION_SUMMARY_CHARS, TRUNCATED_MARKER)
+}
+
+function renderResolveSummary(args: unknown, value: unknown): RenderPart[] {
+  const envelope = asRecord(value)
+  if (!envelope || envelope.ok !== true) return renderJson(value)
+  const data = asRecord(envelope.data)
+  if (!data) return renderJson(value)
+  const argsRecord = asRecord(args) ?? {}
+  const rawKeywords = Array.isArray(data.keywords)
+    ? data.keywords
+    : Array.isArray(argsRecord.keywords) ? argsRecord.keywords : []
+  const keywords = rawKeywords
+    .filter((group): group is unknown[] => Array.isArray(group))
+    .map(group => group.filter((term): term is string => typeof term === "string"))
+  const question = typeof argsRecord.question === "string" ? argsRecord.question : ""
+  const topTables = Array.isArray(data.top_tables) ? data.top_tables : []
+  const candidates = Array.isArray(data.candidate_resources) ? data.candidate_resources : []
+  const artifact = asRecord(data.top_table_artifact)
+  const warnings = Array.isArray(data.warnings) ? data.warnings : []
+  const time = asRecord(data.time)
+
+  const build = (opts: {
+    candidatePerType: number
+    candidateTotal: number
+    relatedMax: number
+    artifactBudget: number
+    instructionMax: number
+    topTablesMax: number
+  }): { summary: Record<string, unknown>; sections: string[] } => {
+    const sections: string[] = []
+    const mark = (section: string) => {
+      if (section && !sections.includes(section)) sections.push(section)
+    }
+    const limitedCandidates = limitCandidates(candidates, opts.candidatePerType, opts.candidateTotal)
+    if (limitedCandidates.length < candidates.length) mark("candidate_resources")
+    const limitedTopTables = topTables.slice(0, opts.topTablesMax)
+    if (limitedTopTables.length < topTables.length) mark("top_tables")
+    const topResult = summarizeTopTablesForModel(limitedTopTables, opts.relatedMax)
+    if (topResult.truncatedRelated) mark("top_tables.related_tables")
+    let compactTopArtifact: unknown = null
+    if (artifact) {
+      const compact = compactArtifact(artifact as unknown as TableArtifact, {
+        question,
+        keywords,
+        budgetChars: opts.artifactBudget,
+        sectionPrefix: "top_table_artifact",
+      })
+      compactTopArtifact = compact.artifact
+      for (const section of compact.truncatedSections) mark(section)
+    }
+    const fullInstruction = buildInstructionSummary({
+      topTables: topTables as AskDataTableSummaryVO[],
+      topTableArtifact: artifact as unknown as TableArtifact | null,
+      warnings: warnings as AskDataWarningVO[],
+      ...(time ? { time: time as AskDataTimeVO } : {}),
+      remainingResolveAttempts: typeof data.remainingResolveAttempts === "number" ? data.remainingResolveAttempts : 0,
+      round: typeof data.round === "number" ? data.round : 1,
+      candidateTotal: candidates.length,
+      candidateShown: limitedCandidates.length,
+    })
+    const instruction = truncateText(fullInstruction, opts.instructionMax, TRUNCATED_MARKER)
+    if (instruction.length < fullInstruction.length) mark("instruction")
+    const summary: Record<string, unknown> = {
+      ok: true,
+      stage: typeof data.stage === "string" ? data.stage : "resolve",
+      ...(data.publishVersion !== undefined ? { publishVersion: data.publishVersion } : {}),
+      ...(data.datasource !== undefined ? { datasource: data.datasource } : {}),
+      keywords,
+      ...(time ? { time } : {}),
+      warnings,
+      top_tables: topResult.tables,
+      ...(limitedTopTables.length < topTables.length ? { top_tables_total: topTables.length } : {}),
+      candidate_resources_summary: {
+        total: candidates.length,
+        by_type: countCandidateTypes(candidates),
+      },
+      candidate_resources: limitedCandidates,
+      top_table_artifact: compactTopArtifact,
+      has_top_table_artifact: data.has_top_table_artifact ?? artifact !== null,
+      ...(data.round !== undefined ? { round: data.round } : {}),
+      ...(data.maxRounds !== undefined ? { maxRounds: data.maxRounds } : {}),
+      ...(data.resolveAttempt !== undefined ? { resolveAttempt: data.resolveAttempt } : {}),
+      ...(data.maxResolveAttempts !== undefined ? { maxResolveAttempts: data.maxResolveAttempts } : {}),
+      ...(data.remainingResolveAttempts !== undefined ? { remainingResolveAttempts: data.remainingResolveAttempts } : {}),
+      instruction,
+    }
+    return { summary, sections }
+  }
+  const attachTruncated = (built: { summary: Record<string, unknown>; sections: string[] }) => {
+    if (built.sections.length > 0) built.summary.truncated = buildTruncatedResolve(built.sections)
+    return built.summary
+  }
+  const budget = SUMMARY_BUDGETS.resolve
+  let opts: {
+    candidatePerType: number
+    candidateTotal: number
+    relatedMax: number
+    artifactBudget: number
+    instructionMax: number
+    topTablesMax: number
+  } = {
+    candidatePerType: MAX_CANDIDATE_RESOURCES_PER_TYPE,
+    candidateTotal: MAX_CANDIDATE_RESOURCES_TOTAL,
+    relatedMax: MAX_RELATED_TABLES_PER_TABLE,
+    artifactBudget: SUMMARY_BUDGETS.tableArtifact,
+    instructionMax: MAX_INSTRUCTION_SUMMARY_CHARS,
+    topTablesMax: topTables.length,
+  }
+  let summary = attachTruncated(build(opts))
+  const tightening = [
+    { candidatePerType: 15, candidateTotal: 60, relatedMax: 2, artifactBudget: 5_000, instructionMax: 1_500, topTablesMax: 10 },
+    { candidatePerType: 10, candidateTotal: 40, relatedMax: 2, artifactBudget: 4_000, instructionMax: 1_200, topTablesMax: 10 },
+    { candidatePerType: 6, candidateTotal: 25, relatedMax: 1, artifactBudget: 3_200, instructionMax: 1_000, topTablesMax: 8 },
+    { candidatePerType: 3, candidateTotal: 12, relatedMax: 1, artifactBudget: 2_400, instructionMax: 800, topTablesMax: 6 },
+    { candidatePerType: 1, candidateTotal: 5, relatedMax: 1, artifactBudget: 1_800, instructionMax: 500, topTablesMax: 4 },
+    { candidatePerType: 0, candidateTotal: 0, relatedMax: 1, artifactBudget: 1_200, instructionMax: 300, topTablesMax: 3 },
+    { candidatePerType: 0, candidateTotal: 0, relatedMax: 1, artifactBudget: 800, instructionMax: 120, topTablesMax: 2 },
+  ]
+  for (const next of tightening) {
+    if (jsonLength(summary) <= budget) break
+    opts = { ...opts, ...next }
+    summary = attachTruncated(build(opts))
+  }
+  return renderJson(summary)
+}
+
 export function createResolveTools(config?: Record<string, unknown>) {
   return [
     defineTool<Record<string, unknown>>({
@@ -439,6 +735,7 @@ export function createResolveTools(config?: Record<string, unknown>) {
         },
         ["keywords"],
       ),
+      render: renderResolveSummary,
       concurrencySafe: false,
       execute: async (args, exec) => {
         const { state, runtime, gateway } = dataToolContext(config, exec.agent)

@@ -13,6 +13,7 @@ import { defineTool, objSchema, str, arrayOf } from "../../sdk/define-tool"
 import { ErrCodes, ToolFailure } from "../../shared/errors"
 import { ok } from "./presenters"
 import { findExecutedQuery } from "./state"
+import { asRecord, jsonLength, renderJson, SUMMARY_BUDGETS, truncateText, type RenderPart } from "./summary"
 
 const VIEW_TYPES = ["table", "bar", "line", "area", "pie", "scatter", "kpi"] as const
 type ViewType = (typeof VIEW_TYPES)[number]
@@ -178,6 +179,48 @@ const VIEW_SCHEMA = objSchema(
   ["type", "sql", "layout"],
 )
 
+// ── 模型可见摘要（P1）：仅返回 ok/stage/viewCount/executionIds/title，完整 views 仍走 canonical（前端 input.views 回退）──
+
+function renderPresentSummary(_args: unknown, value: unknown): RenderPart[] {
+  const envelope = asRecord(value)
+  if (!envelope || envelope.ok !== true) return renderJson(value)
+  const data = asRecord(envelope.data)
+  if (!data) return renderJson(value)
+  const views = Array.isArray(data.views) ? data.views : []
+  const executionIds: string[] = []
+  for (const view of views) {
+    const record = asRecord(view)
+    if (record && typeof record.executionId === "string" && record.executionId && !executionIds.includes(record.executionId)) {
+      executionIds.push(record.executionId)
+    }
+  }
+  const title = typeof data.title === "string" && data.title.trim() ? data.title.trim() : undefined
+  const build = (opts: { title?: string; executionIds: string[]; includeTitle: boolean }) => ({
+    ok: true,
+    data: {
+      ok: true,
+      stage: "present",
+      viewCount: views.length,
+      executionIds: opts.executionIds,
+      ...(opts.includeTitle && opts.title ? { title: opts.title } : {}),
+    },
+  })
+  let summary = build({ ...(title ? { title } : {}), executionIds, includeTitle: true })
+  if (jsonLength(summary) <= SUMMARY_BUDGETS.present) return renderJson(summary)
+  if (title) {
+    summary = build({ title: truncateText(title, 100), executionIds, includeTitle: true })
+    if (jsonLength(summary) <= SUMMARY_BUDGETS.present) return renderJson(summary)
+    summary = build({ executionIds, includeTitle: false })
+    if (jsonLength(summary) <= SUMMARY_BUDGETS.present) return renderJson(summary)
+  }
+  const trimmedIds = [...executionIds]
+  while (trimmedIds.length > 0 && jsonLength(summary) > SUMMARY_BUDGETS.present) {
+    trimmedIds.pop()
+    summary = build({ ...(title ? { title: truncateText(title, 80) } : {}), executionIds: trimmedIds, includeTitle: Boolean(title) })
+  }
+  return renderJson(summary)
+}
+
 export function createPresentTools() {
   return [
     defineTool<Record<string, unknown>>({
@@ -189,7 +232,7 @@ export function createPresentTools() {
         "encoding 必须使用查询结果真实列名：bar/line/area 填 x（维度列）与 y（数值列数组，可多列），可选 series（分组列，与单个 y 列搭配）；pie 填 name 与 value；scatter 填 x 与 y（单元素数组）；kpi 填 value 与可选 unit；table 可省略 encoding。",
         "layout 为 12 列网格对象 {x, y, w, h}（均整数）：x 为起始列 0~11，y 为起始行（从 0 开始，每行约 44px），w 为占列数 1~12（x+w<=12），h 为占行数 1~12；视图之间不得重叠，超出网格或重叠会被拒绝。",
         "布局建议：KPI 卡片放顶部（如 w=3,h=2 并排），主要图表 w=6~12、h=6~8，明细表格置于下方或右侧（w=6~12、h=6~8）；同一行视图高度对齐。",
-        "一次调用提交完整方案（包含本次回答的全部视图，最多 12 个）；后续追问需要更新看板时重新调用并提交完整的新方案（新方案整体替换旧看板）。",
+        "一次调用提交完整方案（包含本次回答的全部视图，最多 12 个）；只在最终回答前提交一次，失败先按报错修正，不要重复无效提交；后续追问需要更新看板时重新调用并提交完整的新方案（新方案整体替换旧看板）。",
         "只通过本工具提交展示方案：不要在正文重复输出大段表格或图表描述；最终回答仍按固定六段格式输出。",
       ].join("\n"),
       parameters: objSchema(
@@ -204,6 +247,7 @@ export function createPresentTools() {
         },
         ["views"],
       ),
+      render: renderPresentSummary,
       concurrencySafe: false,
       execute: async (args, exec) => {
         const rawViews = args.views

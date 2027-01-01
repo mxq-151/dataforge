@@ -4,7 +4,7 @@
  * 模型可读 JSON 文本（dsh 负责预算截断）。
  */
 import { ErrCodes, ToolFailure, type ToolResult } from "../shared/errors"
-import type { DshContext, DshToolDefinition, ToolRegistrationOptions, ToolRunContext } from "./types"
+import type { DshContext, DshToolDefinition, ToolOutputDefinition, ToolRegistrationOptions, ToolRunContext } from "./types"
 import { runWithAgent } from "./execution"
 import { hasDataForgeRuntime, requireSession } from "./session-context"
 import { isCodeAgent, isDataAgent, isDocsAgent, isReviewAgent } from "./mode"
@@ -17,6 +17,9 @@ export interface ToolSpec<A = unknown> {
   parameters: Record<string, unknown>
   /** 业务实现：返回统一信封；抛错由壳层归一化。 */
   execute(args: A, exec: ToolRunContext): Promise<ToolResult> | ToolResult
+  /** 可选：自定义模型可见渲染；缺省沿用 renderText(JSON.stringify(value))。
+   * canonical 返回值仍按 OUTPUT_SCHEMA 校验并原样返回，本钩子仅影响模型/ACP 可见文本。 */
+  render?: (args: A, value: unknown) => Array<{ type: string; text?: string }>
   /** 并发安全分类：默认排他（00 §10 单写者模型）。 */
   concurrencySafe?: boolean
   timeoutMs?: number
@@ -90,12 +93,62 @@ function renderText(_args: unknown, value: unknown): Array<{ type: string; text?
   return [{ type: "text", text: JSON.stringify(value) }]
 }
 
+function warnRenderFallback(name: string, reason: string, error?: unknown): void {
+  const detail = error instanceof Error ? error.message : error !== undefined ? String(error) : ""
+  console.warn(`[define-tool] ${name} 自定义 render ${reason}，已回退默认 JSON 渲染${detail ? `：${detail}` : ""}`)
+}
+
+/** 校验自定义 render 结果结构，并要求 JSON 形态的 text 为合法 lossless JSON。 */
+function validateRenderResult(result: unknown): Array<{ type: string; text?: string }> | undefined {
+  if (!Array.isArray(result) || result.length === 0) return undefined
+  const parts: Array<{ type: string; text?: string }> = []
+  for (const item of result) {
+    if (!item || typeof item !== "object" || Array.isArray(item)) return undefined
+    const record = item as Record<string, unknown>
+    if (typeof record.type !== "string" || !record.type.trim()) return undefined
+    if (record.text !== undefined && typeof record.text !== "string") return undefined
+    if (typeof record.text === "string") {
+      const trimmed = record.text.trim()
+      if (!trimmed) return undefined
+      if (trimmed.startsWith("{") || trimmed.startsWith("[")) {
+        try {
+          JSON.parse(trimmed)
+        } catch {
+          return undefined
+        }
+      }
+      parts.push({ type: record.type, text: record.text })
+    } else {
+      parts.push({ type: record.type })
+    }
+  }
+  return parts
+}
+
+function buildRenderer<A>(spec: ToolSpec<A>): ToolOutputDefinition["render"] {
+  if (!spec.render) return renderText
+  const custom = spec.render
+  return (args: unknown, value: unknown) => {
+    try {
+      const rendered = validateRenderResult(custom(args as A, value))
+      if (!rendered) {
+        warnRenderFallback(spec.name, "返回为空或结构非法")
+        return renderText(args, value)
+      }
+      return rendered
+    } catch (error) {
+      warnRenderFallback(spec.name, "执行异常", error)
+      return renderText(args, value)
+    }
+  }
+}
+
 export function defineTool<A>(spec: ToolSpec<A>): DshToolDefinition {
   return {
     name: spec.name,
     description: spec.description,
     parameters: spec.parameters,
-    output: { schema: OUTPUT_SCHEMA, render: renderText },
+    output: { schema: OUTPUT_SCHEMA, render: buildRenderer(spec) },
     timeoutMs: spec.timeoutMs,
     isConcurrencySafe: spec.concurrencySafe ? () => true : undefined,
     async execute(rawArgs: unknown, exec: ToolRunContext): Promise<unknown> {

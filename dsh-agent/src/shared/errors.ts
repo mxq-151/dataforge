@@ -40,6 +40,10 @@ export const ErrCodes = {
   E_METRIC_RESOLVE_LIMIT: "E_METRIC_RESOLVE_LIMIT",
   /** 单轮表上下文补充调用次数 / 累计表数达到上限。 */
   E_TABLE_CONTEXT_LIMIT: "E_TABLE_CONTEXT_LIMIT",
+  /** 按需明细读取（data_get_detail）调用次数达到单轮或会话上限。 */
+  E_DETAIL_LIMIT: "E_DETAIL_LIMIT",
+  /** 按需明细读取的目标（执行结果等）不存在或已不可用。 */
+  E_DETAIL_NOT_FOUND: "E_DETAIL_NOT_FOUND",
   /** 执行 SQL 前尚未通过当前 SQL 的 /sql/validate 校验。 */
   E_SQL_VALIDATION_REQUIRED: "E_SQL_VALIDATION_REQUIRED",
   /** /sql/validate 校验未通过（verdict 非 PASS/PASS_WITH_WARNINGS）。 */

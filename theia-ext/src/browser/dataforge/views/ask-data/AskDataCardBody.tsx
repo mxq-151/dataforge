@@ -24,6 +24,9 @@ const TableBody: React.FC<{ data: AskDataQueryResult }> = ({ data }) => {
     () => data.columns.map((_, index) => isNumericColumn(visibleRows, index)),
     [data.columns, visibleRows]
   );
+  const totalRows = data.rowCount ?? data.rows.length;
+  const previewOnly = data.truncated === true && totalRows > data.rows.length;
+  const showMoreHint = data.rows.length > visibleRows.length || previewOnly;
   return (
     <div className="ask-data-table-wrap">
       <table className="ask-data-table">
@@ -52,12 +55,12 @@ const TableBody: React.FC<{ data: AskDataQueryResult }> = ({ data }) => {
           ))}
         </tbody>
       </table>
-      {data.rows.length > visibleRows.length && (
+      {showMoreHint && (
         <div className="ask-data-table__more">
-          仅展示前 {visibleRows.length} 行，共 {data.rows.length} 行
+          仅展示前 {Math.min(visibleRows.length, data.rows.length)} 行，共 {Math.max(totalRows, data.rows.length)} 行
         </div>
       )}
-      {data.rows.length === 0 && <div className="ask-data-table__empty">查询结果为空（0 行）</div>}
+      {data.rows.length === 0 && !previewOnly && <div className="ask-data-table__empty">查询结果为空（0 行）</div>}
     </div>
   );
 };

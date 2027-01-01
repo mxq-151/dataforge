@@ -23,6 +23,16 @@ import { ok } from "./presenters"
 import { dataToolContext } from "./tool-deps"
 import { parseWarnings } from "./resolve-tools"
 import {
+  asRecord,
+  compactArtifact,
+  jsonLength,
+  renderJson,
+  SUMMARY_BUDGETS,
+  TRUNCATED_MARKER,
+  truncateText,
+  type RenderPart,
+} from "./summary"
+import {
   MAX_TABLE_CONTEXT_CALLS,
   MAX_TABLES_PER_ROUND,
   requestedVersion,
@@ -161,6 +171,129 @@ function buildTableContextInstruction(input: {
   return parts.join("")
 }
 
+// ── 模型可见摘要（P1）：单表 ≤6KB、单次总预算 ≤18KB；canonical 与 state 仍保存完整 artifact ──
+
+const TABLE_CONTEXT_INSTRUCTION_MAX_CHARS = 1200
+
+function buildTableContextInstructionSummary(input: {
+  tables: unknown[]
+  missing: string[]
+  warnings: AskDataWarningVO[]
+  remaining?: number
+  cachedCount: number
+}): string {
+  const parts: string[] = []
+  if (input.tables.length > 0) {
+    parts.push(`已返回 ${input.tables.length} 张表上下文（模型摘要：fields / constraints / metrics 为核心证据，etl_sql 为锚点摘要，quality_sql 为规则摘要）。`)
+    parts.push("生成 SQL 前先读 constraints（partition_field，以及透传的 query_requirements / data_profile），优先使用其中的分区过滤模板与数据覆盖/时间范围信息，避免编写探查 SQL。")
+  } else {
+    parts.push("本次请求未解析到任何可用表上下文（tables[] 为空）；不得凭空生成 SQL，请检查表名是否为 `库.表` 形态或改用 data_resolve_metrics 返回的 Top 表。")
+  }
+  if (input.missing.length > 0) {
+    parts.push(`以下表不存在、未发布或无权访问：${input.missing.join(", ")}；不得使用这些表，也不得原样重复提交；请用业务语言向用户说明。`)
+  }
+  const warningCodes = input.warnings
+    .map(item => item.code)
+    .filter((code, index, list) => Boolean(code) && list.indexOf(code) === index)
+  if (warningCodes.length > 0) {
+    parts.push(`告警：${warningCodes.join("、")}；受限/缺失时仍可用 fields / metrics / constraints 生成 SQL，但不得编造 etl_sql、字段、维度或公式，并在「假设与限制」说明。`)
+  }
+  parts.push(
+    input.remaining !== undefined && input.remaining > 0
+      ? `本轮还可调用 data_get_table_context ${input.remaining} 次（累计最多 ${MAX_TABLES_PER_ROUND} 张表，含 top-1，当前已缓存 ${input.cachedCount} 张）。`
+      : `本轮 data_get_table_context 调用次数已用完（累计最多 ${MAX_TABLES_PER_ROUND} 张表，当前已缓存 ${input.cachedCount} 张），不得继续调用。`,
+  )
+  parts.push("下一步：基于已返回表上下文生成只读 SQL 并调用 data_run_sql；仅当 truncated 标记且确实缺少证据时按需调用 data_get_detail（默认不调用）。")
+  return parts.join("")
+}
+
+function renderTableContextSummary(_args: unknown, value: unknown): RenderPart[] {
+  const envelope = asRecord(value)
+  if (!envelope || envelope.ok !== true) return renderJson(value)
+  const data = asRecord(envelope.data)
+  if (!data) return renderJson(value)
+  const tablesRaw = Array.isArray(data.tables) ? data.tables : []
+  const missing = Array.isArray(data.missing_table_ids)
+    ? data.missing_table_ids.filter((item): item is string => typeof item === "string")
+    : []
+  const warnings = Array.isArray(data.warnings) ? data.warnings as AskDataWarningVO[] : []
+  const attempt = typeof data.tableContextAttempt === "number" ? data.tableContextAttempt : undefined
+  const maxAttempts = typeof data.maxTableContextAttempts === "number" ? data.maxTableContextAttempts : undefined
+  const remaining = attempt !== undefined && maxAttempts !== undefined ? Math.max(0, maxAttempts - attempt) : undefined
+  const cachedIds = Array.isArray(data.cached_asset_ids) ? data.cached_asset_ids : []
+
+  const build = (opts: { perTableBudget: number; instructionMax: number }): {
+    summary: Record<string, unknown>
+    sections: string[]
+  } => {
+    const sections: string[] = []
+    const mark = (section: string) => {
+      if (section && !sections.includes(section)) sections.push(section)
+    }
+    const compactTables = tablesRaw.map((raw, index) => {
+      const record = asRecord(raw) ?? {}
+      const assetId = typeof record.asset_id === "string" && record.asset_id ? record.asset_id : `table-${index + 1}`
+      const compact = compactArtifact(record, {
+        budgetChars: opts.perTableBudget,
+        sectionPrefix: `tables.${assetId}`,
+      })
+      for (const section of compact.truncatedSections) mark(section)
+      return compact.artifact
+    })
+    const fullInstruction = buildTableContextInstructionSummary({
+      tables: tablesRaw,
+      missing,
+      warnings,
+      ...(remaining !== undefined ? { remaining } : {}),
+      cachedCount: cachedIds.length,
+    })
+    const instruction = truncateText(fullInstruction, opts.instructionMax, TRUNCATED_MARKER)
+    if (instruction.length < fullInstruction.length) mark("instruction")
+    const summary: Record<string, unknown> = {
+      ok: true,
+      stage: typeof data.stage === "string" ? data.stage : "table_context",
+      ...(data.publishVersion !== undefined ? { publishVersion: data.publishVersion } : {}),
+      ...(data.datasource !== undefined ? { datasource: data.datasource } : {}),
+      tables: compactTables,
+      missing_table_ids: missing,
+      warnings,
+      ...(data.round !== undefined ? { round: data.round } : {}),
+      ...(attempt !== undefined ? { tableContextAttempt: attempt } : {}),
+      ...(maxAttempts !== undefined ? { maxTableContextAttempts: maxAttempts } : {}),
+      ...(remaining !== undefined ? { remaining } : {}),
+      cached_asset_ids: cachedIds,
+      instruction,
+    }
+    return { summary, sections }
+  }
+  const attachTruncated = (built: { summary: Record<string, unknown>; sections: string[] }) => {
+    if (built.sections.length > 0) {
+      built.summary.truncated = {
+        sections: built.sections,
+        hint: '完整表上下文可用 data_get_detail({kind:"table_artifact", asset_id, section?}) 按需获取（默认不调用）',
+      }
+    }
+    return built.summary
+  }
+  const budget = SUMMARY_BUDGETS.tableContext
+  let opts: { perTableBudget: number; instructionMax: number } = {
+    perTableBudget: SUMMARY_BUDGETS.tableArtifact,
+    instructionMax: TABLE_CONTEXT_INSTRUCTION_MAX_CHARS,
+  }
+  let summary = attachTruncated(build(opts))
+  const tightening = [4500, 3500, 2800, 2200, 1800, 1400, 1000, 700, 500]
+  for (const perTableBudget of tightening) {
+    if (jsonLength(summary) <= budget) break
+    opts = { ...opts, perTableBudget, instructionMax: Math.max(240, Math.min(opts.instructionMax, 700)) }
+    summary = attachTruncated(build(opts))
+  }
+  if (jsonLength(summary) > budget) {
+    opts = { perTableBudget: 350, instructionMax: 120 }
+    summary = attachTruncated(build(opts))
+  }
+  return renderJson(summary)
+}
+
 export function createTableContextTools(config?: Record<string, unknown>) {
   return [
     defineTool<Record<string, unknown>>({
@@ -186,6 +319,7 @@ export function createTableContextTools(config?: Record<string, unknown>) {
         },
         [],
       ),
+      render: renderTableContextSummary,
       concurrencySafe: false,
       execute: async (args, exec) => {
         const { state, runtime, gateway } = dataToolContext(config, exec.agent)

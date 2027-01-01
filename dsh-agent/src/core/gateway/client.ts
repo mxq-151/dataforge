@@ -421,7 +421,7 @@ export interface CorpusDryRunResponseVO {
 }
 
 /** 执行结果（success/failed/blocked 三种信封共用 data 形状）。 */
-interface SqlExecutionVO {
+export interface SqlExecutionVO {
   success?: boolean
   executionId?: string
   status?: string
@@ -888,6 +888,31 @@ export class SemspecClient {
       code,
       ...(env.message !== undefined ? { message: env.message } : env.msg !== undefined ? { message: env.msg } : {}),
       data: env.data as SqlExecutionVO,
+    }
+  }
+
+  /**
+   * 查询执行结果（GET /development/execution/result/{executionId}）：
+   * 返回 `Result<CodeExecutionResult>` 信封（业务码 200 为成功；非 200 保留 code/message 供调用方归一化）。
+   * 后端结果存储为内存实现，重启/多实例/淘汰后可能返回业务错误或空结果。
+   */
+  async getExecutionResult(executionId: string): Promise<{ code: number; message?: string; data?: SqlExecutionVO }> {
+    const path = `/development/execution/result/${encodeURIComponent(executionId)}`
+    const { status, ok, parsed } = await this.send(path, { method: "GET" })
+    const env = (parsed ?? {}) as Envelope<SqlExecutionVO>
+    if (!ok) {
+      throw new ToolFailure(
+        ErrCodes.SEMSPEC_BACKEND_ERROR,
+        `GET ${path} 失败：${env.message ?? env.msg ?? `HTTP ${status}`}`,
+        { details: { httpStatus: status, raw: parsed } },
+      )
+    }
+    const bizCode = typeof env.code === "number" ? env.code : typeof env.code === "string" ? Number(env.code) : 0
+    const code = Number.isFinite(bizCode) ? bizCode : 0
+    return {
+      code,
+      ...(env.message !== undefined ? { message: env.message } : env.msg !== undefined ? { message: env.msg } : {}),
+      ...(env.data !== undefined ? { data: env.data } : {}),
     }
   }
 }

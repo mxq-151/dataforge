@@ -29,10 +29,12 @@ import { ErrCodes, ToolFailure } from "../../shared/errors"
 import { requireSessionDatasource } from "./datasource"
 import { ok, presentValidationIssues } from "./presenters"
 import { dataToolContext } from "./tool-deps"
+import { asRecord, jsonLength, renderJson, SUMMARY_BUDGETS, type RenderPart } from "./summary"
 import {
   advanceRoundAfterValidationFailure,
   MAX_WORKFLOW_ROUNDS,
   rememberExecutedQuery,
+  rememberExecutionResult,
   type DataRunState,
 } from "./state"
 
@@ -288,13 +290,111 @@ const EXPECTATIONS_SCHEMA = {
   },
 }
 
+// ── 模型可见摘要（P1）：执行结果仅保留前 20 行 preview，完整 rows 旁路缓存供 data_get_detail 读取 ──
+
+const EXECUTION_PREVIEW_ROWS = 20
+
+function summarizeExecutionForModel(
+  executionRaw: unknown,
+  previewRows: number,
+): { summary: Record<string, unknown> | null; rowsTruncated: boolean } {
+  const execution = asRecord(executionRaw)
+  if (!execution) return { summary: null, rowsTruncated: false }
+  const rows = Array.isArray(execution.rows) ? execution.rows : undefined
+  const columns = Array.isArray(execution.columns) ? execution.columns.map(column => String(column)) : undefined
+  const shownRows = Math.max(0, previewRows)
+  const summary: Record<string, unknown> = {}
+  if (execution.executionId !== undefined) summary.executionId = execution.executionId
+  if (execution.success !== undefined) summary.success = execution.success
+  if (execution.status !== undefined) summary.status = execution.status
+  if (columns !== undefined) summary.columns = columns
+  if (rows !== undefined) {
+    summary.rows = rows.slice(0, shownRows)
+    summary.rowCount = rows.length
+  }
+  if (execution.affectedRows !== undefined) summary.affectedRows = execution.affectedRows
+  if (execution.errorMessage !== undefined) summary.errorMessage = execution.errorMessage
+  const rowsTruncated = Boolean(rows && rows.length > shownRows)
+  if (rowsTruncated) summary.truncated = { rows: true, previewRows: shownRows }
+  return { summary, rowsTruncated }
+}
+
+function compactValidationForSummary(value: unknown, trimAuxiliary: boolean): unknown {
+  const record = asRecord(value)
+  if (!record) return value
+  const out: Record<string, unknown> = {}
+  if (!trimAuxiliary) {
+    for (const [key, item] of Object.entries(record)) out[key] = item
+  } else {
+    const keepKeys = [
+      "verdict",
+      "publishVersion",
+      "analysisId",
+      "sqlHash",
+      "validationMode",
+      "metricCompliant",
+      "summary",
+      "issues",
+      "optimizedSql",
+      "storage_binding",
+      "storage_bindings",
+    ]
+    for (const key of keepKeys) {
+      if (record[key] !== undefined) out[key] = record[key]
+    }
+  }
+  if (out.passed === undefined) out.passed = true
+  return out
+}
+
+function buildRunSqlSummary(data: Record<string, unknown>, previewRows: number, trimValidation: boolean): Record<string, unknown> {
+  const executedSql = typeof data.executedSql === "string" ? data.executedSql : ""
+  const submittedSql = typeof data.submittedSql === "string" ? data.submittedSql : undefined
+  const optimizedSql = typeof data.optimizedSql === "string" && data.optimizedSql ? data.optimizedSql : undefined
+  const execution = summarizeExecutionForModel(data.execution, previewRows)
+  const dataOut: Record<string, unknown> = {
+    ok: true,
+    stage: typeof data.stage === "string" ? data.stage : "execute",
+    passed: true,
+    ...(data.datasource !== undefined ? { datasource: data.datasource } : {}),
+    ...(data.engineType !== undefined ? { engineType: data.engineType } : {}),
+    ...(data.publishVersion !== undefined ? { publishVersion: data.publishVersion } : {}),
+    ...(submittedSql !== undefined && submittedSql !== executedSql ? { submittedSql } : {}),
+    ...(executedSql ? { executedSql } : {}),
+    ...(data.sqlOptimized !== undefined ? { sqlOptimized: data.sqlOptimized } : {}),
+    ...(optimizedSql ? { optimizedSql } : {}),
+    ...(data.validationParams !== undefined ? { validationParams: data.validationParams } : {}),
+    ...(data.validation !== undefined ? { validation: compactValidationForSummary(data.validation, trimValidation) } : {}),
+    ...(execution.summary ? { execution: execution.summary } : {}),
+    ...(data.errorMessage !== undefined ? { errorMessage: data.errorMessage } : {}),
+    ...(data.nextAction !== undefined ? { nextAction: data.nextAction } : {}),
+  }
+  return { ok: true, data: dataOut }
+}
+
+function renderRunSqlSummary(_args: unknown, value: unknown): RenderPart[] {
+  const envelope = asRecord(value)
+  if (!envelope || envelope.ok !== true) return renderJson(value)
+  const data = asRecord(envelope.data)
+  if (!data) return renderJson(value)
+  const budget = SUMMARY_BUDGETS.runSql
+  let summary = buildRunSqlSummary(data, EXECUTION_PREVIEW_ROWS, false)
+  if (jsonLength(summary) <= budget) return renderJson(summary)
+  for (const preview of [10, 5, 2, 0]) {
+    summary = buildRunSqlSummary(data, preview, false)
+    if (jsonLength(summary) <= budget) return renderJson(summary)
+  }
+  summary = buildRunSqlSummary(data, 0, true)
+  return renderJson(summary)
+}
+
 export function createSqlTools(config?: Record<string, unknown>) {
   return [
     defineTool<Record<string, unknown>>({
       name: "data_run_sql",
       description: [
         "第 4 步（执行 SQL，内置校验门禁）：调用 /semspec/sql/validate 做校验门禁，verdict 为 PASS 或 PASS_WITH_WARNINGS 才执行；未通过时不执行并返回 verdict 与 issues（含 suggestion/patch）。",
-        "必须先调用 data_resolve_metrics（第 1 步）获取本轮 top_tables / top_table_artifact（必要时用 data_get_table_context 按需补充表上下文）与 publishVersion；SQL 只能使用已返回的表上下文（TableArtifact：fields / constraints / metrics / etl_sql / quality_sql）与 candidate_resources 返回过的表、字段、指标、清洗规则与约束。",
+        "必须先调用 data_resolve_metrics（第 1 步）获取本轮 top_tables / top_table_artifact（必要时用 data_get_table_context 按需补充表上下文）与 publishVersion；SQL 只能使用已返回的表上下文（TableArtifact：fields / constraints / metrics / etl_sql / quality_sql）与 candidate_resources 返回过的表、字段、指标、清洗规则与约束。写 SQL 前先阅读表上下文的 constraints.query_requirements / data_profile（分区过滤模板、时间覆盖范围等），优先落实其中的分区过滤模板，不要另写探查 SQL。",
         "查询 SQL 优化要求：必须带分区字段过滤（constraints.partition_field）；只查必要列、禁止 SELECT *；过滤条件尽早下推（先过滤后聚合/关联）；避免重复扫描同一大表与无关联条件的笛卡尔积；能用 metrics[].preferred_plan / metrics[].materialized_tables 的高层物化表时优先使用；CTE 尽量扁平，尽量不要多层嵌套 CTE，CTE 输出列必须显式别名。",
         "校验不再手动指定指标/清洗规则/业务过程等资产 ID：服务端按 SQL 表达式自动推断命中的标准指标（命中时自动关联该指标契约的清洗规则与业务过程校验）；未命中标准指标时自动按自定义查询收集适用的清洗规则与字段约束校验。",
         "可选 expectations：timeRange（时间范围，可传 time 槽位对应范围）；parameters（SQL 使用运行期变量时按键名绑定值，值为标量或标量数组）。工具会把实际提交的校验参数（validationParams）与校验结果（validation）一并返回并展示。",
@@ -309,6 +409,7 @@ export function createSqlTools(config?: Record<string, unknown>) {
         },
         ["sql"],
       ),
+      render: renderRunSqlSummary,
       concurrencySafe: false,
       execute: async (args, exec) => {
         const { state, gateway } = dataToolContext(config, exec.agent)
@@ -433,18 +534,41 @@ export function createSqlTools(config?: Record<string, unknown>) {
           }
         }
         const success = executionData.success !== false && executionData.status !== "FAILED"
+        const executionId = typeof executionData.executionId === "string" && executionData.executionId
+          ? executionData.executionId
+          : undefined
         if (success) {
           rememberExecutedQuery(exec.agent, {
             executedSql,
             submittedSql: sql,
-            ...(typeof executionData.executionId === "string" && executionData.executionId
-              ? { executionId: executionData.executionId }
-              : {}),
+            ...(executionId ? { executionId } : {}),
             ...(Array.isArray(executionData.columns)
               ? { columns: executionData.columns.map(column => String(column)) }
               : {}),
             datasource: selection.name,
           })
+        }
+        // 旁路缓存完整执行结果（模型摘要仅保留 preview；完整 rows 供 data_get_detail 按需分页读取）。
+        if (executionId) {
+          const columns = Array.isArray(executionData.columns)
+            ? executionData.columns.map(column => String(column))
+            : []
+          const rows = Array.isArray(executionData.rows)
+            ? executionData.rows.map(row => Array.isArray(row) ? [...row] : [row])
+            : []
+          if (Array.isArray(executionData.rows) || columns.length > 0) {
+            rememberExecutionResult(state, {
+              executionId,
+              columns,
+              rows,
+              sql: executedSql,
+              submittedSql: sql,
+              datasource: selection.name,
+              ...(typeof executionData.status === "string" ? { status: executionData.status } : {}),
+              success,
+              ...(executionData.errorMessage !== undefined ? { errorMessage: executionData.errorMessage } : {}),
+            })
+          }
         }
         return ok({
           ok: true,

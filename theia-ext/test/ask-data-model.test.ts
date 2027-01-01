@@ -6,7 +6,9 @@ import * as assert from 'node:assert/strict';
 import {
   askDataDashboardSignature,
   buildAskDataDashboard,
-  normalizeSqlText
+  collectAskDataPendingExecutions,
+  normalizeSqlText,
+  parseAskDataRunSqlExecution
 } from '../src/browser/dataforge/views/ask-data/ask-data-model';
 import {
   buildChartOption,
@@ -342,5 +344,225 @@ describe('智能问数看板：图表 option 与 KPI', () => {
       encoding: { value: 'avg_delivery_days', unit: '天' }
     };
     assert.deepEqual(resolveKpiValue(kpiView, data), { label: '平均配送天数', value: '12.8', unit: '天' });
+  });
+});
+
+const SUMMARY_COLUMNS = ['order_month', 'avg_delivery_days', 'late_delivery_rate'];
+const SUMMARY_PREVIEW_ROWS = [
+  ['2017-01', '12.8', '3.07'],
+  ['2017-02', '13.3', '3.21']
+];
+
+function runSummaryOutput(overrides: Record<string, unknown> = {}): string {
+  const { execution: executionOverrides, ...rest } = overrides;
+  return JSON.stringify({
+    ok: true,
+    data: {
+      ok: true,
+      stage: 'execute',
+      executedSql: SQL_TREND,
+      columns: SUMMARY_COLUMNS,
+      ...rest,
+      execution: {
+        success: true,
+        executionId: 'EXEC_SUMMARY',
+        status: 'SUCCESS',
+        columns: SUMMARY_COLUMNS,
+        rows: SUMMARY_PREVIEW_ROWS,
+        rowCount: 120,
+        truncated: { rows: true, previewRows: 2 },
+        ...((executionOverrides as Record<string, unknown>) ?? {})
+      }
+    }
+  });
+}
+
+describe('智能问数看板：data_run_sql 摘要与完整结果补拉', () => {
+  test('解析摘要 preview 并记录 rowCount/previewRowCount/truncated，同时收集待补拉 executionId', () => {
+    const dashboard = buildAskDataDashboard(
+      messages({
+        id: 'p-run',
+        tool: 'data_run_sql',
+        state: { status: 'completed', input: { sql: SQL_TREND }, output: runSummaryOutput() }
+      })
+    );
+    assert.ok(dashboard);
+    const data = dashboard.views[0].data;
+    assert.ok(data);
+    assert.equal(data.executionId, 'EXEC_SUMMARY');
+    assert.equal(data.columns.length, 3);
+    assert.deepEqual(data.rows, SUMMARY_PREVIEW_ROWS);
+    assert.equal(data.rowCount, 120);
+    assert.equal(data.previewRowCount, 2);
+    assert.equal(data.truncated, true);
+    assert.deepEqual(collectAskDataPendingExecutions(dashboard), [
+      { executionId: 'EXEC_SUMMARY', rowCount: 120, previewRowCount: 2 }
+    ]);
+  });
+
+  test('传入完整结果 map 后替换 preview 行并清除截断标记', () => {
+    const fullRows = Array.from({ length: 120 }, (_, index) => [
+      `2017-${String(index + 1).padStart(2, '0')}`,
+      String(index),
+      '1.0'
+    ]);
+    const fullResults = new Map([
+      ['EXEC_SUMMARY', { columns: SUMMARY_COLUMNS, rows: fullRows }]
+    ]);
+    const dashboard = buildAskDataDashboard(
+      messages({
+        id: 'p-run',
+        tool: 'data_run_sql',
+        state: { status: 'completed', input: { sql: SQL_TREND }, output: runSummaryOutput() }
+      }),
+      fullResults
+    );
+    assert.ok(dashboard);
+    const data = dashboard.views[0].data;
+    assert.ok(data);
+    assert.equal(data.rows.length, 120);
+    assert.equal(data.rows[119][0], '2017-120');
+    assert.equal(data.rowCount, 120);
+    assert.equal(data.previewRowCount, 2);
+    assert.equal(data.truncated, undefined);
+    assert.deepEqual(collectAskDataPendingExecutions(dashboard), []);
+  });
+
+  test('展示方案引用 executionId 时同样关联摘要 preview 并待补拉', () => {
+    const view = {
+      id: 'trend',
+      type: 'line',
+      title: '超时率趋势',
+      sql: SQL_TREND,
+      executionId: 'EXEC_SUMMARY',
+      layout: { x: 0, y: 0, w: 12, h: 6 },
+      encoding: { x: 'order_month', y: ['late_delivery_rate'] }
+    };
+    const dashboard = buildAskDataDashboard(
+      messages(
+        { id: 'p-run', tool: 'data_run_sql', state: { status: 'completed', input: { sql: SQL_TREND }, output: runSummaryOutput() } },
+        { id: 'p-present', tool: 'data_present_result', state: { status: 'completed', input: { views: [view] }, output: presentOutput([view]) } }
+      )
+    );
+    assert.ok(dashboard);
+    assert.equal(dashboard.views.length, 1);
+    assert.ok(dashboard.views[0].data);
+    assert.equal(dashboard.views[0].data.rows.length, 2);
+    assert.equal(dashboard.views[0].data.rowCount, 120);
+    assert.deepEqual(collectAskDataPendingExecutions(dashboard), [
+      { executionId: 'EXEC_SUMMARY', rowCount: 120, previewRowCount: 2 }
+    ]);
+  });
+
+  test('旧版完整输出（无 rowCount/truncated）保持兼容且不触发补拉', () => {
+    const dashboard = buildAskDataDashboard(
+      messages({
+        id: 'p-run',
+        tool: 'data_run_sql',
+        state: { status: 'completed', input: { sql: SQL_TREND }, output: runOutput() }
+      })
+    );
+    assert.ok(dashboard);
+    const data = dashboard.views[0].data;
+    assert.ok(data);
+    assert.equal(data.rows.length, 3);
+    assert.equal(data.rowCount, 3);
+    assert.equal(data.previewRowCount, 3);
+    assert.equal(data.truncated, undefined);
+    assert.deepEqual(collectAskDataPendingExecutions(dashboard), []);
+  });
+
+  test('parseAskDataRunSqlExecution 兼容 data.columns 回退、字符串 rowCount 与顶层 truncated', () => {
+    const summary = parseAskDataRunSqlExecution(
+      { executionId: 'EXEC_X', status: 'SUCCESS', rows: [['a']], rowCount: '5' },
+      { columns: ['c1'], truncated: { rows: true, previewRows: 1 } }
+    );
+    assert.ok(summary);
+    assert.equal(summary.executionId, 'EXEC_X');
+    assert.deepEqual(summary.columns, ['c1']);
+    assert.equal(summary.rowCount, 5);
+    assert.equal(summary.previewRowCount, 1);
+    assert.equal(summary.truncated, true);
+    assert.equal(parseAskDataRunSqlExecution(null), null);
+  });
+});
+
+describe('智能问数看板：data_present_result 摘要输出回退 input.views', () => {
+  const view = {
+    id: 'trend',
+    type: 'line',
+    title: '超时率趋势',
+    sql: SQL_TREND,
+    executionId: 'EXEC_TREND',
+    layout: { x: 0, y: 0, w: 12, h: 6 },
+    encoding: { x: 'order_month', y: ['late_delivery_rate'] }
+  };
+
+  test('输出摘要无 views 时回退 state.input.views 并保留标题', () => {
+    const dashboard = buildAskDataDashboard(
+      messages(
+        { id: 'p-run', tool: 'data_run_sql', state: { status: 'completed', input: { sql: SQL_TREND }, output: runOutput() } },
+        {
+          id: 'p-present',
+          tool: 'data_present_result',
+          state: {
+            status: 'completed',
+            input: { title: '配送时效趋势', views: [view] },
+            output: JSON.stringify({
+              ok: true,
+              data: { ok: true, stage: 'present', viewCount: 1, executionIds: ['EXEC_TREND'], warnings: [] }
+            })
+          }
+        }
+      )
+    );
+    assert.ok(dashboard);
+    assert.equal(dashboard.title, '配送时效趋势');
+    assert.equal(dashboard.views.length, 1);
+    assert.equal(dashboard.views[0].id, 'trend');
+    assert.ok(dashboard.views[0].data);
+    assert.equal(dashboard.views[0].data.rows.length, 3);
+  });
+
+  test('输出摘要 views 为空数组时仍回退 state.input.views', () => {
+    const dashboard = buildAskDataDashboard(
+      messages(
+        { id: 'p-run', tool: 'data_run_sql', state: { status: 'completed', input: { sql: SQL_TREND }, output: runOutput() } },
+        {
+          id: 'p-present',
+          tool: 'data_present_result',
+          state: {
+            status: 'completed',
+            input: { views: [view] },
+            output: JSON.stringify({ ok: true, data: { ok: true, stage: 'present', viewCount: 1, executionIds: ['EXEC_TREND'], views: [] } })
+          }
+        }
+      )
+    );
+    assert.ok(dashboard);
+    assert.equal(dashboard.views.length, 1);
+    assert.equal(dashboard.views[0].id, 'trend');
+    assert.ok(dashboard.views[0].data);
+  });
+
+  test('输出摘要与入参均无 views 时不产生展示方案（回退最新查询而非报错）', () => {
+    const dashboard = buildAskDataDashboard(
+      messages(
+        { id: 'p-run', tool: 'data_run_sql', state: { status: 'completed', input: { sql: SQL_TREND }, output: runOutput() } },
+        {
+          id: 'p-present',
+          tool: 'data_present_result',
+          state: {
+            status: 'completed',
+            input: {},
+            output: JSON.stringify({ ok: true, data: { ok: true, stage: 'present', viewCount: 0, executionIds: [] } })
+          }
+        }
+      )
+    );
+    assert.ok(dashboard);
+    assert.equal(dashboard.views.length, 1);
+    assert.equal(dashboard.views[0].id, 'latest-query');
+    assert.equal(dashboard.views[0].type, 'table');
   });
 });

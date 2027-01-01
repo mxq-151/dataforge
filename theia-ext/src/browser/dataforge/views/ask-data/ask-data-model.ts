@@ -57,6 +57,28 @@ export interface AskDataQueryResult {
   sqls: string[];
   columns: string[];
   rows: string[][];
+  /** 查询结果完整行数（摘要 execution.rowCount；缺省回退 rows.length，兼容旧完整输出） */
+  rowCount?: number;
+  /** 摘要 preview 行数（补拉完整结果后仍保留，用于判断是否被摘要截断） */
+  previewRowCount?: number;
+  /** 当前 rows 是否仅为摘要 preview（完整结果尚未加载或不可用） */
+  truncated?: boolean;
+}
+
+/** 按 executionId 缓存/补拉的完整查询结果。 */
+export interface AskDataExecutionResult {
+  columns: string[];
+  rows: string[][];
+}
+
+/** executionId → 完整查询结果（前端按需补拉后写入，供 buildAskDataDashboard 合并）。 */
+export type AskDataExecutionResults = ReadonlyMap<string, AskDataExecutionResult>;
+
+/** 看板中需要补拉完整结果的查询（摘要只返回了 preview）。 */
+export interface AskDataPendingExecution {
+  executionId: string;
+  rowCount: number;
+  previewRowCount: number;
 }
 
 export interface AskDataResolvedView extends AskDataViewSpec {
@@ -111,6 +133,14 @@ function stateOf(part: ToolPart): {
   };
 }
 
+/** 兼容 {ok,data} 信封与直接输出数据对象的摘要。 */
+function extractToolData(root: Record<string, unknown> | null): Record<string, unknown> | null {
+  const inner = asRecord(root?.data);
+  if (inner) return inner;
+  if (root && ('stage' in root || 'execution' in root || 'views' in root)) return root;
+  return null;
+}
+
 interface QueryEvent {
   kind: 'query';
   seq: number;
@@ -160,6 +190,84 @@ function toInt(value: unknown): number | null {
   if (typeof value === 'number' && Number.isFinite(value)) return Math.trunc(value);
   if (typeof value === 'string' && value.trim() !== '' && Number.isFinite(Number(value))) return Math.trunc(Number(value));
   return null;
+}
+
+function toNonNegativeInt(value: unknown): number | null {
+  if (typeof value === 'number' && Number.isFinite(value) && value >= 0) return Math.trunc(value);
+  if (typeof value === 'string' && value.trim() !== '' && Number.isFinite(Number(value)) && Number(value) >= 0) {
+    return Math.trunc(Number(value));
+  }
+  return null;
+}
+
+function normalizeRows(value: unknown): string[][] {
+  if (!Array.isArray(value)) return [];
+  return value
+    .filter((row): row is unknown[] => Array.isArray(row))
+    .map(row => row.map(cell => (cell === null || cell === undefined ? '' : String(cell))));
+}
+
+interface TruncationInfo {
+  truncated: boolean;
+  previewRows: number | null;
+}
+
+/** 解析摘要截断标记：布尔 true 或 {rows:true, previewRows?:number}。 */
+function parseTruncation(value: unknown): TruncationInfo {
+  if (value === true) return { truncated: true, previewRows: null };
+  const record = asRecord(value);
+  if (!record) return { truncated: false, previewRows: null };
+  return {
+    truncated: record.rows === true,
+    previewRows: toNonNegativeInt(record.previewRows) ?? toNonNegativeInt(record.preview_rows)
+  };
+}
+
+export interface AskDataRunSqlExecutionSummary {
+  executionId?: string;
+  columns: string[];
+  previewRows: string[][];
+  /** 完整行数（execution.rowCount / data.rowCount；缺省回退 preview 行数） */
+  rowCount: number;
+  previewRowCount: number;
+  /** 摘要是否只返回了 preview（truncated.rows=true 或 rowCount > preview 行数） */
+  truncated: boolean;
+}
+
+/**
+ * 解析 data_run_sql 的 execution 摘要（兼容旧版完整输出）：
+ * 旧格式无 rowCount/truncated 时 rowCount 回退为 rows.length 且 truncated=false。
+ */
+export function parseAskDataRunSqlExecution(
+  execution: unknown,
+  data?: Record<string, unknown> | null
+): AskDataRunSqlExecutionSummary | null {
+  const record = asRecord(execution);
+  if (!record) return null;
+  const rawExecutionColumns = record.columns;
+  const executionColumns = Array.isArray(rawExecutionColumns) ? rawExecutionColumns.map(column => String(column)) : [];
+  const rawDataColumns = data?.columns;
+  const dataColumns = Array.isArray(rawDataColumns) ? rawDataColumns.map(column => String(column)) : [];
+  const columns = executionColumns.length > 0 ? executionColumns : dataColumns;
+  const previewRows = normalizeRows(record.rows);
+  const previewRowCount = previewRows.length;
+  const rowCountMeta = toNonNegativeInt(record.rowCount) ?? toNonNegativeInt(data?.rowCount);
+  const rowCount = rowCountMeta ?? previewRowCount;
+  const truncated =
+    parseTruncation(record.truncated).truncated ||
+    parseTruncation(data?.truncated).truncated ||
+    rowCount > previewRowCount;
+  const executionIdCandidate = record.executionId ?? data?.executionId;
+  const executionId =
+    typeof executionIdCandidate === 'string' && executionIdCandidate.trim() ? executionIdCandidate.trim() : undefined;
+  return {
+    ...(executionId ? { executionId } : {}),
+    columns,
+    previewRows,
+    rowCount,
+    previewRowCount,
+    truncated
+  };
 }
 
 function normalizeLayout(value: unknown): AskDataLayout | null {
@@ -235,7 +343,7 @@ function normalizeViewSpecs(rawViews: unknown[]): AskDataViewSpec[] {
   return placed;
 }
 
-function collectEvents(messages: MessageEntry[]): DashboardEvent[] {
+function collectEvents(messages: MessageEntry[], executionResults?: AskDataExecutionResults): DashboardEvent[] {
   const events: DashboardEvent[] = [];
   let seq = 0;
   for (const message of messages) {
@@ -247,7 +355,7 @@ function collectEvents(messages: MessageEntry[]): DashboardEvent[] {
       const partId = toolPart.id || `${toolPart.messageID ?? message.info?.id ?? 'part'}-${seq}`;
       if (tool === 'data_run_sql' || tool === 'data-run-sql') {
         const root = parseJsonRecord(state.output);
-        const data = asRecord(root?.data);
+        const data = extractToolData(root);
         const execution = asRecord(data?.execution);
         if (!data || data.ok === false || !execution) {
           seq += 1;
@@ -257,12 +365,8 @@ function collectEvents(messages: MessageEntry[]): DashboardEvent[] {
           seq += 1;
           continue;
         }
-        const columns = Array.isArray(execution.columns) ? execution.columns.map(column => String(column)) : [];
-        const rowsRaw = Array.isArray(execution.rows) ? execution.rows : [];
-        const rows = rowsRaw
-          .filter((row): row is unknown[] => Array.isArray(row))
-          .map(row => row.map(cell => (cell === null || cell === undefined ? '' : String(cell))));
-        if (columns.length === 0) {
+        const summary = parseAskDataRunSqlExecution(execution, data);
+        if (!summary || summary.columns.length === 0) {
           seq += 1;
           continue;
         }
@@ -270,20 +374,31 @@ function collectEvents(messages: MessageEntry[]): DashboardEvent[] {
         for (const candidate of [data.executedSql, data.submittedSql, data.optimizedSql, state.input.sql]) {
           if (typeof candidate === 'string' && candidate.trim() && !sqls.includes(candidate)) sqls.push(candidate);
         }
-        const executionIdCandidate = execution.executionId ?? data.executionId;
-        const executionId =
-          typeof executionIdCandidate === 'string' && executionIdCandidate.trim()
-            ? executionIdCandidate.trim()
-            : undefined;
+        // 摘要输出只有 preview 行；若已按 executionId 补拉完整结果则替换 rows/columns。
+        const full = summary.executionId ? executionResults?.get(summary.executionId) : undefined;
+        const fullColumns = full ? full.columns.map(column => String(column)) : [];
+        let columns = summary.columns;
+        let rows = summary.previewRows;
+        let rowCount = summary.rowCount;
+        let truncated = summary.truncated;
+        if (full && fullColumns.length > 0) {
+          columns = fullColumns;
+          rows = full.rows;
+          rowCount = Math.max(summary.rowCount, full.rows.length);
+          truncated = rows.length < rowCount;
+        }
         events.push({
           kind: 'query',
           seq,
           partId,
           query: {
-            ...(executionId ? { executionId } : {}),
+            ...(summary.executionId ? { executionId: summary.executionId } : {}),
             sqls,
             columns,
-            rows
+            rows,
+            rowCount,
+            previewRowCount: summary.previewRowCount,
+            ...(truncated ? { truncated: true } : {})
           }
         });
         seq += 1;
@@ -296,10 +411,19 @@ function collectEvents(messages: MessageEntry[]): DashboardEvent[] {
           continue;
         }
         const root = parseJsonRecord(state.output);
-        const data = asRecord(root?.data);
-        const outputViews = Array.isArray(data?.views) ? data.views : undefined;
-        const inputViews = Array.isArray(state.input.views) ? state.input.views : undefined;
-        const rawViews = outputViews ?? inputViews;
+        const data = extractToolData(root);
+        const outputViewsRaw = data?.views;
+        const outputViews = Array.isArray(outputViewsRaw) ? outputViewsRaw : undefined;
+        const inputViewsRaw = state.input.views;
+        const inputViews = Array.isArray(inputViewsRaw) ? inputViewsRaw : undefined;
+        // 摘要输出可能不再回显 views（只有 viewCount/executionIds），回退到工具入参 views；
+        // 输出 views 为空数组时同样回退，避免误判为无展示方案。
+        const rawViews =
+          outputViews && outputViews.length > 0
+            ? outputViews
+            : inputViews && inputViews.length > 0
+              ? inputViews
+              : undefined;
         if (!rawViews || rawViews.length === 0) {
           seq += 1;
           continue;
@@ -357,8 +481,11 @@ export function askDataDashboardSignature(messages: MessageEntry[] | undefined |
  * 规则：取最后一条完成的展示方案；若其后又有更新的成功查询（智能体未提交新方案），
  * 回退为最新查询结果的表格展示。没有任何可用结果时返回 null。
  */
-export function buildAskDataDashboard(messages: MessageEntry[] | undefined | null): AskDataDashboard | null {
-  const events = collectEvents(messages ?? []);
+export function buildAskDataDashboard(
+  messages: MessageEntry[] | undefined | null,
+  executionResults?: AskDataExecutionResults
+): AskDataDashboard | null {
+  const events = collectEvents(messages ?? [], executionResults);
   const queries = events.filter((event): event is QueryEvent => event.kind === 'query');
   const presentations = events.filter((event): event is PresentEvent => event.kind === 'present');
   const lastPresentation = presentations.at(-1);
@@ -392,4 +519,29 @@ export function buildAskDataDashboard(messages: MessageEntry[] | undefined | nul
   }
 
   return null;
+}
+
+/**
+ * 从看板视图收集需要补拉完整结果的 executionId：
+ * 摘要截断（truncated.rows=true）或完整行数大于 preview 行数，且存在 executionId。
+ */
+export function collectAskDataPendingExecutions(
+  dashboard: AskDataDashboard | null | undefined
+): AskDataPendingExecution[] {
+  const pending: AskDataPendingExecution[] = [];
+  const seen = new Set<string>();
+  for (const view of dashboard?.views ?? []) {
+    const data = view.data;
+    if (!data) continue;
+    const executionId = data.executionId ?? view.executionId;
+    if (!executionId || seen.has(executionId)) continue;
+    const rowCount = data.rowCount ?? data.rows.length;
+    const previewRowCount = data.previewRowCount ?? data.rows.length;
+    // data.truncated 在解析摘要时已包含 rowCount > preview 行的判断；完整结果合并后 rows 已补齐，
+    // 此时 truncated=false 且 rowCount 不再大于 rows.length，不再触发补拉。
+    if (!data.truncated && rowCount <= data.rows.length) continue;
+    seen.add(executionId);
+    pending.push({ executionId, rowCount, previewRowCount });
+  }
+  return pending;
 }

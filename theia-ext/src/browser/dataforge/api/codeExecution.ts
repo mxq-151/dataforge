@@ -232,7 +232,7 @@ export const submitCodeWithJar = async (
   return res.json();
 };
 
-const getExecutionResult = async (
+export const getExecutionResult = async (
   executionId: string,
   signal?: AbortSignal,
   extraHeaders?: Record<string, string>

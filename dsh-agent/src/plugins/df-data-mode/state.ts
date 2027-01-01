@@ -2,6 +2,7 @@ import { agentSessionId, type AgentLike } from "../../sdk/execution"
 import { sessionContextForAgent } from "../../sdk/session-context"
 import { onSessionRelease } from "../../sdk/session-lifecycle"
 import { resolveDiscoveredPublishVersion, resolveRequestedPublishVersion } from "../../sdk/publish-version"
+import { ErrCodes, ToolFailure } from "../../shared/errors"
 import type { SessionRuntime } from "../../runtime/session-runtime"
 import type {
   AskDataCandidateResourceVO,
@@ -20,6 +21,12 @@ export const MAX_WORKFLOW_ROUNDS = 3
 export const MAX_TABLE_CONTEXT_CALLS = 2
 /** 单轮累计表上下文上限（含 top-1 内嵌表）。 */
 export const MAX_TABLES_PER_ROUND = 3
+/** 单轮按需明细读取（data_get_detail）上限。 */
+export const MAX_DETAIL_CALLS_PER_ROUND = 2
+/** 同一会话按需明细读取（data_get_detail）累计上限。 */
+export const MAX_DETAIL_CALLS_PER_SESSION = 6
+/** 每会话旁路缓存的执行结果条数上限。 */
+export const MAX_CACHED_EXECUTION_RESULTS = 10
 
 export interface ResolutionSnapshot {
   publishVersion: number
@@ -76,6 +83,26 @@ export interface DataRunState {
   exhausted: boolean
   /** 会话内钉定的发布版。 */
   pinnedPublishVersion?: number
+  /** 执行结果旁路缓存（executionId → 完整结果；供 data_get_detail execution_rows 读取）。 */
+  executionResults: Map<string, ExecutionResultRecord>
+  /** 当前轮 data_get_detail 调用次数。 */
+  detailCallsInRound: number
+  /** 当前会话 data_get_detail 累计调用次数。 */
+  detailCallsInSession: number
+}
+
+/** data_run_sql 执行结果旁路缓存记录（完整 rows，供按需分页读取）。 */
+export interface ExecutionResultRecord {
+  executionId: string
+  columns: string[]
+  rows: unknown[][]
+  sql?: string
+  submittedSql?: string
+  datasource?: string
+  status?: string
+  success?: boolean
+  errorMessage?: string | null
+  at: number
 }
 
 /** 每次成功检索后的表上下文基线：仅含 top-1 内嵌 artifact（若有），计数与缺失/告警清零。 */
@@ -168,12 +195,53 @@ function stateKey(agent?: AgentLike): string {
   return `agent:${agentSessionId(agent) ?? "local"}`
 }
 
+/** 旁路登记一条执行结果（供 data_get_detail execution_rows 按需分页读取）；超出会话容量时淘汰最旧记录。 */
+export function rememberExecutionResult(
+  state: DataRunState,
+  record: Omit<ExecutionResultRecord, "at">,
+): void {
+  if (!record.executionId) return
+  state.executionResults.delete(record.executionId)
+  state.executionResults.set(record.executionId, { ...record, at: Date.now() })
+  while (state.executionResults.size > MAX_CACHED_EXECUTION_RESULTS) {
+    const oldest = state.executionResults.keys().next().value as string | undefined
+    if (oldest === undefined) break
+    state.executionResults.delete(oldest)
+  }
+}
+
+export function findExecutionResult(state: DataRunState, executionId: string): ExecutionResultRecord | undefined {
+  return state.executionResults.get(executionId)
+}
+
+/** data_get_detail 调用限额检查与计数（单轮 2 次、会话累计 6 次；超限返回 E_DETAIL_LIMIT）。 */
+export function beginDetailCall(state: DataRunState): { round: number; session: number } {
+  if (state.detailCallsInRound >= MAX_DETAIL_CALLS_PER_ROUND) {
+    throw new ToolFailure(
+      ErrCodes.E_DETAIL_LIMIT,
+      `E_DETAIL_LIMIT: 单轮最多调用 data_get_detail ${MAX_DETAIL_CALLS_PER_ROUND} 次（当前轮已用 ${state.detailCallsInRound} 次），不得重试；请基于已有摘要与证据继续`,
+    )
+  }
+  if (state.detailCallsInSession >= MAX_DETAIL_CALLS_PER_SESSION) {
+    throw new ToolFailure(
+      ErrCodes.E_DETAIL_LIMIT,
+      `E_DETAIL_LIMIT: 同一会话累计最多调用 data_get_detail ${MAX_DETAIL_CALLS_PER_SESSION} 次（已用 ${state.detailCallsInSession} 次），不得重试`,
+    )
+  }
+  state.detailCallsInRound += 1
+  state.detailCallsInSession += 1
+  return { round: state.detailCallsInRound, session: state.detailCallsInSession }
+}
+
 function blankState(turnId: string, contextVersion?: number): DataRunState {
   return {
     turnId,
     round: 1,
     resolveAttempts: 0,
     exhausted: false,
+    executionResults: new Map(),
+    detailCallsInRound: 0,
+    detailCallsInSession: 0,
     ...(contextVersion !== undefined ? { pinnedPublishVersion: contextVersion } : {}),
   }
 }
@@ -196,6 +264,7 @@ export function dataState(agent?: AgentLike): DataRunState {
     existing.tableContext = undefined
     existing.validation = undefined
     existing.exhausted = false
+    existing.detailCallsInRound = 0
     if (context?.publishVersion !== undefined) existing.pinnedPublishVersion = context.publishVersion
   }
   return existing
@@ -241,6 +310,7 @@ export function rememberDiscoveredVersion(
  */
 export function advanceRoundAfterValidationFailure(state: DataRunState): { exhausted: boolean; nextRound: number } {
   if (state.tableContext) state.tableContext.calls = 0
+  state.detailCallsInRound = 0
   if (state.round >= MAX_WORKFLOW_ROUNDS) {
     state.exhausted = true
     state.validation = undefined

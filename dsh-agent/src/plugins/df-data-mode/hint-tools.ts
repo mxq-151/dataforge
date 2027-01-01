@@ -11,9 +11,11 @@ import { ErrCodes, ToolFailure } from "../../shared/errors"
 import { ok } from "./presenters"
 import { dataToolContext } from "./tool-deps"
 import { rememberDiscoveredVersion, requestedVersion } from "./state"
+import { asRecord, jsonLength, renderJson, SUMMARY_BUDGETS, truncateText, type RenderPart } from "./summary"
 
 const MAX_KEYWORDS = 16
 const MAX_KEYWORD_CODE_POINTS = 64
+const MAX_RELATED_WORDS_IN_SUMMARY = 30
 
 /** 与后端一致：trim、去空、去重（保留首次出现顺序），校验数量与单项长度。 */
 function normalizeKeywords(value: unknown): string[] {
@@ -44,6 +46,58 @@ function normalizeKeywords(value: unknown): string[] {
   return out
 }
 
+// ── 模型可见摘要（P1）：related_words 保留 Top 30 并加截断标记；canonical 仍返回完整列表 ──
+
+function renderHintsSummary(_args: unknown, value: unknown): RenderPart[] {
+  const envelope = asRecord(value)
+  if (!envelope || envelope.ok !== true) return renderJson(value)
+  const data = asRecord(envelope.data)
+  if (!data) return renderJson(value)
+  const keywords = Array.isArray(data.keywords) ? data.keywords : []
+  const relatedAll = Array.isArray(data.related_words)
+    ? data.related_words.filter((word): word is string => typeof word === "string")
+    : []
+  const warnings = Array.isArray(data.warnings) ? data.warnings : []
+  const fullNextAction = typeof data.nextAction === "string" ? data.nextAction : undefined
+  const build = (count: number, nextAction?: string): Record<string, unknown> => {
+    const shown = relatedAll.slice(0, count)
+    const truncated = shown.length < relatedAll.length
+    return {
+      ok: true,
+      stage: typeof data.stage === "string" ? data.stage : "hints",
+      ...(data.publishVersion !== undefined ? { publishVersion: data.publishVersion } : {}),
+      keywords,
+      related_words: shown,
+      ...(truncated
+        ? {
+            related_words_total: relatedAll.length,
+            truncated: { sections: ["related_words"], total: relatedAll.length },
+          }
+        : {}),
+      warnings,
+      ...(nextAction !== undefined ? { nextAction } : {}),
+    }
+  }
+  const budget = SUMMARY_BUDGETS.hints
+  let limit = Math.min(MAX_RELATED_WORDS_IN_SUMMARY, relatedAll.length)
+  let summary = build(limit, fullNextAction)
+  if (jsonLength(summary) <= budget) return renderJson(summary)
+  for (const candidate of [Math.min(20, relatedAll.length), Math.min(10, relatedAll.length), 5, 0]) {
+    limit = candidate
+    summary = build(limit, fullNextAction)
+    if (jsonLength(summary) <= budget) return renderJson(summary)
+  }
+  if (fullNextAction !== undefined) {
+    for (const cap of [240, 120, 60]) {
+      summary = build(limit, truncateText(fullNextAction, cap))
+      if (jsonLength(summary) <= budget) return renderJson(summary)
+    }
+    summary = build(limit, undefined)
+  }
+  if (jsonLength(summary) > budget) summary = build(0, undefined)
+  return renderJson(summary)
+}
+
 export function createHintTools(config?: Record<string, unknown>) {
   return [
     defineTool<Record<string, unknown>>({
@@ -66,6 +120,7 @@ export function createHintTools(config?: Record<string, unknown>) {
         },
         ["keywords"],
       ),
+      render: renderHintsSummary,
       concurrencySafe: false,
       execute: async (args, exec) => {
         const { state, runtime, gateway } = dataToolContext(config, exec.agent)
