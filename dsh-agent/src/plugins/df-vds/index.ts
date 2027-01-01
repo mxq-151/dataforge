@@ -8,6 +8,7 @@ import type { DshContext, DshPlugin } from "../../sdk/types"
 import { canExecuteCode, canExecuteDocs, isCodeAgent, isDocsAgent } from "../../sdk/mode"
 import { sessionConfig, sessionEventLog, sessionStore, setRuntimeEventContext } from "../../runtime/session-runtime"
 import { hasDataForgeRuntime, requireSession, sessionContextForAgent } from "../../sdk/session-context"
+import { installModeToolRestrictions, isManagedTool } from "../../sdk/tool-visibility"
 import { ToolFailure } from "../../shared/errors"
 import { assertSafeWorkspaceDirectory, isCodeArtifactPath, resolveInsideWorkspace } from "../../shared/workspace-paths"
 import { deriveDependenciesForFile } from "../../core/code/dependencies"
@@ -558,13 +559,7 @@ const TASK_PROFILE_PROMPT = {
   },
 }
 
-const MANAGED_TOOL_PREFIXES = ["df-", "vds_", "docs_", "code_", "onto_", "data_", "sandbox_", "semspec_", "compile_", "struct_", "watcher_", "orchestrator_", "analyzer_", "workspace_"]
-
-/** data_* 为 df-data-mode 注册的受管工具（data-agent/data 模式），与 vds 前缀、df 前缀同等放行；
- * 其执行层仍由 requiresMode="data" 复查，不会泄漏到 docs/code/onto 会话。 */
-export function isManagedTool(name: string): boolean {
-  return MANAGED_TOOL_PREFIXES.some((prefix) => name.startsWith(prefix))
-}
+export { isManagedTool } from "../../sdk/tool-visibility"
 
 /** 模式白名单（01/02 §1 硬约束的物理隔离点）：
  * docs 模式无代码工具；code 模式物理无 markdown 文档读取/写入工具。 */
@@ -577,6 +572,8 @@ export function apply(ctx: DshContext, config?: Record<string, unknown>): void {
   const systemPrompt = typeof ctx.get === "function" ? ctx.get("systemPrompt") : ctx.systemPrompt
   ;(systemPrompt as { section(input: typeof TASK_PROFILE_PROMPT): void } | undefined)?.section(TASK_PROFILE_PROMPT)
   setRuntimeEventContext(ctx)
+  // 真实 DSH 忽略 tools.register 的 when 选项；按绑定模式在 agent 作用域隐藏未授权工具 schema。
+  installModeToolRestrictions(ctx)
   const store = sessionStore(config)
   const log = sessionEventLog(config)
   if (typeof ctx.provide === "function") {
