@@ -315,7 +315,7 @@ function buildInstruction(input: {
       "执行说明：data_run_sql 内置校验门禁（先调用 /semspec/sql/validate，verdict 为 PASS / PASS_WITH_WARNINGS 才执行），只需提交 sql 与可选 expectations（时间范围、运行期变量绑定参数等），不要传指标/清洗规则/业务过程等资产 ID；服务端按 SQL 表达式自动推断命中的标准指标并自动关联清洗规则与业务过程，未命中标准指标时自动按自定义查询收集适用的清洗规则校验；工具会返回 validationParams（校验参数）与 validation（校验结果）；若返回 optimizedSql 且与提交 SQL 不同，必须强制使用优化后的 SQL（executedSql / optimizedSql），不得再使用提交校验的原始 SQL。",
     )
     parts.push(
-      "选层按 ADS → DWS → DIM → ODS 优先级（智能问数禁止访问 DWD 层，检索/表上下文/校验门禁均会阻断 DWD）；判断依据为 layer、table（库.表）前缀、metrics[].materialized_tables / preferred_plan.table / fallback_table；高层无法满足时必须完成降层证明并优先使用能覆盖口径与维度/时间/过滤的层。",
+      "选层按 ADS → DWS → DIM → DWD 优先级（智能问数禁止访问 ODS 层，检索/表上下文/校验门禁均会阻断 ODS）；判断依据为 layer、table（库.表）前缀、metrics[].materialized_tables / preferred_plan.table / fallback_table；高层无法满足时必须完成降层证明并优先使用能覆盖口径与维度/时间/过滤的层。",
     )
   }
   parts.push(
