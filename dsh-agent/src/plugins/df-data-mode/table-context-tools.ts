@@ -7,7 +7,7 @@
  * - 选用 top-1 表时直接使用检索内嵌的 top_table_artifact，禁止再调用本工具；
  * - 单轮最多调用 2 次（MAX_TABLE_CONTEXT_CALLS）、累计最多 3 张表（MAX_TABLES_PER_ROUND，含 top-1）；
  *   超限返回 E_TABLE_CONTEXT_LIMIT，不发起 HTTP；
- * - table_asset_ids 传 top_tables[].asset_id；tables 传 `库.表` 限定名（不支持裸表名）；两者可混传，合并去重 1–10 张；
+ * - table_asset_ids 传 top_tables[].asset_id 或 top_tables[].related_tables[].asset_id；tables 传 `库.表` 限定名（不支持裸表名）；两者可混传，合并去重 1–10 张；
  * - 换轮（校验失败进入下一轮）时 calls 归零、已拉取的 artifacts 保留；每次新的 data_resolve_metrics 整体重置。
  */
 import type {
@@ -132,6 +132,9 @@ function buildTableContextInstruction(input: {
       "多子问题检索：每个子问题分别调用 data_resolve_metrics 得到各自的 top_table_artifact；新的检索会重置当前轮表上下文快照（仅保留最新 top-1），需要此前检索的其他表时按 asset_id 或 库.表 在此补取（仍受单轮 2 次 / 累计 3 张表限制）；生成 SQL 时综合各子问题检索到的表上下文用 JOIN / CTE 组合。",
     )
     parts.push(
+      "关联表使用：检索响应 top_tables[].related_tables 带出的一跳可关联表（含维度表）只有摘要与 join_keys 线索，不含表上下文；使用其字段前必须先在本工具按 asset_id 或 库.表 拉取表上下文，并在拉取到的 fields / constraints / etl_sql 中核对连接键、方向与语义（血缘关系无 join_keys），不得凭空编造关联条件。",
+    )
+    parts.push(
       "查询 SQL 优化（硬性）：必须带分区字段过滤（constraints.partition_field）；只查必要列、禁止 SELECT *（含 t.*）；过滤条件尽早下推（先过滤后聚合/关联）；避免重复扫描同一大表与无关联条件的笛卡尔积；能用 metrics[].preferred_plan / metrics[].materialized_tables 的高层物化表时优先使用；CTE 尽量扁平，尽量不要多层嵌套 CTE，CTE 输出列必须显式别名；优化不得省略业务限定词或改变口径。",
     )
   } else {
@@ -163,18 +166,18 @@ export function createTableContextTools(config?: Record<string, unknown>) {
     defineTool<Record<string, unknown>>({
       name: "data_get_table_context",
       description: [
-        "第 2 步（按需补充表上下文）：当选用 top_tables 第 2 张及以后的表，或需要依据 etl_sql / metrics[].materialized_tables / metrics[].fallback_table 中的 `库.表` 拉取上游表 / 物化目标表 / 回退表时，调用 POST /semspec/ask-data/table-context，返回 TableArtifact（fields / etl_sql / quality_sql / constraints / metrics）与 missing_table_ids / warnings。",
+        "第 2 步（按需补充表上下文）：当选用 top_tables 第 2 张及以后的表、top_tables[].related_tables 带出的可关联表（含维度表），或需要依据 etl_sql / metrics[].materialized_tables / metrics[].fallback_table 中的 `库.表` 拉取上游表 / 物化目标表 / 回退表时，调用 POST /semspec/ask-data/table-context，返回 TableArtifact（fields / etl_sql / quality_sql / constraints / metrics）与 missing_table_ids / warnings。",
         "选用 top-1 表时直接使用 data_resolve_metrics 响应内嵌的 top_table_artifact，禁止再调用本工具；top_table_artifact 为 null 时才需要对本工具拉取 top-1。",
         "复合问题拆成多个子问题分别检索时，各子问题返回的 top_table_artifact 均保留；新检索会重置当前轮表上下文快照（仅保留最新 top-1），需要此前检索的其他表时在此按 asset_id / 库.表 补取。",
         `单轮最多调用 ${MAX_TABLE_CONTEXT_CALLS} 次、累计最多 ${MAX_TABLES_PER_ROUND} 张表（含 top-1）；超限返回 E_TABLE_CONTEXT_LIMIT，不得重试。`,
-        "table_asset_ids 传 top_tables[].asset_id；tables 传 `库.表` 限定名（不支持裸表名）；两者可混传，合并去重后 1–10 张。",
+        "table_asset_ids 传 top_tables[].asset_id 或 top_tables[].related_tables[].asset_id；tables 传 `库.表` 限定名（不支持裸表名）；两者可混传，合并去重后 1–10 张。",
         "publish_version 由会话钉定版本自动注入，不需要传。",
       ].join("\n"),
       parameters: objSchema(
         {
           table_asset_ids: {
             ...arrayOf(str),
-            description: "表资产 ID 列表（来自 top_tables[].asset_id，如 table:hive/olist_dws/dws_olist_order_d）；每项 ≤ 256 字符",
+            description: "表资产 ID 列表（来自 top_tables[].asset_id 或 top_tables[].related_tables[].asset_id，如 table:hive/olist_dws/dws_olist_order_d）；每项 ≤ 256 字符",
           },
           tables: {
             ...arrayOf(str),

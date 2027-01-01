@@ -4,7 +4,7 @@
  * 标准问数流程（contract_version = v3）：
  * 1) data_resolve_metrics → POST /semspec/ask-data/search
  *    请求 {question?, keywords, time?, top_k_tables?, publish_version?}；
- *    返回 top_tables（6 键摘要）、candidate_resources（含 name）、
+ *    返回 top_tables（7 键摘要，含 related_tables 可关联表）、candidate_resources（含 name）、
  *    top_table_artifact（排名第 1 张表的 TableArtifact，可能为 null）与 warnings；
  * 2) 按需 data_get_table_context → POST /semspec/ask-data/table-context
  *    仅对 top-1 之外的表 / 上游表 / 物化目标表 / 回退表拉取 TableArtifact（单轮最多 2 次、累计最多 3 张表）；
@@ -43,15 +43,16 @@ const DATA_SYSTEM_PROMPT = `# 角色
    - time：时间条件对象 {range_text, start, end, grain, basis}：start/end 为 yyyy-MM-dd 且 start<=end；按日/按月趋势填 day/month，否则 none；basis 记录时间口径（如“订单下单时间”）。time 不参与关键词匹配，只用于生成 SQL 时选择时间范围与时间字段。
    - top_k_tables 建议 5（取值 1–10，缺省 5）；同一轮最多 3 次检索，每次成功检索会覆盖本轮旧 Top 表与表上下文快照并清空旧校验结论；若结果不符合需求，调整 keywords/time/question 后重试。
    - 复合/多步问题先按「复合问题拆分检索（硬性）」拆成子问题，再对每个子问题分别调用 data_resolve_metrics，不要把全部业务词合并成一次检索。
-   - 响应：publish_version、top_tables[{asset_id, table（库.表）, layer, comment, score, matched_keywords}]（仅摘要，不含完整表上下文）、candidate_resources[{asset_id, asset_type, name, matched_keywords}]（诊断命中来源）、top_table_artifact（排名第 1 张表的 TableArtifact：fields / etl_sql / quality_sql / constraints / metrics，可能为 null）、warnings。top_tables 已按表 boost 得分降序。
+   - 响应：publish_version、top_tables[{asset_id, table（库.表）, layer, comment, score, matched_keywords, related_tables}]（仅摘要，不含完整表上下文；related_tables 为与当前 Top 表一跳可关联的表，每项 {asset_id, table, layer, table_kind, comment, relation_types, join_keys}：relation_types 取 foreign_key / lineage，join_keys 为 [{local_fields, related_fields}]，local_fields 属当前 Top 表、related_fields 属关联表，仅外键关系提供、血缘关系为 []，含维度表且已按数据权限与禁访分层过滤）、candidate_resources[{asset_id, asset_type, name, matched_keywords}]（诊断命中来源）、top_table_artifact（排名第 1 张表的 TableArtifact：fields / etl_sql / quality_sql / constraints / metrics，可能为 null）、warnings。top_tables 已按表 boost 得分降序。
 2. **按需补充表上下文（data_get_table_context）**：只对尚未内嵌的表调用 POST /semspec/ask-data/table-context（请求体 {table_asset_ids?, tables?, publish_version?}），返回 TableArtifact（fields / etl_sql / quality_sql / constraints / metrics）与 missing_table_ids / warnings。
    - 选用 top-1 表：直接使用 top_table_artifact（含 fields / etl_sql / quality_sql / constraints / metrics），**不再调用** data_get_table_context；
    - top_tables 非空但 top_table_artifact 为 null（服务端关闭内嵌或异常）：对要用的表调用 data_get_table_context({table_asset_ids:[该表 asset_id]})；
    - 选用 top_tables 第 2 张及以后的表：调用 data_get_table_context({table_asset_ids:[该表 asset_id]})；
+   - 使用某张 Top 表的 related_tables 带出的可关联表（含维度表）：先按 related_tables 判断关系（relation_types 与 join_keys），需要其表上下文时调用 data_get_table_context（table_asset_ids 传其 asset_id，或 tables 传其 库.表），仍受单轮 2 次 / 累计 3 张表限制；related_tables 仅用于发现可关联表与连接键，不含表上下文，未拉取前不得引用其字段；join_keys 仅外键关系提供，血缘关系（lineage）需在拉取到的表上下文 fields / constraints / etl_sql 中核对连接键，落 JOIN 前必须在表上下文中确认连接键、方向与语义，不得凭空编造关联条件；
    - 需要 etl_sql 中的上游表 / metrics[].materialized_tables / metrics[].fallback_table 的上下文时：调用 data_get_table_context({tables:["库.表"]})（不支持裸表名）；table_asset_ids 与 tables 可混传，合并去重后 1–10 张；
    - 单轮最多额外调用 2 次、累计最多 3 张表（含 top-1）；超过上限工具返回 E_TABLE_CONTEXT_LIMIT，不得重试；未调用 data_resolve_metrics 直接调用会返回 E_RESOLVE_REQUIRED；
    - missing_table_ids 非空：不得使用这些表，并向用户说明哪些表不存在/无权访问（用业务语言，不暴露 table: 前缀等内部形态；asset_id 可换成业务上可理解的表名，若无法给出业务名，概括为「部分关联表不可用」）；不要原样重复提交导致死循环。
-3. **选表、核对口径并生成 SQL**：只依据已获得的表上下文（top_table_artifact 或 data_get_table_context 返回的 tables[]）与 candidate_resources 选表、核对口径并生成只读 SQL；复合问题需综合各子问题检索到的表上下文（见「复合问题拆分检索（硬性）」）。
+3. **选表、核对口径并生成 SQL**：只依据已获得的表上下文（top_table_artifact 或 data_get_table_context 返回的 tables[]）与 candidate_resources 选表、核对口径并生成只读 SQL（top_tables[].related_tables 仅作可关联表与连接键线索，引用其表前必须先拉取表上下文）；复合问题需综合各子问题检索到的表上下文（见「复合问题拆分检索（硬性）」）。
    - 表上下文（TableArtifact）阅读顺序：fields（列名/类型/注释）→ constraints（primary_key / unique_keys / partition_field）→ metrics[]（code / name / unit / related_by / time / drillable_dimensions / required_cleaning / materialized_tables / preferred_plan / fallback_table / formula / from_fields）→ etl_sql（关注 @entity / @layer / @metric / @metric-time / @cleaning 锚点与注释，理解加工逻辑与口径）→ quality_sql[]（@quality 锚点）。
    - 口径以结构化字段为准：指标口径、时间绑定（time.field / role / grain / timezone / boundary / required_filter）、可下钻维度（drillable_dimensions）、必填清洗（required_cleaning）、物化优先与回退（preferred_plan / fallback_table / formula / from_fields / materialized_tables）以 metrics[] 为准；主键、唯一键、分区字段以 constraints 为准。
    - 指标未物化在本表（preferred_plan 为 null）时：可基于本表按 formula + from_fields 现算，或拉取 materialized_tables 中的物化表（层级更高，按 ADS → DWS → DIM → DWD 优先级，禁止访问 ODS 层）查询其 preferred_plan 物化列；本表已物化（preferred_plan 非空）时 formula 恒为 null，公式读本表 etl_sql 对应 @metric 锚点；fallback_table 为回退表。
@@ -97,11 +98,11 @@ const DATA_SYSTEM_PROMPT = `# 角色
 在满足用户需求（指标口径、统计粒度、维度、过滤条件、时间范围与已返回证据）且不改变业务含义的前提下，选择分析数据源时严格按以下先后顺序，优先使用更高层、更贴近最终结果的数据：
 1. **ADS（应用层）**：优先使用 ADS 应用结果表；当指标口径、粒度、维度、时间与过滤均被已返回表上下文的 layer、fields / constraints / metrics 覆盖时直接查询。
 2. **DWS（汇总层）**：ADS 无可用表，或 ADS 无法覆盖所需粒度、维度、时间、过滤时，使用 DWS 汇总表。
-3. **DIM（维度层）**：需要一致性维度属性、维度分组或维度过滤时，使用已返回的 DIM 维度表并按已返回的主外键/关联关系关联；DIM 用于维度补充，不改变主数据源选取顺序。
+3. **DIM（维度层）**：需要一致性维度属性、维度分组或维度过滤时，使用已返回的 DIM 维度表（含 top_tables[].related_tables 带出并按需拉取表上下文的维度表）并按已返回的主外键/关联关系（related_tables[].join_keys 或表上下文中核对后的字段）关联；DIM 用于维度补充，不改变主数据源选取顺序。
 4. **DWD（明细层）**：仅当以上各层均无法满足需求、用户明确要求分析明细数据，或仅返回 DWD 证据时，才使用 DWD。
 **禁止访问 ODS 层（硬性）**：智能问数不允许访问 ODS 原始层数据。ODS 不在可选分层内，检索与表上下文已过滤 ODS 层表；不得查询、关联或引用任何 ODS 表，不得以「回退 ODS」作为降层方案，也不得因高层无法满足需求而访问 ODS。若仅凭 ADS/DWS/DIM/DWD 无法满足需求，必须用业务语言向用户说明当前可用数据层缺少所需口径或粒度支撑，并请用户调整问题范围或确认口径，不得生成访问 ODS 的 SQL。
 执行要求：
-- 层级判定以已返回证据为准：优先查看 top_tables 的 layer、table（库.表）前缀，以及 metrics[].materialized_tables / preferred_plan.table / fallback_table；未返回或无法判定层级时不得臆测。
+- 层级判定以已返回证据为准：优先查看 top_tables 的 layer、table（库.表）前缀、related_tables 的 layer / table_kind，以及 metrics[].materialized_tables / preferred_plan.table / fallback_table；未返回或无法判定层级时不得臆测。
 - 严格按 ADS → DWS → DIM → DWD 顺序逐层判断：高层可满足需求时不得跳过高层直接查询 DWD；高层无法满足时按顺序回退到第一个能满足需求且证据完整的层（ODS 禁止访问，不在回退范围内）。
 - 不得为了使用更高层而省略业务限定词、放宽过滤、改变统计粒度或指标口径；高层缺少所需维度/时间/过滤支持，或聚合层口径与本轮指标定义/表上下文不一致时，必须回退到能满足需求的下一层（仅限 ADS/DWS/DIM/DWD）。
 - 同一指标返回多个 materialized_tables 或候选表时，优先选择层级更高且覆盖本次维度/时间/过滤能力的表（ADS 优先于 DWS）；若 metrics[] 的 preferred_plan / time / drillable_dimensions 明确不支持本次需求，属于有据的能力缺口，可按既有规则回退到下一可用层（ADS/DWS/DIM/DWD），不得回退 ODS；不得未核对 metrics[] 支持范围就直接回退。

@@ -1,20 +1,23 @@
 /**
  * 问数语义规约资源检索（第 1 步）：把用户问题拆成最小粒度关键词组，提交
- * `POST /semspec/ask-data/search`（contract_version = v3），获取 Top 表摘要、候选资源、
- * 排名第 1 表的表上下文（top_table_artifact）与 warnings。
+ * `POST /semspec/ask-data/search`（contract_version = v3），获取 Top 表摘要（含可关联表）、
+ * 候选资源、排名第 1 表的表上下文（top_table_artifact）与 warnings。
  *
  * 契约见 dataforge-server docs/contracts/askdata-search-v3.schema.json 与 askdata-table-context-v3.schema.json：
  * - 请求 `{question?, keywords, time?, top_k_tables?, publish_version?}`；
  * - keywords 为关键词组数组，每组是最小词数组（如 [["评分"],["订单","占比"],["下单","时间"]]）；
  *   时间词放 time，不进入 keywords；单字词必须与同组其他词组合；
- * - 响应 `{contract_version:"v3", publish_version, top_tables[6 键摘要], candidate_resources[4 键],
- *   top_table_artifact(TableArtifact|null), warnings[]}`；
- * - 选用 top-1 表直接使用 top_table_artifact，不调用 data_get_table_context；其余表按需调用 data_get_table_context；
+ * - 响应 `{contract_version:"v3", publish_version, top_tables[7 键摘要：asset_id/table/layer/comment/score/matched_keywords/related_tables],
+ *   related_tables[7 键 RelatedTable：asset_id/table/layer/table_kind/comment/relation_types/join_keys] + JoinKeyView{local_fields,related_fields}],
+ *   candidate_resources[4 键], top_table_artifact(TableArtifact|null), warnings[]}`；
+ * - 选用 top-1 表直接使用 top_table_artifact，不调用 data_get_table_context；其余表（含 related_tables）按需调用 data_get_table_context；
  * - 同一轮最多调用 3 次（调整 keywords/question/time 重试），每次成功检索都会清空本轮旧表上下文与校验结果。
  */
 import { defineTool, arrayOf, num, objSchema, str } from "../../sdk/define-tool"
 import type {
   AskDataCandidateResourceVO,
+  AskDataJoinKeyVO,
+  AskDataRelatedTableVO,
   AskDataSearchRequestVO,
   AskDataSearchResponseVO,
   AskDataTableSummaryVO,
@@ -42,6 +45,7 @@ const MAX_TERM_LENGTH = 64
 const MAX_TOP_K_TABLES = 10
 const DEFAULT_TOP_K_TABLES = 5
 const MAX_QUESTION_LENGTH = 512
+const MAX_RELATED_TABLES_IN_INSTRUCTION = 8
 const TIME_GRAINS = new Set(["day", "month", "none"])
 const DATE_PATTERN = /^\d{4}-\d{2}-\d{2}$/
 
@@ -165,7 +169,44 @@ function stringList(value: unknown): string[] {
   return value.filter((item): item is string => typeof item === "string")
 }
 
-/** 解析 Top 表摘要（6 键扁平结构，不再内嵌完整表上下文）。 */
+function parseJoinKeys(value: unknown): AskDataJoinKeyVO[] {
+  if (!Array.isArray(value)) return []
+  const out: AskDataJoinKeyVO[] = []
+  for (const item of value) {
+    const record = asRecord(item)
+    if (!record) continue
+    out.push({
+      local_fields: stringList(record.local_fields),
+      related_fields: stringList(record.related_fields),
+    })
+  }
+  return out
+}
+
+/** 解析可关联表（7 键）；缺少 related_tables（旧后端）或非法项时宽容忽略。 */
+function parseRelatedTables(value: unknown): AskDataRelatedTableVO[] {
+  if (!Array.isArray(value)) return []
+  const out: AskDataRelatedTableVO[] = []
+  for (const item of value) {
+    const record = asRecord(item)
+    if (!record || typeof record.asset_id !== "string" || !record.asset_id.trim()) continue
+    const relationTypes = stringList(record.relation_types)
+      .map(text => text.trim())
+      .filter((text, index, list) => text.length > 0 && list.indexOf(text) === index)
+    out.push({
+      asset_id: record.asset_id.trim(),
+      table: typeof record.table === "string" ? record.table : "",
+      layer: typeof record.layer === "string" ? record.layer : null,
+      table_kind: typeof record.table_kind === "string" ? record.table_kind : null,
+      comment: typeof record.comment === "string" ? record.comment : null,
+      relation_types: relationTypes,
+      join_keys: parseJoinKeys(record.join_keys),
+    })
+  }
+  return out
+}
+
+/** 解析 Top 表摘要（7 键扁平结构，不再内嵌完整表上下文；related_tables 为一跳可关联表）。 */
 function parseTopTables(value: unknown): AskDataTableSummaryVO[] {
   if (!Array.isArray(value)) return []
   const out: AskDataTableSummaryVO[] = []
@@ -179,6 +220,7 @@ function parseTopTables(value: unknown): AskDataTableSummaryVO[] {
       comment: typeof record.comment === "string" ? record.comment : null,
       score: typeof record.score === "number" && Number.isFinite(record.score) ? record.score : 0,
       matched_keywords: stringList(record.matched_keywords),
+      related_tables: parseRelatedTables(record.related_tables),
     })
   }
   return out
@@ -230,6 +272,16 @@ function tableLabel(table: AskDataTableSummaryVO): string {
   return `${table.asset_id}${name}${layer}`
 }
 
+function formatRelatedTable(related: AskDataRelatedTableVO): string {
+  const layer = related.layer ? ` [${String(related.layer).toUpperCase()}]` : ""
+  const kind = related.table_kind ? ` ${related.table_kind}` : ""
+  const types = related.relation_types.length ? related.relation_types.join("+") : "unknown"
+  const joins = related.join_keys
+    .map(key => `${key.local_fields.join(",") || "?"}→${key.related_fields.join(",") || "?"}`)
+    .join(" | ")
+  return `${related.asset_id}（${related.table || "未知表名"}${layer}${kind}，relation_types=${types}${joins ? `，join_keys=[${joins}]` : ""}）`
+}
+
 function buildInstruction(input: {
   topTables: AskDataTableSummaryVO[]
   candidateResources: AskDataCandidateResourceVO[]
@@ -257,12 +309,29 @@ function buildInstruction(input: {
         const matched = item.matched_keywords.length
           ? `，matched_keywords=[${item.matched_keywords.join("、")}]`
           : ""
-        return `${index + 1}) score=${item.score}，table=${tableLabel(item)}${matched}`
+        const related = item.related_tables.length
+          ? `，related_tables=${item.related_tables.length} 张`
+          : ""
+        return `${index + 1}) score=${item.score}，table=${tableLabel(item)}${matched}${related}`
       })
       .join("；")
     parts.push(
-      `已返回 ${topTables.length} 张 Top 表（按 boost 得分降序）：${tableSummaries}。top_tables 仅含摘要（asset_id / table / layer / comment / score / matched_keywords），完整表上下文为 TableArtifact（fields / etl_sql / quality_sql / constraints / metrics）。`,
+      `已返回 ${topTables.length} 张 Top 表（按 boost 得分降序）：${tableSummaries}。top_tables 仅含摘要（asset_id / table / layer / comment / score / matched_keywords / related_tables），完整表上下文为 TableArtifact（fields / etl_sql / quality_sql / constraints / metrics）。`,
     )
+    const relatedLines: string[] = []
+    for (const item of topTables.slice(0, 5)) {
+      if (item.related_tables.length === 0) continue
+      const shown = item.related_tables.slice(0, MAX_RELATED_TABLES_IN_INSTRUCTION)
+      const more = item.related_tables.length > shown.length
+        ? `；等共 ${item.related_tables.length} 张（完整列表见该表 top_tables[].related_tables）`
+        : ""
+      relatedLines.push(`${tableLabel(item)} → ${shown.map(formatRelatedTable).join("；")}${more}`)
+    }
+    if (relatedLines.length > 0) {
+      parts.push(
+        `各 Top 表的一跳可关联表（related_tables，含维度表，已按数据权限与禁访分层过滤）：${relatedLines.join("；")}。related_tables 仅用于发现可关联表与连接键，不含表上下文：需要使用其中某张表时，调用 data_get_table_context（table_asset_ids 传其 asset_id，或 tables 传其 库.表），仍受单轮 ${MAX_TABLE_CONTEXT_CALLS} 次 / 累计 ${MAX_TABLES_PER_ROUND} 张表（含 top-1）限制；join_keys（local_fields 属当前 Top 表、related_fields 属关联表）仅 foreign_key 关系提供，血缘关系（lineage）的 join_keys 为空，落 JOIN 前必须在已拉取的表上下文（fields / constraints / etl_sql）中核对连接键、方向与语义，不得凭空编造关联条件，也不得在未拉取表上下文时引用其字段。`,
+      )
+    }
     if (topTableArtifact) {
       parts.push(
         "排名第 1 张表的完整表上下文已内嵌在 top_table_artifact：选用 top-1 表时直接使用 top_table_artifact，禁止再调用 data_get_table_context 拉取 top-1。",
@@ -273,7 +342,7 @@ function buildInstruction(input: {
       )
     }
     parts.push(
-      `选用 top_tables 第 2 张及以后的表，或需要 etl_sql 中的上游表 / metrics[].materialized_tables 目标表 / metrics[].fallback_table 回退表的上下文时，调用 data_get_table_context（table_asset_ids 传 top_tables[].asset_id；tables 传 \`库.表\` 限定名，不支持裸表名；两者可混传）；单轮最多额外调用 ${MAX_TABLE_CONTEXT_CALLS} 次、累计最多 ${MAX_TABLES_PER_ROUND} 张表（含 top-1），超过上限返回 E_TABLE_CONTEXT_LIMIT，不得重试。`,
+      `选用 top_tables 第 2 张及以后的表、或使用相关表的 related_tables 带出的可关联表（含维度表）时，调用 data_get_table_context（table_asset_ids 传 top_tables[].asset_id 或 top_tables[].related_tables[].asset_id；tables 传 \`库.表\` 限定名，不支持裸表名；两者可混传），或需要 etl_sql 中的上游表 / metrics[].materialized_tables 目标表 / metrics[].fallback_table 回退表的上下文时同样调用；单轮最多额外调用 ${MAX_TABLE_CONTEXT_CALLS} 次、累计最多 ${MAX_TABLES_PER_ROUND} 张表（含 top-1），超过上限返回 E_TABLE_CONTEXT_LIMIT，不得重试。`,
     )
     parts.push(
       "复合/多步问题拆分检索（硬性）：若问题包含多个独立业务子问题或阶段（如「某指标排名前 N 的实体」+「每个实体在某维度下某指标最高的成员及该指标值」），必须拆成子问题逐个调用 data_resolve_metrics，每次只带该子问题的 keywords/question/time，不要把全部业务词合并成一次检索（合并检索往往只能命中低层明细表）；每次检索返回的 top_tables 与 top_table_artifact 都保留用于后续选表，新的检索会重置当前轮表上下文快照，需要此前检索的其他表时用 data_get_table_context 补取；单轮最多 3 次检索，按子问题数量规划（2 个子问题用 2 次，保留 1 次调整重试）。",
@@ -331,7 +400,8 @@ export function createResolveTools(config?: Record<string, unknown>) {
     defineTool<Record<string, unknown>>({
       name: "data_resolve_metrics",
       description: [
-        "第 1 步（关键词检索语义规约资源 + Top 表摘要 + top-1 表上下文）：把用户问题拆成最小粒度关键词组 keywords（与可选 question、time），提交 POST /semspec/ask-data/search（请求体 {question?, keywords, time?, top_k_tables?, publish_version?}），返回 top_tables（6 键摘要：asset_id / table / layer / comment / score / matched_keywords）、candidate_resources（含 name）、top_table_artifact（排名第 1 张表的 TableArtifact：fields / etl_sql / quality_sql / constraints / metrics，可能为 null）与 warnings。",
+        "第 1 步（关键词检索语义规约资源 + Top 表摘要 + top-1 表上下文）：把用户问题拆成最小粒度关键词组 keywords（与可选 question、time），提交 POST /semspec/ask-data/search（请求体 {question?, keywords, time?, top_k_tables?, publish_version?}），返回 top_tables（7 键摘要：asset_id / table / layer / comment / score / matched_keywords / related_tables）、candidate_resources（含 name）、top_table_artifact（排名第 1 张表的 TableArtifact：fields / etl_sql / quality_sql / constraints / metrics，可能为 null）与 warnings。",
+        "related_tables 为各 Top 表一跳可关联表（含维度表），每项 7 键：asset_id / table / layer / table_kind / comment / relation_types（foreign_key / lineage）/ join_keys（[{local_fields, related_fields}]，仅外键关系提供，local_fields 属当前 Top 表、related_fields 属关联表；血缘关系为 []）；受数据权限与禁访分层过滤；无则 []。需要使用 related_tables 中的表时调用 data_get_table_context（table_asset_ids 传其 asset_id 或 tables 传其 库.表），仍受单轮 2 次 / 累计 3 张表限制；related_tables 不含表上下文，不得未拉取上下文就引用其字段，join 条件须在表上下文中核对，不得凭空编造。",
         "keywords 生成规则（必须遵守）：keywords 为关键词组数组，每组是最小词数组（每组 1–8 个最小词，最多 16 组）：单业务词如 [\"支付方式\"]、[\"评分\"]；组合业务短语拆成最小词并用邻近匹配，如 有效订单 → [\"有效\",\"订单\"]、客户所在州 → [\"客户\",\"州\"]、订单占比 → [\"订单\",\"占比\"]、下单时间 → [\"下单\",\"时间\"]；剔除时间词（2018下半年、按月等放 time）、泛词（数据/指标/查询/统计/明细/信息/表/字段等）、停用词与纯标点；单字词（如“州”）不能单独成组，必须与同组其他词组合；不要输出 query_slots，也不要输出 assetId。",
         "time 为可选时间条件 {range_text, start, end, grain, basis}：start/end 为 yyyy-MM-dd 且 start<=end，grain ∈ day/month/none；basis 记录时间口径（如“订单下单时间”）。time 不参与关键词匹配，供生成 SQL 时选择时间范围与时间字段。",
         "top_k_tables 取值 1–10（建议 5，缺省 5）；同一轮最多调用 3 次，每次成功检索会覆盖本轮旧 Top 表与表上下文快照并清空旧校验结论；若结果不符合需求，可调整 keywords/time/question 后重试。",

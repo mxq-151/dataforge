@@ -27,7 +27,7 @@ export interface ResolutionSnapshot {
   keywords: string[][]
   /** 本轮提交的时间条件（不参与检索匹配，供生成 SQL 时使用）。 */
   time?: AskDataTimeVO
-  /** Top 表摘要（6 键，已按 boost 得分降序）。 */
+  /** Top 表摘要（7 键，含 related_tables 可关联表，已按 boost 得分降序）。 */
   topTables: AskDataTableSummaryVO[]
   /** 候选资源（诊断命中来源）。 */
   candidateResources: AskDataCandidateResourceVO[]

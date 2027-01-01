@@ -36,8 +36,10 @@ const NO_DATASOURCE_ID = "sess-no-datasource"
 
 const DWS_TABLE_ID = "table:hive/olist_dws/dws_olist_order_d"
 const DWD_TABLE_ID = "table:hive/olist_dwd/dwd_olist_order_item_fact_d"
+const DIM_TABLE_ID = "table:hive/olist_dim/dim_olist_product"
 const DWS_TABLE = "olist_dws.dws_olist_order_d"
 const DWD_TABLE = "olist_dwd.dwd_olist_order_item_fact_d"
+const DIM_TABLE = "olist_dim.dim_olist_product"
 const METRIC_ID = "metric:olist_m10_item_qty"
 const CLEAN_ID = "cleaning:hive/olist_dwd/dwd_olist_order_item_fact_d/rs_olist/v1/cln_amount_invalid_nullify"
 
@@ -151,6 +153,15 @@ function searchResponse(overrides: Record<string, unknown> = {}): Record<string,
       comment: top.comment,
       score: 3,
       matched_keywords: ["有效 订单"],
+      related_tables: [{
+        asset_id: DIM_TABLE_ID,
+        table: DIM_TABLE,
+        layer: "dim",
+        table_kind: "dim",
+        comment: "商品维表",
+        relation_types: ["foreign_key"],
+        join_keys: [{ local_fields: ["product_id"], related_fields: ["product_id"] }],
+      }],
     }],
     candidate_resources: [
       { asset_id: METRIC_ID, asset_type: "metric", name: "商品件数", matched_keywords: ["有效 订单"] },
@@ -436,7 +447,6 @@ describe("data-agent 输出约束与提示词", () => {
       "plans_on_table",
       "cleaning_rules",
       "quality_rules",
-      "lineage",
       "physical_table",
       "allowed_group_by",
       "covered_predicate_ids",
@@ -446,6 +456,9 @@ describe("data-agent 输出约束与提示词", () => {
     ]) {
       expect(prompt, legacy).not.toContain(legacy)
     }
+    expect(prompt).toContain("related_tables")
+    expect(prompt).toContain("relation_types")
+    expect(prompt).toContain("join_keys")
     expect(prompt).not.toContain("decision.mode=metric")
     expect(prompt).not.toContain("decision.mode=adhoc")
     expect(prompt).not.toContain("decision.mode=clarify")
@@ -486,6 +499,15 @@ describe("data_resolve_metrics（关键词检索 → Top 表摘要 + top-1 表�
       comment: "订单汇总表",
       score: 3,
       matched_keywords: ["有效 订单"],
+      related_tables: [{
+        asset_id: DIM_TABLE_ID,
+        table: DIM_TABLE,
+        layer: "dim",
+        table_kind: "dim",
+        comment: "商品维表",
+        relation_types: ["foreign_key"],
+        join_keys: [{ local_fields: ["product_id"], related_fields: ["product_id"] }],
+      }],
     })
     expect(result.data?.candidate_resources).toEqual([
       { asset_id: METRIC_ID, asset_type: "metric", name: "商品件数", matched_keywords: ["有效 订单"] },
@@ -505,6 +527,11 @@ describe("data_resolve_metrics（关键词检索 → Top 表摘要 + top-1 表�
     expect(String(result.data?.instruction)).toContain("复合/多步问题拆分检索（硬性）")
     expect(String(result.data?.instruction)).toContain("不要把全部业务词合并成一次检索")
     expect(String(result.data?.instruction)).toContain("新的检索会重置当前轮表上下文快照")
+    expect(String(result.data?.instruction)).toContain("各 Top 表的一跳可关联表（related_tables")
+    expect(String(result.data?.instruction)).toContain(DIM_TABLE_ID)
+    expect(String(result.data?.instruction)).toContain("relation_types=foreign_key")
+    expect(String(result.data?.instruction)).toContain("join_keys=[product_id→product_id]")
+    expect(String(result.data?.instruction)).toContain("不得在未拉取表上下文时引用其字段")
     expect(calls.some(call => call.url.includes("/semspec/ask-data/table-context"))).toBe(false)
 
     const snapshot = dataState(agentFor(ACP_ID) as never).resolution
@@ -937,7 +964,7 @@ describe("data_get_table_context（按需补充表上下文）", () => {
     expect(dataState(agentFor(ACP_ID) as never).tableContext?.calls).toBe(1)
   })
 
-  it("响应契约夹具守卫：TableArtifact 11 键 / MetricConstraintView 12 键 / SearchResponse 6 键 / 表上下文响应 5 键", () => {
+  it("响应契约夹具守卫：TableArtifact 11 键 / MetricConstraintView 12 键 / SearchResponse 6 键 / TableSummary 7 键（含 RelatedTable 7 键 / JoinKeyView 2 键）", () => {
     const sample = artifact()
     expect(Object.keys(sample).sort()).toEqual([
       "asset_id", "comment", "constraints", "engine", "etl_sql", "fields", "layer", "metrics", "quality_sql", "table", "table_kind",
@@ -952,12 +979,89 @@ describe("data_get_table_context（按需补充表上下文）", () => {
     expect(Object.keys(sample.constraints as Record<string, unknown>).sort()).toEqual([
       "primary_key", "unique_keys", "partition_field",
     ].sort())
-    expect(Object.keys(searchResponse()).sort()).toEqual([
+    const response = searchResponse()
+    expect(Object.keys(response).sort()).toEqual([
       "contract_version", "publish_version", "top_tables", "candidate_resources", "top_table_artifact", "warnings",
+    ].sort())
+    const summary = (response.top_tables as Array<Record<string, unknown>>)[0]
+    expect(Object.keys(summary).sort()).toEqual([
+      "asset_id", "table", "layer", "comment", "score", "matched_keywords", "related_tables",
+    ].sort())
+    const related = (summary.related_tables as Array<Record<string, unknown>>)[0]
+    expect(Object.keys(related).sort()).toEqual([
+      "asset_id", "table", "layer", "table_kind", "comment", "relation_types", "join_keys",
+    ].sort())
+    expect(Object.keys((related.join_keys as Array<Record<string, unknown>>)[0]).sort()).toEqual([
+      "local_fields", "related_fields",
     ].sort())
     expect(Object.keys(tableContextResponse()).sort()).toEqual([
       "contract_version", "publish_version", "tables", "missing_table_ids", "warnings",
     ].sort())
+  })
+
+  it("related_tables 解析：血缘关系保留空 join_keys、非法项跳过；旧后端缺 related_tables 时回落为空数组", async () => {
+    const lineageOnly = searchResponse({
+      top_tables: [{
+        asset_id: DWS_TABLE_ID,
+        table: DWS_TABLE,
+        layer: "dws",
+        comment: "订单汇总表",
+        score: 3,
+        matched_keywords: [],
+        related_tables: [
+          { asset_id: "  ", table: "bad" },
+          {
+            asset_id: DWD_TABLE_ID,
+            table: DWD_TABLE,
+            layer: "dwd",
+            table_kind: "fact",
+            comment: null,
+            relation_types: ["lineage"],
+            join_keys: [],
+          },
+          {
+            asset_id: DIM_TABLE_ID,
+            table: DIM_TABLE,
+            layer: "dim",
+            table_kind: "dim",
+            comment: "商品维表",
+            relation_types: ["foreign_key", "lineage", "foreign_key"],
+            join_keys: [{ local_fields: ["product_id"], related_fields: ["product_id"] }],
+          },
+        ],
+      }],
+    })
+    const resolved = await resolveOnce(agentFor(ACP_ID), lineageOnly)
+    const topTables = resolved.data?.top_tables as Array<Record<string, unknown>>
+    const related = topTables[0].related_tables as Array<Record<string, unknown>>
+    expect(related).toHaveLength(2)
+    expect(related[0]).toEqual({
+      asset_id: DWD_TABLE_ID,
+      table: DWD_TABLE,
+      layer: "dwd",
+      table_kind: "fact",
+      comment: null,
+      relation_types: ["lineage"],
+      join_keys: [],
+    })
+    expect(related[1].relation_types).toEqual(["foreign_key", "lineage"])
+    expect(related[1].join_keys).toEqual([{ local_fields: ["product_id"], related_fields: ["product_id"] }])
+    expect(String(resolved.data?.instruction)).toContain("血缘关系（lineage）的 join_keys 为空")
+
+    const legacy = searchResponse({
+      top_tables: [{
+        asset_id: DWS_TABLE_ID,
+        table: DWS_TABLE,
+        layer: "dws",
+        comment: "订单汇总表",
+        score: 3,
+        matched_keywords: ["有效 订单"],
+      }],
+    })
+    const legacyResolved = await resolveOnce(agentFor(ACP_ID), legacy)
+    const legacyTop = (legacyResolved.data?.top_tables as Array<Record<string, unknown>>)[0]
+    expect(legacyTop.related_tables).toEqual([])
+    expect(String(legacyResolved.data?.instruction)).not.toContain("各 Top 表的一跳可关联表")
   })
 
   it("工具返回体不做二次裁剪：top_table_artifact / tables[] 原样直出", async () => {

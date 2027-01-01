@@ -81,6 +81,7 @@ function searchBody(publishVersion = 77) {
       comment: "订单事实表",
       score: 2,
       matched_keywords: ["成交总额"],
+      related_tables: [],
     }],
     candidate_resources: [{
       asset_id: METRIC_ID,

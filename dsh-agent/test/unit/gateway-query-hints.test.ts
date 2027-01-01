@@ -59,6 +59,15 @@ describe("SemspecClient.searchAskData", () => {
         comment: "订单事实",
         score: 3,
         matched_keywords: ["成交总额"],
+        related_tables: [{
+          asset_id: "table:hive/olist_dim/dim_olist_customer",
+          table: "olist_dim.dim_olist_customer",
+          layer: "dim",
+          table_kind: "dim",
+          comment: "客户维表",
+          relation_types: ["foreign_key"],
+          join_keys: [{ local_fields: ["customer_id"], related_fields: ["customer_id"] }],
+        }],
       }],
       candidate_resources: [{
         asset_id: "metric:demo",
@@ -98,6 +107,15 @@ describe("SemspecClient.searchAskData", () => {
     expect(result.contract_version).toBe("v3")
     expect(result.top_tables[0].score).toBe(3)
     expect(result.top_tables[0].asset_id).toBe("table:hive/olist_dwd/dwd_olist_order_fact_d")
+    expect(result.top_tables[0].related_tables).toEqual([{
+      asset_id: "table:hive/olist_dim/dim_olist_customer",
+      table: "olist_dim.dim_olist_customer",
+      layer: "dim",
+      table_kind: "dim",
+      comment: "客户维表",
+      relation_types: ["foreign_key"],
+      join_keys: [{ local_fields: ["customer_id"], related_fields: ["customer_id"] }],
+    }])
     expect(result.top_table_artifact?.asset_id).toBe("table:hive/olist_dwd/dwd_olist_order_fact_d")
     expect(result.candidate_resources[0].name).toBe("成交总额")
   })

@@ -191,6 +191,13 @@ describe.skipIf(!enabled || !token)("真实后端端到端：data-agent 问数 v
       expect(typeof table.table).toBe("string")
       expect(table.table).toContain(".")
       expect(Array.isArray(table.matched_keywords)).toBe(true)
+      expect(Array.isArray(table.related_tables)).toBe(true)
+      for (const related of table.related_tables as Array<Record<string, unknown>>) {
+        expect(typeof related.asset_id).toBe("string")
+        expect(typeof related.table).toBe("string")
+        expect(Array.isArray(related.relation_types)).toBe(true)
+        expect(Array.isArray(related.join_keys)).toBe(true)
+      }
       expect(table).not.toHaveProperty("table_name")
     }
     const artifact = result.data?.top_table_artifact as Record<string, unknown>

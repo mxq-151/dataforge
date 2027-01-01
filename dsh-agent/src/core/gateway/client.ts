@@ -51,8 +51,8 @@ type ClientEnvelope<T> = { code: number; message?: string; data: T }
 // ── 问数检索 / 表上下文（contract_version = v3，AskDataController）──
 // 契约见 dataforge-server docs/contracts/askdata-search-v3.schema.json 与
 // askdata-table-context-v3.schema.json：
-// 关键词正则检索 → 候选资源 → 表 boost → Top 表摘要 + 排名第 1 表的 TableArtifact（top_table_artifact）；
-// 其余表按需调用 POST /semspec/ask-data/table-context 批量获取 TableArtifact。
+// 关键词正则检索 → 候选资源 → 表 boost → Top 表摘要（含 related_tables 可关联表）+ 排名第 1 表的 TableArtifact（top_table_artifact）；
+// 其余表（含 related_tables）按需调用 POST /semspec/ask-data/table-context 批量获取 TableArtifact。
 
 /** 时间条件：不参与关键词匹配，供智能体生成 SQL 时选择时间范围与时间字段依据。 */
 export interface AskDataTimeVO {
@@ -76,7 +76,7 @@ export interface AskDataSearchRequestVO {
 }
 
 export interface AskDataTableContextRequestVO {
-  /** 表资产 ID 列表（来自 top_tables[].asset_id）；与 tables 可混传，合并去重后 1–10 张表。 */
+  /** 表资产 ID 列表（来自 top_tables[].asset_id 或 top_tables[].related_tables[].asset_id）；与 tables 可混传，合并去重后 1–10 张表。 */
   table_asset_ids?: string[]
   /** `库.表` 限定名列表（按发布版目录精确匹配，不支持裸表名）。 */
   tables?: string[]
@@ -89,7 +89,27 @@ export interface AskDataWarningVO {
   message: string
 }
 
-/** Top 表摘要（6 键）：不含完整表契约，完整表上下文由 top_table_artifact 或 /table-context 获取。 */
+/** 外键连接键（2 键）：local_fields 属当前 Top 表，related_fields 属可关联表。 */
+export interface AskDataJoinKeyVO {
+  local_fields: string[]
+  related_fields: string[]
+}
+
+/** 可关联表（7 键）：与当前 Top 表存在一跳外键/血缘关系的表（含维度表），已按 scope 与禁访分层过滤。 */
+export interface AskDataRelatedTableVO {
+  asset_id: string
+  /** 库.表限定名 */
+  table: string
+  layer: string | null
+  table_kind: string | null
+  comment: string | null
+  /** 关联类型封闭集合：foreign_key / lineage，固定顺序 foreign_key → lineage，至少 1 项 */
+  relation_types: string[]
+  /** 外键连接键列表（血缘关系为 []） */
+  join_keys: AskDataJoinKeyVO[]
+}
+
+/** Top 表摘要（7 键）：不含完整表契约，完整表上下文由 top_table_artifact 或 /table-context 获取；related_tables 带出可关联表。 */
 export interface AskDataTableSummaryVO {
   asset_id: string
   /** 库.表限定名 */
@@ -99,6 +119,8 @@ export interface AskDataTableSummaryVO {
   comment: string | null
   score: number
   matched_keywords: string[]
+  /** 与当前 Top 表一跳可关联的外键/血缘表（含维度表）；无则 [] */
+  related_tables: AskDataRelatedTableVO[]
 }
 
 /** 候选资源（4 键）：PG 正则命中的已发布资产，用于诊断命中来源。 */
