@@ -127,9 +127,15 @@ const RunSqlTool: React.FC<ToolProps> = ({ tool, input, output, error, status, o
   const hasDetails =
     !!submittedSql || !!paramsText || !!validationText || hasOptimized || !!executionText || previewTruncated || !!fallbackOutput;
 
+  // 校验门禁未通过（stage=validate / passed=false）或修复轮次耗尽时只做了校验、未执行 SQL，标题显示「校验 SQL」。
+  const validationOnly =
+    !!data && (data.stage === 'validate' || data.passed === false || (data.repairExhausted === true && !data.execution));
   const trigger: TriggerTitle = useMemo(
-    () => ({ title: toolDisplayName(tool, '执行 SQL'), subtitle: firstLine(submittedSql) || undefined }),
-    [tool, submittedSql]
+    () => ({
+      title: validationOnly ? toolDisplayName('data_validate_sql', '校验 SQL') : toolDisplayName(tool, '执行 SQL'),
+      subtitle: firstLine(submittedSql) || undefined
+    }),
+    [tool, submittedSql, validationOnly]
   );
 
   return (
