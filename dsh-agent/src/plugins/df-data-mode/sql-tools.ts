@@ -210,6 +210,32 @@ function validationLimitPayload(state: DataRunState, stage: string): {
   }
 }
 
+/**
+ * 不可修复校验问题识别：发布版规则/元数据不一致（如规则要求过滤目标表不存在的裸列）
+ * 或引用字段清单外字段，无法通过继续改写 SQL 解决；命中时不计入修复轮次，直接交还/换路。
+ */
+function unrepairableIssueReason(response?: SqlValidateResponseVO): string | undefined {
+  const issues = response?.issues
+  if (!Array.isArray(issues)) return undefined
+  for (const raw of issues) {
+    const issue = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>
+    const code = typeof issue.code === "string" ? issue.code : ""
+    if (code === "SQL_UNKNOWN_OBJECT") {
+      return "SQL 引用了表上下文中不存在的字段"
+    }
+    if (code === "CL_FILTER_MISSING") {
+      const expected = issue.expected && typeof issue.expected === "object"
+        ? issue.expected as Record<string, unknown>
+        : undefined
+      const field = typeof expected?.field === "string" ? expected.field.trim() : ""
+      if (field && !field.includes(":") && !field.includes("/")) {
+        return `清洗规则要求过滤未解析到发布版字段的列 ${field}`
+      }
+    }
+  }
+  return undefined
+}
+
 function failedValidationPayload(input: {
   errorCode?: string
   message?: string
@@ -220,12 +246,14 @@ function failedValidationPayload(input: {
   round: number
   exhausted: boolean
   nextRound: number
+  repairBlockedReason?: string
 }): {
   ok: false
   data: Record<string, unknown>
   error: { code: string; message: string }
 } {
-  const { response, round, exhausted, nextRound, validationParams, submittedSql } = input
+  const { response, round, exhausted, nextRound, validationParams, submittedSql, repairBlockedReason } = input
+  const repairBlocked = Boolean(repairBlockedReason)
   const code = exhausted ? ErrCodes.E_REPAIR_LIMIT : ErrCodes.E_SQL_VALIDATION_FAILED
   const reasonText = response
     ? `verdict=${response.verdict}`
@@ -247,21 +275,28 @@ function failedValidationPayload(input: {
       nextRound,
       maxRounds: MAX_WORKFLOW_ROUNDS,
       repair: { attempts: round, limit: MAX_WORKFLOW_ROUNDS },
+      ...(repairBlocked ? { repairBlocked: true, repairBlockedReason } : {}),
       ...(exhausted
         ? {
             repairExhausted: true,
             nextAction: `已连续完成 ${MAX_WORKFLOW_ROUNDS} 轮仍未通过 SQL 校验门禁，必须停止自动重试，把 issues 与候选口径交还用户确认。`,
           }
-        : {
-            nextAction:
-              "校验门禁未通过：先按 issues 与 suggestion/patch 修正 SQL 后重新调用 data_run_sql（门禁会自动重新校验；本轮表上下文快照仍有效）；若需更换资产、表语义规约或口径，请从第 1 步重新调用 data_resolve_metrics 并读取表上下文（必要时用 data_get_table_context 补充）后重新生成 SQL；属于必须由用户判断是否改口径的歧义，请展示选项并请用户决定。整个流程最多 3 轮。",
-          }),
+        : repairBlocked
+          ? {
+              nextAction: `存在无法通过修正 SQL 解决的校验问题（${repairBlockedReason}）：禁止重复提交同一 SQL，本轮不计入修复轮次；请更换表/口径重新调用 data_resolve_metrics 生成 SQL，或停止自动重试并用业务语言向用户说明阻塞原因。`,
+            }
+          : {
+              nextAction:
+                "校验门禁未通过：先按 issues 与 suggestion/patch 修正 SQL 后重新调用 data_run_sql（门禁会自动重新校验；本轮表上下文快照仍有效）；若需更换资产、表语义规约或口径，请从第 1 步重新调用 data_resolve_metrics 并读取表上下文（必要时用 data_get_table_context 补充）后重新生成 SQL；属于必须由用户判断是否改口径的歧义，请展示选项并请用户决定。整个流程最多 3 轮。",
+            }),
     },
     error: {
       code,
-      message: exhausted
-        ? `已用完 ${MAX_WORKFLOW_ROUNDS} 轮仍未通过 SQL 校验门禁，请停止自动重试并交还用户`
-        : `SQL 校验门禁未通过（第 ${round}/${MAX_WORKFLOW_ROUNDS} 轮）：${reasonText}`,
+      message: repairBlocked
+        ? `SQL 校验门禁未通过且存在不可修复问题：${repairBlockedReason}`
+        : exhausted
+          ? `已用完 ${MAX_WORKFLOW_ROUNDS} 轮仍未通过 SQL 校验门禁，请停止自动重试并交还用户`
+          : `SQL 校验门禁未通过（第 ${round}/${MAX_WORKFLOW_ROUNDS} 轮）：${reasonText}`,
     },
   }
 }
@@ -475,7 +510,10 @@ export function createSqlTools(config?: Record<string, unknown>) {
         const responseVersion = typeof response.publishVersion === "number" ? response.publishVersion : publishVersion
         if (!passed) {
           const currentRound = state.round
-          const advanced = advanceRoundAfterValidationFailure(state)
+          const blockedReason = unrepairableIssueReason(response)
+          const advanced = blockedReason
+            ? { exhausted: false, nextRound: state.round }
+            : advanceRoundAfterValidationFailure(state)
           return failedValidationPayload({
             response,
             validationParams,
@@ -483,6 +521,7 @@ export function createSqlTools(config?: Record<string, unknown>) {
             round: currentRound,
             exhausted: advanced.exhausted,
             nextRound: advanced.nextRound,
+            ...(blockedReason ? { repairBlockedReason: blockedReason } : {}),
           })
         }
 

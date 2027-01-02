@@ -601,7 +601,7 @@ describe("data_get_table_context 模型可见摘要", () => {
     }
     expect(summary.missing_table_ids).toEqual(["no_such.tbl"])
     expect(summary.warnings).toEqual([])
-    expect(summary.remaining).toBe(1)
+    expect(summary.remaining).toBe(2)
     expect(summary.cached_asset_ids).toContain(DWS_TABLE_ID)
     expect(summary.truncated).toBeTruthy()
     const sections = (summary.truncated as { sections: string[] }).sections

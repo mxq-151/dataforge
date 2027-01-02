@@ -109,6 +109,7 @@ function metricConstraint(overrides: Record<string, unknown> = {}): Record<strin
     fallback_table: null,
     formula: "SUM(valid_item_qty)",
     from_fields: ["valid_item_qty"],
+    additivity: "additive",
     ...overrides,
   }
 }
@@ -735,7 +736,7 @@ describe("data_get_table_context（按需补充表上下文）", () => {
     expect(result.data?.warnings).toEqual([])
     expect(result.data?.cached_asset_ids).toEqual([DWS_TABLE_ID, DWD_TABLE_ID])
     expect(String(result.data?.instruction)).toContain("已返回 1 张表上下文")
-    expect(String(result.data?.instruction)).toContain("还可调用 data_get_table_context 1 次")
+    expect(String(result.data?.instruction)).toContain("还可调用 data_get_table_context 2 次")
     expect(String(result.data?.instruction)).toContain("查询 SQL 优化（硬性）")
     expect(String(result.data?.instruction)).toContain("禁止 SELECT *")
     expect(String(result.data?.instruction)).toContain("尽量不要多层嵌套 CTE")
@@ -880,27 +881,29 @@ describe("data_get_table_context（按需补充表上下文）", () => {
     expect(calls.slice(before)).toHaveLength(0)
   })
 
-  it("累计表数守卫（含 top-1）：单次混传多表或累计将超过 3 张时拒绝", async () => {
-    // 场景 A：top-1 已缓存（1 张），单次请求 3 张新表 → 1 + 3 > 3 → 拒绝且不发 HTTP
+  it("累计表数守卫（含 top-1）：单次混传多表或累计将超过上限时拒绝", async () => {
+    // 场景 A：top-1 已缓存（1 张），单次请求超过上限的新表 → 拒绝且不发 HTTP
     responderWithContext()
     await resolveOnce()
     const before = calls.length
+    const overflowTables = Array.from({ length: MAX_TABLES_PER_ROUND }, (_, i) => `a.t${i + 1}`)
     const rejected = await host.call("data_get_table_context", {
-      tables: ["a.t1", "a.t2", "a.t3"],
+      tables: overflowTables,
     }, agentFor(ACP_ID)) as ToolCallResult
     expect(rejected.ok).toBe(false)
     expect(rejected.error?.code).toBe("E_TABLE_CONTEXT_LIMIT")
     expect(calls.slice(before)).toHaveLength(0)
 
-    // 场景 B：先一次拉 2 张（缓存达到 3），再请求新表 → 拒绝
-    const twoTables = await host.call("data_get_table_context", {
-      tables: ["a.t1", "a.t2"],
+    // 场景 B：先一次拉满上限-1 张（缓存达到上限），再请求新表 → 拒绝
+    const fillTables = overflowTables.slice(0, MAX_TABLES_PER_ROUND - 1)
+    const filled = await host.call("data_get_table_context", {
+      tables: fillTables,
     }, agentFor(ACP_ID)) as ToolCallResult
-    expect(twoTables.ok, JSON.stringify(twoTables)).toBe(true)
+    expect(filled.ok, JSON.stringify(filled)).toBe(true)
     expect(Object.keys(dataState(agentFor(ACP_ID) as never).tableContext?.artifacts ?? {})).toHaveLength(MAX_TABLES_PER_ROUND)
     const before2 = calls.length
     const blocked = await host.call("data_get_table_context", {
-      tables: ["a.t3"],
+      tables: ["a.extra"],
     }, agentFor(ACP_ID)) as ToolCallResult
     expect(blocked.ok).toBe(false)
     expect(blocked.error?.code).toBe("E_TABLE_CONTEXT_LIMIT")
@@ -964,14 +967,14 @@ describe("data_get_table_context（按需补充表上下文）", () => {
     expect(dataState(agentFor(ACP_ID) as never).tableContext?.calls).toBe(1)
   })
 
-  it("响应契约夹具守卫：TableArtifact 11 键 / MetricConstraintView 12 键 / SearchResponse 6 键 / TableSummary 7 键（含 RelatedTable 7 键 / JoinKeyView 2 键）", () => {
+  it("响应契约夹具守卫：TableArtifact 11 键 / MetricConstraintView 13 键 / SearchResponse 6 键 / TableSummary 7 键（含 RelatedTable 7 键 / JoinKeyView 2 键）", () => {
     const sample = artifact()
     expect(Object.keys(sample).sort()).toEqual([
       "asset_id", "comment", "constraints", "engine", "etl_sql", "fields", "layer", "metrics", "quality_sql", "table", "table_kind",
     ].sort())
     expect(Object.keys(metricConstraint()).sort()).toEqual([
       "code", "name", "unit", "related_by", "time", "drillable_dimensions", "required_cleaning",
-      "materialized_tables", "preferred_plan", "fallback_table", "formula", "from_fields",
+      "materialized_tables", "preferred_plan", "fallback_table", "formula", "from_fields", "additivity",
     ].sort())
     expect(Object.keys(metricConstraint().time as Record<string, unknown>).sort()).toEqual([
       "field", "role", "grain", "timezone", "boundary", "required_filter",

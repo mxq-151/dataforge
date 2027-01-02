@@ -177,7 +177,7 @@ export interface PlanRefView {
   field: string
 }
 
-/** 关联指标定义与查询约束（12 键）。 */
+/** 关联指标定义与查询约束（13 键，含 additivity；兼容旧后端缺省 undefined）。 */
 export interface MetricConstraintView {
   code: string
   name: string
@@ -194,6 +194,8 @@ export interface MetricConstraintView {
   fallback_table: string | null
   formula: string | null
   from_fields: string[]
+  /** 可加性：additive / non_additive / semi_additive */
+  additivity?: string | null
 }
 
 /** 表上下文主体（11 键）：/table-context 的 tables[] 元素与 search 的 top_table_artifact 同构。 */

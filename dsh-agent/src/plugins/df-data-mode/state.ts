@@ -18,9 +18,9 @@ export const MAX_RESOLVE_ATTEMPTS = 3
 /** 完整问数流程（检索 → 生成 SQL → 校验）最多允许的轮数。 */
 export const MAX_WORKFLOW_ROUNDS = 3
 /** 单轮额外 table-context 调用上限（data_get_table_context）。 */
-export const MAX_TABLE_CONTEXT_CALLS = 2
-/** 单轮累计表上下文上限（含 top-1 内嵌表）。 */
-export const MAX_TABLES_PER_ROUND = 3
+export const MAX_TABLE_CONTEXT_CALLS = 3
+/** 单轮累计表上下文上限（含 top-1 内嵌表）；需覆盖 ADS/DWS/DIM/DWD 降层证明链路。 */
+export const MAX_TABLES_PER_ROUND = 5
 /** 单轮按需明细读取（data_get_detail）上限。 */
 export const MAX_DETAIL_CALLS_PER_ROUND = 2
 /** 同一会话按需明细读取（data_get_detail）累计上限。 */

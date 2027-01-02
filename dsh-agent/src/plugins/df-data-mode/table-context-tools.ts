@@ -130,16 +130,16 @@ function buildTableContextInstruction(input: {
   const parts: string[] = []
   if (tables.length > 0) {
     parts.push(
-      `已返回 ${tables.length} 张表上下文（TableArtifact：fields / etl_sql / quality_sql / constraints / metrics）。阅读顺序：fields（列名/类型/注释）→ constraints（primary_key / unique_keys / partition_field）→ metrics[]（code / name / unit / related_by / time / drillable_dimensions / required_cleaning / materialized_tables / preferred_plan / fallback_table / formula / from_fields）→ etl_sql（关注 @entity / @layer / @metric / @metric-time / @cleaning 锚点与注释）→ quality_sql[]（@quality 锚点）。`,
+      `已返回 ${tables.length} 张表上下文（TableArtifact：fields / etl_sql / quality_sql / constraints / metrics）。阅读顺序：fields（列名/类型/注释）→ constraints（primary_key / unique_keys / partition_field）→ metrics[]（code / name / unit / related_by / time / drillable_dimensions / required_cleaning / materialized_tables / preferred_plan / fallback_table / formula / from_fields / additivity）→ etl_sql（关注 @entity / @layer / @metric / @metric-time / @cleaning 锚点与注释）→ quality_sql[]（@quality 锚点）。`,
     )
     parts.push(
-      "口径以结构化字段为准：指标口径/时间绑定/可下钻维度/必填清洗/物化优先与回退以 metrics[] 为准；主键/唯一键/分区字段以 constraints 为准；指标未物化在本表（preferred_plan == null）时可按 formula + from_fields 现算，或拉取 materialized_tables 中的物化表查询其 preferred_plan 物化列；本表已物化（preferred_plan 非空）时 formula 恒为 null，公式读本表 etl_sql 对应 @metric 锚点；fallback_table 为回退表。",
+      "口径以结构化字段为准：指标口径/时间绑定/可下钻维度/必填清洗/物化优先与回退以 metrics[] 为准；主键/唯一键/分区字段以 constraints 为准；指标未物化在本表（preferred_plan == null）时可按 formula + from_fields 现算，或拉取 materialized_tables 中的物化表查询其 preferred_plan 物化列；本表已物化（preferred_plan 非空）时 formula 恒为 null，公式读本表 etl_sql 对应 @metric 锚点；fallback_table 为回退表。metrics[].additivity=non_additive 的指标不可对物化列做 SUM/AVG 等跨行汇总，必须回明细表按口径 COUNT(DISTINCT ...) 重新去重计算。",
     )
     parts.push(
       "SQL 原文是加工参考不是查询模板：禁止照抄 etl_sql（不得复制 ${dt} 等调度变量、INSERT OVERWRITE ... PARTITION、中间 CTE/表别名、@... 注释锚点）；查询 SQL 必须基于 fields / metrics / constraints 重新书写（时间过滤用 time.field 与 time.boundary/timezone，分区裁剪用 constraints.partition_field）；formula 可能含目标表 ETL 表别名，需结合 from_fields、materialized_tables 与目标表 etl_sql 解析后再落到查询 SQL；quality_sql[] 仅作质量约束参考，不直接执行。",
     )
     parts.push(
-      "多子问题检索：每个子问题分别调用 data_resolve_metrics 得到各自的 top_table_artifact；新的检索会重置当前轮表上下文快照（仅保留最新 top-1），需要此前检索的其他表时按 asset_id 或 库.表 在此补取（仍受单轮 2 次 / 累计 3 张表限制）；生成 SQL 时综合各子问题检索到的表上下文用 JOIN / CTE 组合。",
+      `多子问题检索：每个子问题分别调用 data_resolve_metrics 得到各自的 top_table_artifact；新的检索会重置当前轮表上下文快照（仅保留最新 top-1），需要此前检索的其他表时按 asset_id 或 库.表 在此补取（仍受单轮 ${MAX_TABLE_CONTEXT_CALLS} 次 / 累计 ${MAX_TABLES_PER_ROUND} 张表限制）；生成 SQL 时综合各子问题检索到的表上下文用 JOIN / CTE 组合。`,
     )
     parts.push(
       "关联表使用：检索响应 top_tables[].related_tables 带出的一跳可关联表（含维度表）只有摘要与 join_keys 线索，不含表上下文；使用其字段前必须先在本工具按 asset_id 或 库.表 拉取表上下文，并在拉取到的 fields / constraints / etl_sql 中核对连接键、方向与语义（血缘关系无 join_keys），不得凭空编造关联条件。",
