@@ -400,7 +400,7 @@ export function createSqlTools(config?: Record<string, unknown>) {
         "可选 expectations：timeRange（时间范围，可传 time 槽位对应范围）；parameters（SQL 使用运行期变量时按键名绑定值，值为标量或标量数组）。工具会把实际提交的校验参数（validationParams）与校验结果（validation）一并返回并展示。",
         "SQL 建议使用具体字面量；若使用运行期变量（如 ${start_time}），变量只能出现在值位并通过 expectations.parameters 绑定同名值，位于表名/列名/片段等位置或未绑定时可能返回 CLARIFY/UNVERIFIABLE。",
         "优化后 SQL 强制使用：校验通过且返回 optimizedSql 并与提交的 SQL 不同时，工具按优化后的 SQL 执行，返回 executedSql / optimizedSql / sqlOptimized=true；后续必须强制使用优化后的 SQL（回答的 SQL 段、再次执行均以优化后的 SQL 为准），不得再使用提交校验的原始 SQL。",
-        "校验未通过（REVISE/CLARIFY/UNVERIFIABLE 或受控错误）：按 issues 与 suggestion/patch 修正 SQL 后重新调用 data_run_sql（门禁自动重校验）；若需更换资产/表语义规约/口径则回到第 1 步调整 keywords 重新检索，或请用户判断是否改口径；整个流程最多 3 轮；达到上限返回 E_REPAIR_LIMIT。命中 StorageBinding 时 validation 中会返回 storage_binding / storage_bindings（bindingId/source/physicalTable/physicalField/formula/evidenceRefs）。",
+        "校验未通过（REVISE/CLARIFY/UNVERIFIABLE 或受控错误）：按 issues 与 suggestion/patch 修正 SQL 后重新调用 data_run_sql（门禁自动重校验）；CL_FILTER_MISSING 的 expected.field 若已是目标表列名（规则源列名经血缘映射）直接对该列补谓词，不要用别名伪装；若问题带指标契约外的行级过滤（非可下钻维度）且校验报字段不在白名单/归因歧义，改用自定义条件聚合（如 COUNT(CASE WHEN ... THEN 1 END)）按 adhoc 口径校验，不要反复提交同一指标表达式；若需更换资产/表语义规约/口径则回到第 1 步调整 keywords 重新检索，或请用户判断是否改口径；整个流程最多 3 轮；达到上限返回 E_REPAIR_LIMIT。命中 StorageBinding 时 validation 中会返回 storage_binding / storage_bindings（bindingId/source/physicalTable/physicalField/formula/evidenceRefs）。",
       ].join("\n"),
       parameters: objSchema(
         {
